@@ -228,15 +228,18 @@ def device_choices(report):
 def probe_store(target, release):
     try:
         if target["platform"] == "android":
-            Google(target).status(release)
+            remote = Google(target).status(release)
+            source = "play_api"
             message = "Play APIで対象アプリIDとトラックを照会できました。"
         else:
             remote = Apple(target).status(release)
+            source = "app_store_connect_api"
             if remote["state"] == "registration_required":
                 return row("store_probe", "APIの読み取り結果", "pending",
                            "App Store ConnectのアプリとBundle IDを確認しました。対象版のレコードを管理画面で確認してください。")
             message = "App Store Connectのアプリ、Bundle ID、対象版を照会できました。"
-        return {**row("store_probe", "APIの読み取り結果", "pass", message), "outcome": "verified"}
+        return {**row("store_probe", "APIの読み取り結果", "pass", message), "outcome": "verified",
+                "source": source, "remote": remote}
     except StoreError as exc:
         messages = {
             401: "認証を確認できません。認証ランナーで認証を更新してください。",

@@ -301,8 +301,11 @@ class Apple:
     def describe(self, action, release, remote):
         if remote.get("build") != release["build"] or remote.get("build_state") != "VALID":
             raise StoreError("ストアに紐づいた有効なビルドを対象版と照合してください。")
-        if release["publication"] != "manual" or remote.get("release_type") != "MANUAL":
-            raise StoreError("StoreGateからのApple審査・公開には、ストアと案件の双方で手動公開を設定してください。")
+        expected = {"manual": "MANUAL", "automatic": "AFTER_APPROVAL"}.get(release.get("publication"))
+        if not expected or remote.get("release_type") != expected:
+            raise StoreError("案件とApp Store Connectで公開方式が一致していることを確認してください。")
+        if action == "publish" and expected != "MANUAL":
+            raise StoreError("手動公開待ちの対象版を指定してください。")
         localizations = self.localizations(remote["version_id"])
         listing = {locale: {key: row["attributes"].get(key) for key in
                             ("description", "keywords", "supportUrl", "marketingUrl", "promotionalText", "whatsNew")}
@@ -321,7 +324,9 @@ class Apple:
         if action == "submit":
             if remote["state"] not in {"PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}:
                 raise StoreError("審査下書きの状態を確認してください。")
-            return {"effect": "この版の審査をリクエストします。公開は別の承認操作です。",
+            effect = ("対象版の審査をリクエストします。承認後に自動公開されます。" if expected == "AFTER_APPROVAL" else
+                      "対象版の審査をリクエストします。公開は別の承認操作です。")
+            return {"effect": effect,
                     "submission_id": self.review_draft(remote), "listing": listing, "store_screenshots": screenshots}
         if remote["state"] != "PENDING_DEVELOPER_RELEASE":
             raise StoreError("承認済みの手動公開待ちの版を確認してください。")
@@ -367,14 +372,18 @@ class Google:
         track = play_track_name(release["track"])
         result = self.client.request(f"/androidpublisher/v3/applications/{self.app}/tracks/{track}/releases")
         versions = []
+        track_builds = set()
         for item in result.get("releases", []):
             active = [str(artifact.get("versionCode")) for artifact in item.get("activeArtifacts", [])]
-            if item.get("track") == track and release["build"] in active:
-                versions.append({"state": item["releaseLifecycleState"], "active_builds": active})
+            if item.get("track") == track:
+                track_builds.update(active)
+                if release["build"] in active:
+                    versions.append({"state": item["releaseLifecycleState"], "active_builds": active,
+                                     "versionCode": release["build"]})
         if len(versions) > 1:
             raise StoreError("同じversionCodeが複数の配信に含まれています。Play Consoleで確認してください。")
-        return {"app": self.app, "track": release["track"], "versionCode": release["build"],
-                **(versions[0] if versions else {"state": "not_observed"})}
+        return {"app": self.app, "track": release["track"],
+                **(versions[0] if versions else {"state": "not_observed", "other_builds": sorted(track_builds)})}
 
     def is_published(self, release, remote):
         return (release["track"] == "production" and remote["state"] == "RELEASE_LIFECYCLE_STATE_PUBLISHED"

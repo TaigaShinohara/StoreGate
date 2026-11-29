@@ -382,6 +382,39 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM operations").fetchone()["state"], "received")
             self.assertEqual(adapter.calls, 1)
 
+    def test_saved_authorization_only_applies_to_current_operation(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "build": "111", "regions": ["JP"], "publication": "automatic"}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track")}
+            state.update(checks=[{"name": "qa", "state": "pending", "category": "additional_qa"}], images=[])
+            adapter = MockStore()
+            plan = dispatch_store(db, release, "submit", adapter, state, {})
+            dispatch_store(db, release, "submit", adapter, state, {}, plan["confirmation"], save_approval=True)
+            self.assertEqual(adapter.calls, 0)
+            self.assertEqual(dispatch_store(db, release, "publish", adapter, state, {}, use_approval=True)["state"],
+                             "confirmation_required")
+            changed = dispatch_store(db, {**release, "regions": ["JP", "US"]}, "submit", adapter, state, {}, use_approval=True)
+            self.assertEqual(changed["state"], "approval_changed")
+            self.assertIn("regions", changed["changed_inputs"])
+            self.assertEqual(adapter.calls, 0)
+            self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_apple_submit_effect_includes_matching_automatic_release(self):
+        apple = Apple.__new__(Apple)
+        apple.client = Mock()
+        release = {"build": "111", "publication": "automatic"}
+        remote = {"build": "111", "build_state": "VALID", "release_type": "AFTER_APPROVAL", "version_id": "one",
+                  "state": "PREPARE_FOR_SUBMISSION"}
+        with patch.object(apple, "localizations", return_value={}), patch.object(apple, "review_draft", return_value="one"):
+            self.assertIn("自動公開", apple.describe("submit", release, remote)["effect"])
+            with self.assertRaisesRegex(StoreError, "公開方式"):
+                apple.describe("submit", release, {**remote, "release_type": "MANUAL"})
+            with self.assertRaisesRegex(StoreError, "手動公開"):
+                apple.describe("publish", release, remote)
+        apple.client.assert_not_called()
+
     def test_explicit_flutter_android_scope_skips_native_apple_directories(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

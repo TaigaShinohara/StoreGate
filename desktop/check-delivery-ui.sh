@@ -11,9 +11,9 @@ export TMPDIR="$qa_dir/tmp"
 mkdir -p "$TMPDIR"
 printf 'StoreGate UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
 
-STOREGATE_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
+STOREGATE_SWIFT_JOBS=1 STOREGATE_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
 xcrun --sdk macosx swiftc -swift-version 6 -D STOREGATE_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
-  -module-cache-path "$build/ModuleCache" \
+  -j 1 -module-cache-path "$build/ModuleCache" \
   "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" \
   "$here/Tests/SharedDeliveryUIChecks.swift" -o "$bundle/Contents/MacOS/StoreGate"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.taigashinohara.storegate.delivery-ui-check' "$bundle/Contents/Info.plist"
@@ -38,8 +38,8 @@ import sys
 
 repo, fixture = map(Path, sys.argv[1:])
 profile = {"id": "fixture", "name": "StoreGate UI Fixture", "repo": str(repo), "targets": {
-    platform: {"bundle": "org.example.fixture", "build_method": "ci"}
-    for platform in ("android", "ios")
+    "android": {"bundle": "org.example.fixture", "build_method": "ci"},
+    "ios": {"bundle": "org.example.fixture", "build_method": "ci", "store_id": "123", "provider": "fixture"}
 }}
 (fixture / "profile.json").write_text(json.dumps(profile))
 release = {"app": "fixture", "version": "1.0.12", "build": "108"}
@@ -52,6 +52,9 @@ gate() { python3 "$engine" --workspace "$workspace" "$@" >/dev/null; }
 gate register "$workspace/profile.json"
 gate release "$workspace/android.json"
 gate release "$workspace/ios.json"
+gate record-store-conditions fixture/ios/1.0.12/108/production \
+    --source https://appstoreconnect.apple.com/apps/123/distribution/ios/version/inflight \
+    --values-json '{"agreements":"active","regions":["JP"]}'
 id=fixture/android/1.0.12/108/internal
 gate test-link "$id" --url https://play.google.com/apps/testing/org.example.fixture
 gate record-test "$id" distribution --outcome pass --source store --note '対象トラックが有効'

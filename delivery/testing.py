@@ -6,14 +6,15 @@ import re
 TEST_STAGES = ("distribution", "participation", "availability", "installation", "qa")
 
 
-def validate_invite(url, target):
+def validate_invite(url, target, track):
     url = url.strip()
     if target["platform"] == "ios":
         allowed = r"https://testflight\.apple\.com/join/[A-Za-z0-9]+/?"
         hint = "TestFlightの公開招待リンクを指定してください。内部テスターにはApp Store Connectから招待します。"
     else:
         bundle = re.escape(target["bundle"])
-        allowed = rf"https://play\.google\.com/apps/(?:testing/{bundle}|internaltest/[0-9]+)/?"
+        path = rf"(?:testing/{bundle}|internaltest/[0-9]+)" if track == "internal" else f"testing/{bundle}"
+        allowed = rf"https://play\.google\.com/apps/{path}/?"
         hint = "Play Consoleから対象アプリのテスト参加リンクをコピーしてください。"
     if not re.fullmatch(allowed, url):
         raise ValueError(hint)
@@ -37,6 +38,8 @@ def save_observation(db, release, scope, args, timestamp):
     device = (args.device or "").strip()
     operation = (args.operation or "").strip()
     note = args.note.strip()
+    if args.outcome == "waiting" and stage != "availability":
+        raise ValueError("反映待ちは端末での入手可否に記録してください。")
     if not note:
         raise ValueError("結果の根拠を入力してください。")
     if (stage != "distribution") != bool(device):
@@ -51,6 +54,11 @@ def save_observation(db, release, scope, args, timestamp):
         raise ValueError("OS・版・ビルドの情報はインストールの確認に記録してください。")
 
     data = {"outcome": args.outcome, "source": args.source, "note": note}
+    severity = getattr(args, "severity", None)
+    if severity:
+        if stage != "qa" or args.outcome != "blocked" or severity not in {"critical", "high", "medium"}:
+            raise ValueError("深刻度は実機QAで観測した問題に記録してください。")
+        data["severity"] = severity
     if stage == "installation":
         version = (args.version or "").strip()
         build = (args.build or "").strip()
@@ -68,6 +76,8 @@ def save_observation(db, release, scope, args, timestamp):
         if not row or decode(row)["outcome"] != "pass":
             raise ValueError("同じ端末でテスト配布からインストールできたことを記録してください。")
         installation = decode(row)
+        if severity and (installation.get("version"), installation.get("build")) != (release["version"], release["build"]):
+            raise ValueError("実際に問題が起きた版とビルドをインストール結果に記録してください。")
         data.update({key: installation[key] for key in ("os", "version", "build", "build_source")})
         data.update(installation_id=installation["id"], installation_source=installation["source"])
 
@@ -101,3 +111,12 @@ def test_progress(db, release, scope):
         else:
             stages[stage].append(item)
     return {"stages": stages, "history": sorted(history, key=lambda item: item["id"], reverse=True)}
+
+
+def latest_qa_issues(testing):
+    results = [*testing["stages"]["qa"], *(item for item in testing["history"] if item["stage"] == "qa")]
+    latest = {}
+    for item in sorted(results, key=lambda entry: entry["id"]):
+        if item.get("severity") or (item["outcome"] == "pass" and item.get("version") and item.get("build")):
+            latest[(item["device"], item["operation"])] = item
+    return [item for item in latest.values() if item["outcome"] == "blocked" and item.get("severity")]

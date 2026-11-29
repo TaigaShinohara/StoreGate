@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from readback import android_app, device_readback
-from storegate import ROOT, database, execute, save_config
+from storegate import ROOT, database, execute, record, save_config, snapshot
 from stores import Apple
 
 
@@ -25,7 +25,7 @@ class ResumeTests(unittest.TestCase):
         save_config(self.db, "profiles", self.profile)
 
     def release(self, platform="ios", track="production", **fields):
-        identifier = f"fixture/{platform}/1.0.12/108/{track}"
+        identifier = f"fixture/{platform}/{fields.get('version', '1.0.12')}/{fields.get('build', '108')}/{track}"
         version = {"id": identifier, "app": "fixture", "platform": platform, "version": "1.0.12",
                    "build": "108", "track": track, "regions": ["JP"], **fields}
         save_config(self.db, "releases", version)
@@ -179,6 +179,86 @@ class ResumeTests(unittest.TestCase):
                 packet = self.call("approval-packet", release, action="submit", baseline=False)["approval_packet"]
                 listing = next(item["rows"] for item in packet["sections"] if item["id"] == "listing")
                 self.assertEqual(next(row["value"] for row in listing if row["label"] == "ja · 説明"), text)
+
+    def test_running_app_mismatch_blocks_qa_until_runtime_is_rechecked(self):
+        release = self.release(build="111", test_plan={"Phone": ["Open PDF"]})
+        self.call("record-readback", release, surface="test_store", device=None, version="1.0.12", build="111",
+                  source="https://appstoreconnect.apple.com/apps/42/testflight", state="IN_BETA_TESTING", note=None)
+        self.observe(release, "participation")
+        self.observe(release, "availability")
+        self.observe(release, "installation", version="1.0.12", build="111", build_source="device")
+        self.call("record-readback", release, surface="running_app", device="Phone", version="1.0.12", build="110",
+                  note="Settings / About", source=None, state=None)
+        state = self.resume(release, phase="test")
+        self.assertEqual(state["steps"][0]["code"], "running_app_mismatch")
+        self.assertIn("110", state["steps"][0]["reason"])
+        with self.assertRaisesRegex(ValueError, "起動中アプリ"):
+            self.observe(release, "qa", operation="Open PDF")
+        self.call("record-readback", release, surface="running_app", device="Phone", version="1.0.12", build="111",
+                  note="Settings / About after relaunch", source=None, state=None)
+        self.observe(release, "qa", operation="Open PDF")
+        self.assertEqual(self.resume(release, phase="test")["state"], "complete")
+
+    def test_run_completes_independent_qa_and_audits_during_play_propagation(self):
+        self.profile["targets"]["android"]["qa_command"] = ["fixture-qa"]
+        save_config(self.db, "profiles", self.profile)
+        release = self.release("android", "alpha", build="110", test_plan={"Phone": ["Open PDF"]})
+        self.observe(release, "distribution", device=None, source="store")
+        self.observe(release, "participation")
+        self.observe(release, "availability", outcome="waiting", note="Opted in; delivery not yet available")
+        artifact = {"name": "artifact", "state": "pass", "sha256": "c" * 64}
+        with patch("storegate.artifact_status", return_value=artifact), patch("storegate.audit_source") as audit,              patch("storegate.run", return_value=Mock(returncode=0)) as run, patch("storegate.store_readback") as store:
+            result = self.resume(release, run=True)
+            audit.assert_called_once()
+            run.assert_called_once()
+            store.assert_not_called()
+        self.assertEqual(result["steps"][0]["category"], "store_wait")
+        self.assertTrue(any(item["check"] == "registered_qa" and item["outcome"] == "pass" for item in result["progress"]))
+
+    def test_confirmed_test_regression_blocks_same_play_production_build(self):
+        alpha = self.release("android", "alpha", build="110", test_plan={"Phone": ["Open PDF"]})
+        production = self.release("android", "production", build="110")
+        self.observe(alpha, "installation", version="1.0.12", build="110", build_source="device")
+        self.observe(alpha, "qa", operation="Open PDF", outcome="blocked", severity="high", note="Crash on device")
+        self.observe(alpha, "installation", version="1.0.12", build="110", build_source="device", note="Reinstalled")
+        status = self.call("status", production)
+        self.assertTrue(any(item["name"] == "test_regressions" and item["state"] == "blocked" for item in status["checks"]))
+        self.observe(alpha, "qa", operation="Open PDF", note="Rechecked successfully on device")
+        self.assertFalse(any(item["name"] == "test_regressions" for item in self.call("status", production)["checks"]))
+
+    def test_qa_deferral_is_a_gap_and_expires_after_artifact_change(self):
+        release = self.release(test_plan={"iPad": ["Largest text size"]})
+        self.observe(release, "distribution", device=None, source="store")
+        artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
+        with patch("storegate.artifact_status", return_value=artifact):
+            response = self.call("defer-test-qa", release, device="iPad", operation="Largest text size",
+                                 note="Owner deferred; physical iPad at largest text size remains unverified.")
+            self.assertEqual(response["testing"]["stages"]["qa"], [])
+            self.assertTrue(response["testing"]["qa_decisions"])
+            self.assertIn("保留", self.resume(release, phase="test")["steps"][0]["title"])
+            artifact["sha256"] = "b" * 64
+            self.assertFalse(self.call("test-status", release)["testing"]["qa_decisions"])
+
+    def test_manual_audit_decision_is_finding_and_artifact_specific(self):
+        release = self.release()
+        artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
+        findings = [{"id": "FIXTURE-AUDIT", "severity": "high", "title": title, "file": "fixture.swift", "fix": "Verify"}
+                    for title in ("Dormant capability", "Actual defect")]
+        with patch("storegate.artifact_status", return_value=artifact):
+            _, keys = snapshot(self.db, self.profile, release)
+            record(self.db, release, "source", keys["source"], "blocked",
+                   {"message": "fixture", "findings": findings, "audit_complete": True})
+            source = next(item for item in self.call("status", release)["checks"] if item["name"] == "source")
+            first = source["findings"][0]["finding_key"]
+            result = self.call("review-finding", release, finding=first, outcome="not_applicable",
+                               note="Capability excluded from signed package", evidence="fixture report")
+            source = next(item for item in result["checks"] if item["name"] == "source")
+            self.assertEqual(source["finding_counts"]["unresolved"]["high"], 1)
+            self.assertEqual(source["state"], "blocked")
+            artifact["sha256"] = "b" * 64
+            source = next(item for item in self.call("status", release)["checks"] if item["name"] == "source")
+            self.assertTrue(source["findings"][0]["review_stale"])
+            self.assertEqual(source["finding_counts"]["unresolved"]["high"], 2)
 
     def test_read_only_beta_and_device_probes_scope_exact_build(self):
         release = self.release()

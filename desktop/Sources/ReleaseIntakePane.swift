@@ -14,10 +14,13 @@ struct ReleaseIntake: Decodable, Identifiable, Sendable {
         let value: String
         let state: String
         let options: [Option]
+        let previous: String?
+        let reused_from: String?
 
         var status: String? {
-            ["prefilled": "登録設定から入力済み", "missing": "未記入", "undecided": "未定",
-             "changed": "登録設定が変更されました"][state]
+            if reused_from != nil { return "確認済み方針を引継ぎ" }
+            return ["prefilled": "登録設定から入力済み", "missing": "未記入", "undecided": "未定",
+             "changed": "登録設定が変更されました", "observed": "管理画面で確認済み"][state]
         }
     }
 
@@ -120,7 +123,12 @@ struct ReleaseIntakePane: View {
                 .labelsHidden()
                 .storeGateCheckID("intake-\(field.key)")
             }
-            Text(field.hint).font(.caption).foregroundStyle(.secondary)
+            if let previous = field.previous {
+                Text("変更前 \(field.options.first { $0.value == previous }?.label ?? (previous.isEmpty ? "未記入" : previous))")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(field.hint).font(.caption).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

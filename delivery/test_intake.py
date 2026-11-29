@@ -204,6 +204,48 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(plan["steps"][0]["code"], "test_approval")
         self.assertNotIn("command", plan["steps"][0])
 
+    def test_confirmed_policy_reused_by_selection_without_copying_build_facts(self):
+        self.save({"price": "free", "publication": "automatic", "age": "children"})
+        earlier = self.release_id
+        self.settings.update(build="111")
+        self.settings.pop("price")
+        self.settings.pop("publication")
+        self.register()
+        with patch("storegate.audit_source"), patch("storegate.audit_build_preflight"):
+            report = self.call("intake", answers_json=None, revision=None, reuse_from=earlier,
+                               reuse=["price", "publication"])["intake"]
+        fields = self.fields(report)
+        self.assertEqual(fields["publication"]["value"], "automatic")
+        self.assertEqual(fields["publication"]["reused_from"], earlier)
+        self.assertEqual(fields["age"]["state"], "missing")
+        self.assertEqual(self.fields(self.register())["publication"]["value"], "automatic")
+        with self.assertRaisesRegex(ValueError, "確認済みの項目"):
+            self.call("intake", answers_json=None, revision=None, reuse_from=earlier, reuse=["age"])
+
+    def test_play_production_conditions_are_reused_but_track_declarations_are_scoped(self):
+        source = "https://play.google.com/console/developers/12/app/34/app-dashboard"
+        self.settings.update(platform="android", track="alpha", build="110")
+        self.register()
+        self.call("record-store-conditions", source=source, values_json=json.dumps({
+            "production_access": "closed_test_required", "minimum_testers": 12, "minimum_days": 14,
+            "opted_in_testers": 0, "regions": ["JP"],
+            "declarations": {"data_safety": "draft", "child_law_attestation": "pending"}}))
+        self.settings.update(track="production")
+        self.register()
+        result = self.call("status")
+        conditions = {item["key"]: item for item in result["store_conditions"]}
+        self.assertEqual(conditions["opted_in_testers"]["value"], 0)
+        self.assertEqual(conditions["regions"]["value"], "unknown")
+        self.assertEqual(conditions["declarations"]["value"], "unknown")
+        self.assertEqual(conditions["minimum_days"]["source"], source)
+        self.assertIn("production_access", {item["name"] for item in result["checks"]})
+        self.call("record-store-conditions", source=source, values_json='{"production_access":"unknown"}')
+        refreshed = {item["key"]: item for item in self.call("preflight", store=False)["preflight"]["store_conditions"]}
+        self.assertIn("unavailable_since", refreshed["production_access"])
+        self.assertEqual(refreshed["production_access"]["value"], "closed_test_required")
+        self.call("record-store-conditions", source=source, values_json='{"production_access":"granted"}')
+        self.assertNotIn("production_access", {item["name"] for item in self.call("status")["checks"]})
+
     @staticmethod
     def fields(intake):
         return {item["key"]: item for item in intake["fields"]}

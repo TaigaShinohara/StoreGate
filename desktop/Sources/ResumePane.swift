@@ -48,6 +48,7 @@ struct ReleaseReadbacks: Decodable, Sendable {
         var title: String {
             switch kind {
             case "device": "端末 · \(subject)"
+            case "running_app": "起動中アプリ · \(subject)"
             case "test_store": "ストア · テスト配信"
             default: "ストア · 本番配信"
             }

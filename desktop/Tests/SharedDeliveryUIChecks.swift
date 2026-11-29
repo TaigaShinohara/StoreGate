@@ -94,6 +94,7 @@ struct SharedDeliveryUIChecks {
         }
 
         try await click("release-\(ios)", in: window)
+        _ = try await anchor("release-detail-\(ios)")
         let unsaved = try cli(workspace, ["intake", ios])["intake"] as? [String: Any]
         guard unsaved?["saved_at"] is NSNull else { throw Failure(description: "既存案件に開始時の案内がありません") }
         try await click("intake-edit", in: window)
@@ -115,10 +116,17 @@ struct SharedDeliveryUIChecks {
         try await closeSheet(window)
         try await click("preflight-open", in: window)
         _ = try await anchor("preflight-content")
+        let storeConditions = try await anchor("store-conditions")
+        guard storeConditions.window === window.attachedSheet else {
+            throw Failure(description: "ストア条件が事前確認に表示されません")
+        }
         let preflight = try cli(workspace, ["preflight", ios])["preflight"] as? [String: Any]
         guard (preflight?["checks"] as? [[String: Any]])?.contains(where: {
             $0["name"] as? String == "authentication" && $0["outcome"] as? String == "reference_missing"
         }) == true else { throw Failure(description: "認証参照の未設定を照合できません") }
+        guard (preflight?["store_conditions"] as? [[String: Any]])?.contains(where: {
+            $0["key"] as? String == "agreements" && $0["value"] as? String == "active" && $0["observed_at"] is String
+        }) == true else { throw Failure(description: "契約の確認元と値を読み戻せません") }
         try await closeSheet(window)
         try await click("approval-packet", in: window)
         _ = try await anchor("packet-content")

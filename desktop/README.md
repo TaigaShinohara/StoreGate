@@ -75,7 +75,7 @@ python3 delivery/storegate.py status example/ios/1.0.0/1/production
 - CIのQA結果は `import-qa` または対象版のGUIメニューで取り込めます。JSONに `artifact_sha256`、テスト名の `suite`、根拠となる実行を識別する `run`、`pass` または `blocked` の `outcome` を入れます。実機・担当者による確認は、該当項目に別途記録します。
 - `draft` はAppleの編集可能な版に画像と原稿を配置し、読み戻します。プロファイルの `placement_groups` に、画像の端末枠とAppleの現行Asset Libraryの配置グループの対応を指定します。Appleのアプリ登録と版・掲載言語の作成はApp Store Connectで行います。
 - Appleの `upload-build` は書き出したIPA・PKGをTransporterで投入し、処理後の再実行で対象ビルドの紐づけと読み戻しを行います。プロファイルにチームの `issuer_id`、`transporter_key_id`、プロバイダの短縮名を設定し、既存の認証ランナーから利用します。Google Playは対象トラックのversionCodeを照会します。テストトラックに限り、書き込み権限を確認してプロファイルで `play_staging` を有効にすると、編集中のAAB・画像・掲載情報を検証できます。編集を確定する場合は、Play Consoleで審査・公開への影響を確認してください。本番案件の `draft` は監査済みのローカル原稿と素材を表示するため、ストア認証前にも利用できます。
-- `submit` と `publish` は操作の確認内容をJSONで返します。Appleで実行する場合は最新の内容を確認し、`--approve` に返された確認値を渡します。確認値は対象版の成果物・掲載内容・配信条件・ストアの状態に紐づきます。Google PlayはPublishing overviewで審査と公開を操作し、`store-status` で照会します。案件の `internal` はGoogle Play APIの内部テストトラック `qa` として照会します。[Google Playのトラック名](https://developers.google.com/android-publisher/tracks)
+- `submit` と `publish` は操作の確認内容をJSONで返します。Appleで実行する場合は最新の内容を確認し、`--approve` に返された確認値を渡します。確認値は対象版の成果物・掲載内容・配信条件・ストアの状態に紐づきます。Appleで承認後自動公開を選択した版は、案件とストア設定が一致した場合に限り、審査送信の確認値に自動公開の影響を含めます。Google PlayはPublishing overviewで審査と公開を操作し、`store-status` で照会します。案件の `internal` はGoogle Play APIの内部テストトラック `qa` として照会します。[Google Playのトラック名](https://developers.google.com/android-publisher/tracks)
 - Appleの公開後は、対象版の「公開先のApp Storeを照合」または `verify-publication <ID>` で、App Store Connectの配信状態とビルド番号、予定地域ごとの公開カタログの版とURLを確認します。すべての予定地域で版が一致すると、公開確認を案件に記録します。[Appleの公開カタログ取得](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html)
 - Google PlayやAppleの地域別照会で手動確認が必要な場合は、各地域から対象版を入手できることを確認し、GUIの「公開後の入手確認」または `attest <ID> publication --region JP --note <確認根拠>` で記録します。複数の地域には `--region` を繰り返して指定します。記録時にストアAPIから対象ビルドの配信状態も確認します。
 
@@ -120,7 +120,7 @@ python3 delivery/storegate.py test-status "$release_id"
 
 ### 配信作業の再開と確認票
 
-案件を開くと、選択中の工程の担当、止まっている理由、再開条件が上に出ます。iOSではテスト配信と本番配信を切り替えられます。テストの必須条件は配信設定の `test_plan` に端末名と操作名の配列で登録します。すべての指定端末で対象版とビルドを照合し、指定操作の結果を確認すると、テスト工程が完了します。
+案件を開くと、選択中の工程の担当、止まっている理由、再開条件が上に出ます。iOSではテスト配信と本番配信を切り替えられます。テストの計画は配信設定の `test_plan` に端末名と操作名の配列で登録します。指定端末で対象版とビルドを照合し、計画した操作の結果と保留した追加QAの理由を記録します。
 
 ~~~bash
 python3 delivery/storegate.py intake "$release_id"
@@ -138,3 +138,23 @@ python3 delivery/storegate.py approval-packet example/ios/1.0.0/1/production --a
 - 本番の確認票には対象版、配信条件、ローカル原稿、掲載画像の順序とハッシュ、申告・QA、ストアの読み取り結果が表示されます。Google Playでは同じアプリ・版・ビルドのテストトラックの記録も表示します。「比較基準を保存」または `--baseline` で記録した内容と次回との差分を表示します。審査送信と本番公開は、対象版と操作内容を確認して個別に承認します。
 
 macOSでGUIの回帰確認を実行する場合は `bash desktop/check-delivery-ui.sh` を使います。合成案件で参加案内のコピー、入手不可からの再試行、QAの再記録、確認票の比較基準の保存を操作し、CLIで読み戻します。ビルド先を別ボリュームにする場合は `STOREGATE_UI_BUILD_ROOT` にそのフォルダを指定できます。
+
+### 配信条件・承認と判断の引継ぎ
+
+- 事前確認では、ストアから取得した契約・アカウント、地域、申告、Play製品版アクセスを確認元と取得日時付きで表示します。読み取りAPIで取得できない項目は、許可済みの管理画面で対象アプリを照合して `record-store-conditions` で記録します。取得できない項目は `unknown` を記録できます。直近の確認値と再取得できなかった日時を保持します。
+- Google Playの契約や製品版アクセス要件は、アカウントとアプリの確認値を同じ登録先の版で参照します。参加人数や日数は対象アプリのPlay Consoleのダッシュボードで確認します。条件を満たした場合も、製品版アクセスの付与は別途照合します。地域と申告は対象版・トラックごとに記録できます。[Playのクローズドテスト要件](https://support.google.com/googleplay/android-developer/answer/14151465)
+- 同じ版を再登録すると、設定で省略した回答は保持します。別の版へ既存方針を適用する本人の意思が確認済みなら、`intake` の `--reuse-from` と `--reuse` で項目を明示します。新しい版でも有効と確認した価格、地域方針、公開方式、対象端末などを選びます。全世界の実際の地域一覧、版ごとの申告、テスター宛先、審査送信・公開の承認は対象の記録を照合します。
+- `resume <ID> --run` は、待機中にも利用できる監査、登録済みQA、Playのローカル原稿表示用の確認を進めます。中断した監査は `--prepare` で再試行できます。対象を一件指定した `--run --store --apply-drafts` は、読み取りに加え、対象版で許可したAppleの下書き更新やPlayの未確定編集を読み戻すところまで進めます。成果物がない場合のローカルビルドは `--build-missing`、Appleへのビルド投入・照合は `--upload-build` で対象版を明示します。Playの編集の確定、申告の確定、テスト配信開始、審査送信、公開、連絡先への案内送信にはそれぞれの操作の承認を使います。
+- `submit` または `publish` の確認値に対して `--save-approval <確認値>` を指定すると対象版と操作の承認を記録します。後で同じ条件で進める場合は `--use-approval` で再照合します。影響する設定・証拠・ストア状態が変わると、変更箇所を表示して承認待ちに戻ります。送信結果が不明の場合は、操作の再送信前に対象版の状態を照合します。
+- 対象版の基本動作、適用される審査・法令要件、検出した実際の問題は提出前に確認します。追加QAの登録だけで本番の提出条件は増えません。プロジェクト自身が必須に指定する登録済みQAには `qa_required: true` を使用できます。未実施の追加操作に対する本人の判断は `defer-test-qa` で、対象の成果物、端末、操作、残るリスクに紐づけて記録します。観測した問題は操作記録に深刻度を付けられます。対象ビルドで観測した重大・高の問題は、本番でも解消するまで要対応として表示します。
+- ソース監査で個別の指摘を確認したときは、画面の「この指摘を確認」または `review-finding` に対象の確認値、判断、理由、根拠の参照先を指定します。判断はストア、版、署名済み成果物、ソース監査、配信条件に紐づきます。例えば対象機能が無効なら、署名済み対象版の挙動やビルド設定で裏付けます。確認条件が変わった指摘は再評価します。
+- ストアの配信版、端末のインストール情報、起動中アプリの画面に表示された版は別の照合結果です。表示された状態は `record-readback` で確認元とともに保存できます。端末での入手可否は「ストアの反映待ち」にして、対象アカウントから参加リンクを開き直した結果を追記できます。確認済みの宛先へのメールは、対象ビルド番号を含む案内をコピーし、送信承認に従います。
+
+~~~bash
+python3 delivery/storegate.py record-store-conditions "$release_id" \
+  --source https://play.google.com/console/developers/123/app/456/app-dashboard \
+  --values-json '{"production_access":"closed_test_required","minimum_testers":12,"minimum_days":14,"opted_in_testers":0}'
+python3 delivery/storegate.py intake "$release_id" --reuse-from '<同一ストア・トラックの過去版ID>' --reuse price --reuse publication
+python3 delivery/storegate.py record-readback "$release_id" running_app --device 'テスト端末' --version 1.0.0 --build 1 --note '設定画面のバージョン表示'
+python3 delivery/storegate.py defer-test-qa "$release_id" --device 'タブレット' --operation '最大文字サイズでの閲覧' --note '本人が初回配信後の追加確認を選択。実機の最大文字サイズでの表示は未確認'
+~~~
