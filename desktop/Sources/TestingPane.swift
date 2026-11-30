@@ -22,6 +22,7 @@ struct TestObservation: Decodable, Identifiable, Sendable {
     let source: TestSource
     let note: String
     let severity: String?
+    let identityUnconfirmed: Bool?
     let os: String?
     let version: String?
     let build: String?
@@ -32,13 +33,15 @@ struct TestObservation: Decodable, Identifiable, Sendable {
         case id, stage, device, operation, time, outcome, source, note, severity, os, version, build
         case buildSource = "build_source"
         case installationSource = "installation_source"
+        case identityUnconfirmed = "identity_unconfirmed"
     }
 
     var result: String {
+        if identityUnconfirmed == true { return "版の不一致後に再確認が必要" }
         if let severity { return ["critical": "問題を確認 · 重大", "high": "問題を確認 · 高", "medium": "問題を確認 · 中"][severity] ?? "要確認" }
         return ["pass": "確認済み", "waiting": "反映待ち"][outcome] ?? "要確認"
     }
-    var symbol: String { ["pass": "checkmark.circle", "waiting": "hourglass"][outcome] ?? "exclamationmark.triangle" }
+    var symbol: String { identityUnconfirmed == true ? "exclamationmark.triangle" : ["pass": "checkmark.circle", "waiting": "hourglass"][outcome] ?? "exclamationmark.triangle" }
 
     var buildDetails: String? {
         guard let version, let build else { return nil }
@@ -127,8 +130,8 @@ struct TestingPane: View {
                     Button("端末向け案内をコピー") {
                         NSPasteboard.general.clearContents()
                         let directions = isTestFlight
-                            ? "テスト端末でリンクを開き、TestFlightで対象ビルドをインストールしてください。"
-                            : "テスト端末でリンクを開き、登録済みのGoogleアカウントで参加してからインストールしてください。"
+                            ? "テスト端末でリンクを開き、TestFlightで対象ビルドを選びます。更新後はアプリを開き直し、設定画面の版・ビルドを確認してください。"
+                            : "テスト端末でリンクを開き、登録済みのGoogleアカウントで参加してください。参加画面の案内からPlayストアを開きます。入手できない場合は表示内容を控え、反映後に同じアカウントで参加リンクを開き直してください。"
                         let text = "\(app) \(version)（ビルド \(build)）\n\(testing.channel)\n\(directions)\n\(invite)"
                         copied = NSPasteboard.general.setString(text, forType: .string)
                     }

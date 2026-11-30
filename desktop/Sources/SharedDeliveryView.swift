@@ -81,7 +81,7 @@ private struct StoreCondition: Decodable, Identifiable, Sendable {
                 let code = try data.decode(String.self)
                 text = ["ready": "利用可", "active": "有効", "unknown": "未取得", "sign_in": "サインインが必要",
                         "restricted": "利用制限あり", "identity": "本人確認が必要", "action_required": "対応が必要",
-                        "granted": "付与済み", "application_available": "申請可・未付与", "closed_test_required": "クローズドテストが必要",
+                        "granted": "付与済み", "not_required": "申請不要を確認済み", "application_available": "申請可・未付与", "closed_test_required": "クローズドテストが必要",
                         "pending": "未完了", "draft": "下書き", "complete": "完了", "not_applicable": "該当なし"][code] ?? code
             }
         }
@@ -141,7 +141,7 @@ private struct SharedRelease: Decodable, Identifiable, Sendable {
     var checks: [SharedCheck]?
     let images: [SharedImage]?
     let console: URL?
-    let operations: [SharedOperation]?
+    var operations: [SharedOperation]?
     var testing: SharedTesting?
     var workflow: ReleaseHandoff?
     var readbacks: ReleaseReadbacks?
@@ -188,6 +188,8 @@ private struct SharedResponse: Decodable, Sendable {
         let progress: [Progress]?
         let environment: [SharedPreflight.Check]?
         let store_conditions: [StoreCondition]?
+        let testing: SharedTesting?
+        let operations: [SharedOperation]?
         struct Progress: Decodable, Sendable {
             let message: String?
         }
@@ -503,6 +505,7 @@ struct SharedDeliveryView: View {
                 Text("監査指摘の確認を記録").font(.headline)
                 Text(item.title).textSelection(.enabled)
                 Picker("判断", selection: $findingOutcome) {
+                    Text("判断を選択").tag("")
                     Text("対象成果物に該当しない").tag("not_applicable")
                     Text("対象成果物で修正を検証済み").tag("verified_fixed")
                     Text("問題を確認").tag("confirmed_issue")
@@ -518,7 +521,7 @@ struct SharedDeliveryView: View {
                                  "--note=\(findingReason)", "--evidence=\(findingEvidence)"])
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled([findingReason, findingEvidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                    .disabled([findingOutcome, findingReason, findingEvidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
             }
             .padding(22)
@@ -551,7 +554,7 @@ struct SharedDeliveryView: View {
                         .disabled(busy || packetReport == nil)
                         .storeGateCheckID("packet-baseline")
                     Spacer()
-                    Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction)
+                    Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction).storeGateCheckID("release-sheet-close")
                 }
             }
             .padding(22)
@@ -694,7 +697,7 @@ struct SharedDeliveryView: View {
                             }
                             if check.audit_complete == true && release.checks?.contains(where: { $0.name == "artifact" && $0.state == "pass" }) == true {
                                 Button("この指摘を確認…") {
-                                    findingOutcome = "not_applicable"
+                                    findingOutcome = ""
                                     findingReason = ""
                                     findingEvidence = ""
                                     findingReview = FindingReview(id: key, release: release.id, title: title)
@@ -715,7 +718,9 @@ struct SharedDeliveryView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(checkTitle(check.name) + (check.category == "additional_qa" ? " · 追加QA" : ""), systemImage: check.symbol)
+                    let category = ["additional_qa": " · 追加QA", "unverified_risk": " · 未検証のリスク",
+                                    "observed_failure": " · 確認済みの問題"][check.category ?? ""] ?? ""
+                    Label(checkTitle(check.name) + category, systemImage: check.symbol)
                     if let counts = check.findingCounts {
                         Text(counts.summary).font(.caption).foregroundStyle(.secondary)
                         if counts.resolved > 0 {
@@ -843,6 +848,9 @@ struct SharedDeliveryView: View {
                         releases[index].checks = result.checks
                         releases[index].start_checks = result.environment
                         releases[index].store_conditions = result.store_conditions
+                        releases[index].testing = result.testing ?? releases[index].testing
+                        // Refresh reconciled request states without initiating a second store call.
+                        releases[index].operations = result.operations ?? releases[index].operations
                     }
                     return
                 }
@@ -874,7 +882,10 @@ struct SharedDeliveryView: View {
                     }
                     let preview = Array(arguments.prefix(2))
                     let document = try JSONSerialization.jsonObject(with: first) as? [String: Any]
-                    let data = try JSONSerialization.data(withJSONObject: document?["summary"] ?? [:],
+                    let summary: Any = decoded.state == "approval_changed"
+                        ? ["summary": document?["summary"] ?? [:], "changes": document?["changes"] ?? []]
+                        : document?["summary"] ?? [:]
+                    let data = try JSONSerialization.data(withJSONObject: summary,
                                                           options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
                     pending = Approval(arguments: preview, digest: digest, text: String(decoding: data, as: UTF8.self))
                 } else if arguments[0] == "verify-publication" {

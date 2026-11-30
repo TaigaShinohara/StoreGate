@@ -118,7 +118,11 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
     for condition in state.get("store_conditions", []):
         entries = condition.get("fields") or {condition["title"]: condition}
         for label, entry in sorted(entries.items()):
-            attestations.append((label, f"{entry['value']}" + (f" · {entry['source']}" if entry.get("source") else "")))
+            detail = f"{entry['value']}" + (f" · {entry['source']}" if entry.get("source") else "")
+            if entry.get("unavailable_since"):
+                detail += " · 再取得不可（前回確認値）"
+                attestations.append(("照会日時", entry["unavailable_since"]))
+            attestations.append((label, detail))
             if entry.get("observed_at"):
                 attestations.append(("照会日時", entry["observed_at"]))
     store = readbacks.get("production_store", {})
@@ -159,14 +163,20 @@ def changes_since(previous, current):
     if previous is None:
         return []
     before = {item["id"]: item for item in comparable_sections(previous)}
+    after = {item["id"]: item for item in comparable_sections(current)}
     changes = []
-    for item in comparable_sections(current):
-        old = (before.get(item["id"]) or {}).get("rows", [])
-        new = item["rows"]
+    for code in dict.fromkeys([*after, *before]):
+        old = before.get(code, {}).get("rows", [])
+        new = after.get(code, {}).get("rows", [])
         if old == new:
             continue
-        stale_rows = [row for row in old if row not in new]
-        updated_rows = [row for row in new if row not in old]
-        labels = list(dict.fromkeys(row["label"] for row in [*stale_rows, *updated_rows]))
-        changes.append({"id": item["id"], "title": item["title"], "labels": labels or ["順序"]})
+        labels = dict.fromkeys(row["label"] for row in [*old, *new])
+        values = []
+        for label in labels:
+            previous_values, current_values = ([row["value"] for row in rows if row["label"] == label] for rows in (old, new))
+            if previous_values != current_values:
+                values.append({"label": label, "before": previous_values, "after": current_values})
+        item = (after.get(code) or before[code])
+        changes.append({"id": code, "title": item["title"], "labels": [row["label"] for row in values] or ["順序"],
+                        "values": values})
     return changes

@@ -33,7 +33,7 @@ def last_observation(db, release, scope, stage, device, operation=""):
     ).fetchone()
 
 
-def save_observation(db, release, scope, args, timestamp):
+def save_observation(db, release, scope, args, timestamp, *, after_conflict=None):
     stage = args.stage
     device = (args.device or "").strip()
     operation = (args.operation or "").strip()
@@ -80,6 +80,8 @@ def save_observation(db, release, scope, args, timestamp):
             raise ValueError("実際に問題が起きた版とビルドをインストール結果に記録してください。")
         data.update({key: installation[key] for key in ("os", "version", "build", "build_source")})
         data.update(installation_id=installation["id"], installation_source=installation["source"])
+        if after_conflict:
+            data["after_identity_conflict"] = after_conflict["id"]
 
     previous = last_observation(db, release, scope, stage, device, operation)
     if previous and json.loads(previous["data"]) == data:
@@ -92,13 +94,17 @@ def save_observation(db, release, scope, args, timestamp):
         )
 
 
-def test_progress(db, release, scope):
+def test_progress(db, release, scope, conflicts=None):
     rows = db.execute("SELECT * FROM test_observations WHERE release=? AND scope=? ORDER BY id DESC",
                       (release["id"], scope))
     latest = {}
     history = []
     for row in rows:
         item = decode(row)
+        conflict = (conflicts or {}).get(item["device"])
+        if (item["stage"] == "qa" and item["outcome"] == "pass"
+                and conflict and item.get("after_identity_conflict") != conflict["id"]):
+            item["identity_unconfirmed"] = True
         key = (item["stage"], item["device"], item["operation"])
         if key in latest:
             history.append(item)
@@ -106,7 +112,8 @@ def test_progress(db, release, scope):
             latest[key] = item
     stages = {stage: [] for stage in TEST_STAGES}
     for (stage, device, _), item in latest.items():
-        if stage == "qa" and latest[("installation", device, "")]["id"] != item["installation_id"]:
+        if stage == "qa" and (latest[("installation", device, "")]["id"] != item["installation_id"]
+                              or item.get("identity_unconfirmed")):
             history.append(item)
         else:
             stages[stage].append(item)
@@ -116,7 +123,12 @@ def test_progress(db, release, scope):
 def latest_qa_issues(testing):
     results = [*testing["stages"]["qa"], *(item for item in testing["history"] if item["stage"] == "qa")]
     latest = {}
+    severity = {"medium": 0, "high": 1, "critical": 2}
     for item in sorted(results, key=lambda entry: entry["id"]):
-        if item.get("severity") or (item["outcome"] == "pass" and item.get("version") and item.get("build")):
-            latest[(item["device"], item["operation"])] = item
-    return [item for item in latest.values() if item["outcome"] == "blocked" and item.get("severity")]
+        key = (item["device"], item["operation"])
+        if item["outcome"] == "pass" and item.get("version") and item.get("build") and not item.get("identity_unconfirmed"):
+            latest.pop(key, None)
+        elif item["outcome"] == "blocked" and item.get("severity") and (
+                key not in latest or severity[item["severity"]] >= severity[latest[key]["severity"]]):
+            latest[key] = item
+    return list(latest.values())

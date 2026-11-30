@@ -17,10 +17,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from assets import PLAY_COUNTS, SLOTS, inspect_images
-from approval import changes_since, comparable_sections, packet_sections
+from approval import changes_since, comparable_sections, packet_sections, section
 from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
-from intake import BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity as intake_identity, save_answers, unresolved as unanswered
+from intake import (BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity as intake_identity,
+                    open_questions, registration_matches, save_answers, unresolved as unanswered)
 from jdk import resolve_jdk
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
                        local_checks, probe_store, signing_inputs)
@@ -28,7 +29,7 @@ from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
-from workflow import decorate_steps, environment_steps, test_steps, workflows
+from workflow import NON_GATING, decorate_steps, environment_steps, test_steps, workflows
 
 ROOT = Path(__file__).resolve().parents[1]
 STORES = {"ios": ("App Store Connect", "https://appstoreconnect.apple.com/apps"),
@@ -43,6 +44,7 @@ MANUAL = {
 }
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\Z")
 BUNDLE = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\Z")
+REGISTRATION_CHANGED = "ストア登録先が変わりました。対象版の配信設定を再登録してください。"
 
 
 def now():
@@ -96,7 +98,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id")
         if not BUNDLE.fullmatch(target["bundle"]):
             raise ValueError("Bundle ID / applicationId を確認してください。")
         if target["build_method"] not in {"flutter", "xcode", "gradle", "ci"}:
@@ -104,6 +106,10 @@ def profile_from(source):
         for name in ("store_id", "provider", "auth_env", "team_id", "issuer_id", "transporter_key_id"):
             if target.get(name):
                 token(target[name])
+        console_ids = ("play_console_developer_id", "play_console_app_id")
+        if any(key in target for key in console_ids) and (platform != "android" or any(
+                not isinstance(target.get(key), str) or not re.fullmatch(r"[0-9]{1,24}", target[key]) for key in console_ids)):
+            raise ValueError("Play Consoleの開発者IDとアプリIDを数字の文字列で両方登録してください。")
         for name in ("build_command", "preflight", "qa_command", "capture_command"):
             if name in target:
                 argv = target[name]
@@ -168,7 +174,7 @@ def release_from(source, profile, value):
                     any(not isinstance(operation, str) or not operation.strip() or operation != operation.strip()
                         for operation in operations) or len(set(operations)) != len(operations)
                     for device, operations in plan.items())):
-            raise ValueError("test_plan には必須の端末名と重複のない操作名の配列を指定してください。")
+            raise ValueError("test_plan には端末名と重複のない操作名の配列を指定してください。")
     regions = value.get("regions", [])
     if not isinstance(regions, list) or any(not isinstance(region, str) or not re.fullmatch(r"[A-Z]{2}", region)
                                             for region in regions):
@@ -291,6 +297,8 @@ def observe(db, release, name, digest, missing):
 def contexts(profile, target, release, source, images, artifact):
     identity = [target["platform"], target["bundle"], release["version"], release["build"], release["track"]]
     store = [identity, target.get("store_id"), target.get("provider"), target.get("auth_env")]
+    if "play_console_app_id" in target:
+        store.extend([target["play_console_developer_id"], target["play_console_app_id"]])
     local_metadata = release.get("metadata")
     listing = tree_digest(Path(local_metadata)) if local_metadata and Path(local_metadata).is_dir() else None
     assets = [{key: value for key, value in image.items() if key != "path"} for image in images]
@@ -356,7 +364,7 @@ def artifact_status(target, release):
 
 def testing_scope(target, release):
     if release["platform"] == "ios" or (release["platform"] == "android" and release["track"] != "production"):
-        return fingerprint([target["bundle"], target.get("store_id"), target.get("provider")])
+        return fingerprint(list(intake_identity(target).values()))
     return None
 
 
@@ -370,11 +378,13 @@ def testing_status(db, target, release, scope):
         valid_scope = qa_gap_scope(target, release, artifact)
         entries = {(entry["device"], entry["operation"]): entry for entry in release["qa_gaps"] if entry["scope"] == valid_scope}
         decisions = [{key: entry[key] for key in ("device", "operation", "note", "decided_at")} for entry in entries.values()]
+    readbacks = saved_readbacks(db, target, release, include_history=False)
+    progress = test_progress(db, release, scope, readbacks["identity_conflicts"])
     return {"channel": channel, "invite": invite, "qa_decisions": decisions, "handoff": {
         "version": release["version"], "build": release["build"], "url": invite,
         "method": fields.get("delivery_method"), "tester_roster": fields.get("tester_roster"),
         "message": f"{channel} · {release['version']}（ビルド {release['build']}）" + (f"\n{invite}" if invite else ""),
-    }, **test_progress(db, release, scope)}
+    }, **progress}
 
 
 def qa_gap_scope(target, release, artifact):
@@ -389,7 +399,8 @@ def record_qa_gap(db, target, release, args):
     artifact = artifact_status(target, release)
     if artifact["state"] != "pass" or not args.note.strip():
         raise ValueError("署名済み成果物を照合し、本人判断と残るリスクを記録してください。")
-    current = test_progress(db, release, scope)
+    conflicts = saved_readbacks(db, target, release, include_history=False)["identity_conflicts"]
+    current = test_progress(db, release, scope, conflicts)
     if any(item["device"] == args.device and item["operation"] == args.operation and item["outcome"] == "blocked"
            for item in [*current["stages"]["qa"], *latest_qa_issues(current)]):
         raise ValueError("実施時に失敗した操作は、対応して再検証してください。")
@@ -408,8 +419,10 @@ def testing_section(db, target, release):
 
 
 def readback_scope(target):
-    return fingerprint([target["platform"], target["bundle"], target.get("store_id"),
-                        target.get("provider"), target.get("auth_env")])
+    scope = [target["platform"], target["bundle"], target.get("store_id"), target.get("provider"), target.get("auth_env")]
+    if "play_console_app_id" in target:
+        scope.extend([target["play_console_developer_id"], target["play_console_app_id"]])
+    return fingerprint(scope)
 
 
 def saved_conditions(db, target, release):
@@ -437,7 +450,7 @@ def saved_conditions(db, target, release):
 
 def save_conditions(db, target, release, args):
     values = validate_requirements(json.loads(args.values_json), release["platform"])
-    source = console_source(args.source, release["platform"])
+    source = console_source(args.source, target, app_required=bool(values.keys() - {"account", "agreements"}))
     app_scope = readback_scope(target)
     if not target.get("store_id") or not target.get("provider"):
         raise ValueError("管理画面で照合したストアIDとアカウントをアプリ設定に登録してください。")
@@ -456,37 +469,55 @@ def save_conditions(db, target, release, args):
 
 
 def conditions_report(release, saved):
-    return [{"key": key, "title": title, **saved.get(key, {"value": "unknown"})}
+    rows = [{"key": key, "title": title, **saved.get(key, {"value": "unknown"})}
             for key, (title, _) in STORE_CONDITIONS.items()
             if release["platform"] == "android" or key not in {"production_access", "minimum_testers", "minimum_days", "opted_in_testers"}]
+    if release["platform"] != "android":
+        rows.append({"key": "apple_territories", "title": "Appleのアプリ配信地域設定（ストア地域ID）",
+                     **saved.get("apple_territories", {"value": "unknown"})})
+    return rows
 
 
-def saved_readbacks(db, target, release):
+def saved_readbacks(db, target, release, *, include_history=True):
     scope = readback_scope(target)
+    # Installation and app settings describe the same device/build across Play tracks;
+    # publishing and participation are still facts about a single track only.
+    scoped = """WITH scoped AS (
+        SELECT * FROM readbacks WHERE scope=? AND (release=? OR (
+            kind IN ('device','running_app') AND release IN (
+                SELECT id FROM releases WHERE json_extract(data,'$.app')=? AND json_extract(data,'$.platform')=?
+                AND json_extract(data,'$.version')=? AND json_extract(data,'$.build')=?)))
+    ) """
+    parameters = (scope, release["id"], release.get("app"), release["platform"], release["version"], release["build"])
     current = {"devices": {}, "running_apps": {}, "latest_attempts": {}}
-    query = """SELECT kind,subject,data,time FROM readbacks WHERE release=? AND scope=?
-               AND id IN (
+    query = scoped + """SELECT kind,subject,data,time FROM scoped WHERE id IN (
                    SELECT COALESCE(MAX(CASE WHEN json_extract(data,'$.outcome') <> 'unconfirmed' THEN id END), MAX(id))
-                   FROM readbacks WHERE release=? AND scope=? GROUP BY kind,subject
+                   FROM scoped GROUP BY kind,subject
                )"""
-    for row in db.execute(query, (release["id"], scope, release["id"], scope)):
+    for row in db.execute(query, parameters):
         detail = {"observed_at": row["time"], **json.loads(row["data"])}
         if row["kind"] in ("device", "running_app"):
             current["devices" if row["kind"] == "device" else "running_apps"][row["subject"]] = detail
         else:
             current[row["kind"]] = detail
-    attempts = db.execute("""SELECT kind,subject,data,time FROM readbacks WHERE id IN (
-        SELECT MAX(id) FROM readbacks WHERE release=? AND scope=? GROUP BY kind,subject
-    )""", (release["id"], scope))
+    attempts = db.execute(scoped + """SELECT kind,subject,data,time FROM scoped WHERE id IN (
+        SELECT MAX(id) FROM scoped GROUP BY kind,subject
+    )""", parameters)
     for row in attempts:
         current["latest_attempts"].setdefault(row["kind"], {})[row["subject"]] = {
             "observed_at": row["time"], **json.loads(row["data"])}
-    current["history"] = [
-        {"id": row["id"], "kind": row["kind"], "subject": row["subject"], "observed_at": row["time"],
-         **json.loads(row["data"])}
-        for row in db.execute("SELECT * FROM readbacks WHERE release=? AND scope=? ORDER BY id DESC LIMIT 20",
-                              (release["id"], scope))
-    ]
+    current["identity_conflicts"] = {
+        row["subject"]: {"id": row["id"], "observed_at": row["time"]}
+        for row in db.execute(scoped + """SELECT id,subject,time FROM scoped WHERE id IN (
+          SELECT MAX(id) FROM scoped WHERE kind IN ('device','running_app')
+          AND json_extract(data,'$.outcome') IN ('mismatch','not_installed') GROUP BY subject)""", parameters)
+    }
+    if include_history:
+        return {**current, "history": [
+            {"id": row["id"], "kind": row["kind"], "subject": row["subject"], "observed_at": row["time"],
+             "release_id": row["release"], **json.loads(row["data"])}
+            for row in db.execute(scoped + "SELECT * FROM scoped ORDER BY id DESC LIMIT 20", parameters)
+        ]}
     return current
 
 
@@ -503,7 +534,7 @@ def record_identity(db, target, release, args):
         if ((args.surface == "test_store" and testing_scope(target, release) is None)
                 or (args.surface == "production_store" and release["track"] != "production")):
             raise ValueError("案件のストア工程と照会種別が一致しません。")
-        source = console_source(args.source, release["platform"])
+        source = console_source(args.source, target, app_required=True)
         result = {"source": "console", "reference": source, "outcome": "observed", "state": token(args.state),
                   "build": token(args.build), "version": token(args.version)}
         if args.version != release["version"]:
@@ -519,6 +550,18 @@ def record_identity(db, target, release, args):
                   "message": args.note.strip()}
         save_readback(db, target, release, args.surface, args.device.strip(), result)
     return saved_readbacks(db, target, release)
+
+
+def observed_intake(release, target, conditions):
+    report = checklist(release, target)
+    account = conditions.get("account", {}).get("value")
+    agreements = conditions.get("agreements", {}).get("value")
+    value = (account if account in {"sign_in", "identity"} else "agreement" if agreements == "action_required" else
+             "ready" if account == "ready" and agreements == "active" else None)
+    if value:
+        field = next(item for item in report["fields"] if item["key"] == "account_setup")
+        field.update(value=value, state="observed")
+    return report
 
 
 def attach_workflow(db, target, release, state, keys=None):
@@ -542,9 +585,25 @@ def attach_workflow(db, target, release, state, keys=None):
         incomplete.remove("child_law_attestation")
     if incomplete and release["track"] != "internal":
         state["checks"].append(finding("store_declarations", "blocked", "管理画面で未確定の申告があります。" + "、".join(incomplete)))
-    if release["platform"] == "android" and release["track"] == "production" and production_access_blocked(conditions):
-        access = conditions["production_access"]
-        state["checks"].append(finding("production_access", "blocked", "Play Consoleで製品版アクセスが未付与です。", **access))
+    store_regions = conditions.get("regions", {})
+    if release["track"] == "production" and release.get("regions") and isinstance(store_regions.get("value"), list):
+        planned, saved = set(release["regions"]), set(store_regions["value"])
+        if planned != saved:
+            missing, unexpected = sorted(planned - saved), sorted(saved - planned)
+            state["checks"].append(finding("store_regions", "blocked",
+                f"予定とストアの配信地域が異なります。未設定: {', '.join(missing) or 'なし'}／予定外: {', '.join(unexpected) or 'なし'}。",
+                missing=missing, unexpected=unexpected, **store_regions))
+    if release["platform"] == "android" and release["track"] == "production":
+        access = conditions.get("production_access", {"value": "unknown"})
+        if production_access_blocked(conditions):
+            counts = [f"{STORE_CONDITIONS[key][0]}: {conditions[key]['value']}"
+                      for key in ("opted_in_testers", "minimum_testers", "minimum_days")
+                      if type(conditions.get(key, {}).get("value")) is int]
+            suffix = f"（{'、'.join(counts)}）" if counts else ""
+            state["checks"].append(finding("production_access", "blocked", "Play Consoleで製品版アクセスが未付与です。" + suffix, **access))
+        elif release.get("first") is True and (access["value"] == "unknown" or access.get("unavailable_since")):
+            state["checks"].append(finding("production_access", "pending",
+                                            "初回配信の製品版アクセスをPlay Consoleの対象アプリで照合してください。", **access))
     if release["track"] == "production":
         tests = [state["testing"]] if "testing" in state else linked_test_statuses(db, target, release)
         issues = [f"{test['channel']} · {item['device']} · {item['operation']}"
@@ -552,12 +611,8 @@ def attach_workflow(db, target, release, state, keys=None):
         if issues:
             state["checks"].append(finding("test_regressions", "blocked", "対象ビルドの実機QAで観測した重大な問題\n" + "\n".join(issues),
                                            category="observed_failure"))
-    report = checklist(release, target)
-    if account_condition in {"ready", "sign_in", "identity"} or agreement_condition == "action_required":
-        field = next(item for item in report["fields"] if item["key"] == "account_setup")
-        field.update(value="agreement" if agreement_condition == "action_required" else account_condition, state="observed")
     state.update(readbacks=readbacks, store_conditions=conditions_report(release, conditions),
-                 intake=report, draft_settings={
+                 intake=observed_intake(release, target, conditions), draft_settings={
         "play_staging": bool(target.get("play_staging")), "play_edit_state": (
             edit[0]["state"] if edit_current else "changed" if edit else None),
         "api_ready": auth_checks(target, release)[0]["outcome"] == "credential_present",
@@ -594,7 +649,7 @@ def snapshot(db, profile, release):
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))
-    terms_set = (release.get("registration_identity", intake_identity(target)) == intake_identity(target)
+    terms_set = (registration_matches(release, target)
                  and release.get("regions") and isinstance(release.get("price"), str)
                  and release["price"].strip() and release.get("publication")
                  and type(release.get("purchases")) is bool and type(release.get("first")) is bool)
@@ -620,10 +675,12 @@ def snapshot(db, profile, release):
             decision = observe(db, release, "finding-" + item["finding_key"], keys["finding_review"], "")
             if decision["state"] == "stale" and "resolution" not in item:
                 item["review_stale"] = True
-            if decision["state"] == "reviewed" and "resolution" not in item:
+            if decision["state"] == "reviewed":
                 if decision["decision"]["outcome"] == "confirmed_issue":
                     item["confirmed_issue"] = decision["decision"]
-                else:
+                    if "resolution" in item:
+                        item["automated_resolution"] = item.pop("resolution")
+                elif "resolution" not in item:
                     item["resolution"] = decision["decision"]
         if source_check.get("audit_complete"):
             source_check["state"] = "blocked" if any(
@@ -645,19 +702,17 @@ def snapshot(db, profile, release):
     has_qa = db.execute("SELECT 1 FROM evidence WHERE release=? AND name='qa'", (release["id"],)).fetchone()
     if target.get("qa_command") or has_qa or target.get("qa_required"):
         qa = observe(db, release, "qa", keys["qa"], "対象成果物で登録済みQAを実行してください。")
-        # A failed suite stays actionable. Only missing evidence for additional QA is non-gating.
+        latest = db.execute("SELECT name FROM evidence WHERE release=? AND digest=? AND name IN ('qa','qa-attempt') "
+                            "ORDER BY rowid DESC LIMIT 1", (release["id"], keys["qa"])).fetchone()
+        if latest and latest["name"] == "qa-attempt" and qa["state"] != "blocked":
+            qa.update({key: value for key, value in observe(db, release, "qa-attempt", keys["qa"], "").items() if key != "name"})
+        # Only a recorded test result can establish a failure; an exit code alone cannot.
         qa["category"] = ("observed_failure" if qa["state"] == "blocked" else
-                          "required" if target.get("qa_required") else "additional_qa")
+                          "required" if target.get("qa_required", bool(target.get("qa_command"))) else
+                          "unverified_risk" if qa["state"] == "not_checked" else "additional_qa")
         stages.append(qa)
     store, console = STORES[target["platform"]]
-    operations = []
-    for row in db.execute(
-        "SELECT action,state,time,data FROM operations WHERE release=? ORDER BY time DESC", (release["id"],)
-    ):
-        entry = {name: row[name] for name in ("action", "state", "time")}
-        if row["action"] == "store-status":
-            entry["remoteState"] = json.loads(row["data"]).get("state")
-        operations.append(entry)
+
     publication = next((item for item in stages if item["name"] == "publication"), None)
     blocked = next((item["message"] for item in stages if item["state"] != "pass"), None)
     if publication and publication["state"] == "pass":
@@ -665,7 +720,7 @@ def snapshot(db, profile, release):
     state = {"id": release["id"], "app": profile["name"], "platform": target["platform"], "store": store,
             "console": console, "bundle": target["bundle"], "store_id": target.get("store_id"),
             "version": release["version"], "build": release["build"], "track": release["track"],
-            "regions": release.get("regions", []), "images": images, "checks": stages, "operations": operations,
+            "regions": release.get("regions", []), "images": images, "checks": stages, "operations": operation_statuses(db, release),
             "can_run_qa": bool(target.get("qa_command")),
             "next": blocked or "対象版のストア状態を照会してください。",
             **testing_section(db, target, release)}
@@ -789,9 +844,10 @@ def audit_source(db, profile, release, target, artifact, key):
 
 def audit_metadata(db, release, target, key):
     cmd = [sys.executable, str(ROOT / "scripts/metadata-audit.py"), release["metadata"],
-           "--platform", "google" if target["platform"] == "android" else "apple", "--check-urls"]
+           "--platform", "google" if target["platform"] == "android" else "apple", "--check-urls", "--release-check"]
     meta = run(cmd, timeout=240)
-    record(db, release, "metadata", key, "blocked" if meta.returncode else "pass",
+    state = {0: "pass", 2: "blocked"}.get(meta.returncode, "not_checked")
+    record(db, release, "metadata", key, state,
            {"message": meta.stdout.decode(errors="replace").strip() or "掲載原稿の監査結果を確認してください。"})
 
 
@@ -872,7 +928,7 @@ class Blocked(ValueError):
 
 def require_ready(state, excluded=()):
     open_checks = [item for item in state["checks"] if item["state"] != "pass" and item["name"] not in excluded
-                   and item.get("category") not in {"additional_qa", "decision"}]
+                   and item.get("category") not in NON_GATING]
     if open_checks:
         raise Blocked("対象版の必須項目が残っています。", state)
 
@@ -880,6 +936,16 @@ def require_ready(state, excluded=()):
 def history(db, release, action):
     return list(db.execute("SELECT * FROM operations WHERE release=? AND action=? ORDER BY time DESC",
                            (release["id"], action)))
+
+
+def operation_statuses(db, release):
+    operations = []
+    for row in db.execute("SELECT action,state,time,data FROM operations WHERE release=? ORDER BY time DESC", (release["id"],)):
+        entry = {name: row[name] for name in ("action", "state", "time")}
+        if row["action"] == "store-status":
+            entry["remoteState"] = json.loads(row["data"]).get("state")
+        operations.append(entry)
+    return operations
 
 
 def save_operation(db, release, action, digest, state, data):
@@ -906,31 +972,42 @@ def review_sections(db, target, release, state, action, metadata_digest):
                            linked_test_statuses(db, target, release))
 
 
+def reconcile_requests(db, release, remote, reconciled):
+    received = []
+    for action in ("submit", "publish"):
+        for previous in history(db, release, action):
+            if previous["state"] not in {"running", "unknown", "requested"}:
+                continue
+            details = json.loads(previous["data"])
+            if reconciled(action, details["before"], remote, release, details):
+                save_operation(db, release, action, previous["digest"], "received", details)
+                received.append(action)
+    return received
+
+
 def dispatch_store(db, release, action, adapter, state=None, keys=None, approval=None, target=None, *,
                    save_approval=False, use_approval=False):
     from stores import StoreError
 
     remote = adapter.status(release)
     if action == "store-status":
-        for pending_action in ("submit", "publish"):
-            for previous in history(db, release, pending_action):
-                if previous["state"] not in {"running", "unknown", "requested"}:
-                    continue
-                details = json.loads(previous["data"])
-                if adapter.reconciled(pending_action, details["before"], remote, release):
-                    save_operation(db, release, pending_action, previous["digest"], "received", details)
+        if reconciled := getattr(adapter, "reconciled", None):
+            reconcile_requests(db, release, remote, reconciled)
         observation = fingerprint(remote)
         save_operation(db, release, action, observation, "observed", remote)
         return {"remote": remote, "console": state["console"]}
     for previous in history(db, release, action):
         details = json.loads(previous["data"])
         if previous["state"] in {"running", "unknown", "requested"}:
-            if adapter.reconciled(action, details["before"], remote, release):
+            if adapter.reconciled(action, details["before"], remote, release, details):
                 save_operation(db, release, action, previous["digest"], "received", details)
                 return {"state": "received", "remote": remote}
             raise StoreError("送信結果を確定できません。公式画面で対象版を確認してください。")
-        if previous["state"] == "received" and adapter.reconciled(action, details["before"], remote, release):
-            return {"state": "received", "remote": remote}
+        if previous["state"] == "received":
+            if adapter.reconciled(action, details["before"], remote, release, details):
+                return {"state": "received", "remote": remote}
+            return {"state": "reconciliation_required", "remote": remote,
+                    "message": "受付を確認した操作と現在のストア状態が一致しません。再送せず公式画面で対象版と差分を確認してください。"}
 
     require_ready(state, ("publication",))
     operation = adapter.describe(action, release, remote)
@@ -945,6 +1022,13 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     sections = []
     if target is not None:
         sections = review_sections(db, target, release, state, action, keys["metadata"])
+        if "store_price_schedule" in operation:
+            pricing = operation["store_price_schedule"]
+            rows = [("配信地域（Apple地域ID）", "、".join(operation["store_territories"])),
+                    ("基準地域", pricing["base_territory"])]
+            rows.extend((item["territory"], f"{item['currency']} {item['price']} · "
+                         f"{item['start'] or '開始済み'} 〜 {item['end'] or '期限なし'}") for item in pricing["prices"])
+            sections.append(section("live_terms", "操作直前にストアで照合した配信地域・価格", rows))
         summary["approval_packet_sha256"] = fingerprint(comparable_sections(sections))
     confirmation = fingerprint(summary)
     if use_approval:
@@ -970,7 +1054,11 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         save_operation(db, release, action, confirmation, "unknown" if exc.uncertain else "rejected", summary)
         raise
     save_operation(db, release, action, confirmation, "requested", summary)
-    return {"state": "requested", "remote": adapter.status(release)}
+    observed = adapter.status(release)
+    if adapter.reconciled(action, remote, observed, release, summary):
+        save_operation(db, release, action, confirmation, "received", summary)
+        return {"state": "received", "remote": observed}
+    return {"state": "requested", "remote": observed}
 
 
 def attest(db, profile, release, args):
@@ -1013,8 +1101,7 @@ def preflight(db, profile, release, with_store, folder=None):
         plan_scope = keys["declaration_plan"]
     except (ValueError, OSError, subprocess.TimeoutExpired):
         keys, plan_scope = {}, None
-    account_scope = fingerprint([[target["platform"], target["bundle"], release["version"], release["build"], release["track"]],
-                                 target.get("store_id"), target.get("provider"), target.get("auth_env")])
+    account_scope = keys.get("account") or fingerprint([readback_scope(target), release["id"]])
     checks = local_checks(target, release, profile["repo"])
     checks += environment_checks(folder or workspace(), profile, target, release)
     account = observe(db, release, "account", account_scope,
@@ -1033,6 +1120,11 @@ def preflight(db, profile, release, with_store, folder=None):
     receipt = observe(db, release, call, account_scope, "APIの読み取り照会は未実施です。")
     if with_store:
         result = probe_store(target, release)
+        if target["platform"] != "android" and target.get("store_id"):
+            source = f"https://api.appstoreconnect.apple.com/v1/apps/{target['store_id']}/appAvailabilityV2"
+            with db:
+                db.execute("INSERT INTO store_conditions(scope,field,value,source,time) VALUES (?,?,?,?,?)",
+                           (readback_scope(target), "apple_territories", encoded(result.get("apple_territories", "unknown")), source, now()))
         if remote := result.get("remote"):
             phase = "production" if release["track"] == "production" else "test"
             save_readback(db, target, release, phase + "_store", "",
@@ -1128,6 +1220,16 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
         result = store_readback(target, release, phase)
         save_readback(db, target, release, phase + "_store", "", result)
         store_progress = {"check": "store", "outcome": result["outcome"]}
+        if phase == "production" and result.get("source") == "app_store_connect_api" and result["outcome"] == "observed":
+            from stores import Apple
+            if any(row["state"] in {"running", "unknown", "requested"} for action in ("submit", "publish")
+                   for row in history(db, release, action)):
+                try:
+                    if received := reconcile_requests(db, release, result, Apple(target).reconciled):
+                        store_progress["received_operations"] = received
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+                    progress.append({"check": "store_operation", "outcome": "unconfirmed",
+                                     "message": "送信した操作の受付は未確認です。再送せず対象の審査IDを公式画面で確認してください。"})
         if result.get("message"):
             store_progress["message"] = result["message"]
         progress.append(store_progress)
@@ -1172,13 +1274,14 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
             local_issue = "ローカルの準備結果を読み戻せません。配信設定・ソースを確認してください。"
             attach_workflow(db, target, release, state)
     else:
+        state.update(testing_section(db, target, release))
         attach_workflow(db, target, release, state, keys if local_issue is None else None)
     if advance and local_issue is None:
         attempted = set()
         while True:
             steps = state["workflow"]["phases"][phase]
             task = next((item for item in steps if item["code"] not in attempted and item["category"] == "runnable"
-                         and item.get("command") and (
+                         and item.get("command") and (args.prepare or not item.get("retry_only")) and (
                              item["code"] in {"qa", "registered_qa", "local_draft"}
                              or item["code"] == "publication" and args.store
                              or item["code"] == "upload_build" and getattr(args, "upload_build", False)
@@ -1227,7 +1330,8 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
     return {"resume": {"id": release["id"], "phase": phase, "state": steps[0]["state"], "steps": steps,
                        "progress": progress, "workflow": workflow, "readbacks": state["readbacks"],
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
-                       "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"]}}
+                       "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
+                       "operations": operation_statuses(db, release), **({"testing": state["testing"]} if "testing" in state else {})}}
 
 
 def parse():
@@ -1247,6 +1351,9 @@ def parse():
     intake.add_argument("--revision", help="表示した確認リストの更新確認値")
     intake.add_argument("--reuse-from", help="同一ストア・同一トラックで方針を確認済みの案件ID")
     intake.add_argument("--reuse", action="append", choices=sorted(REUSABLE), help="本人が引き継ぐと決めた項目")
+    kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
+    kickoff.add_argument("ids", nargs="+", metavar="ID")
+    kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")
     receipt = commands.add_parser("import-qa")
     receipt.add_argument("id")
     receipt.add_argument("file", type=Path)
@@ -1347,6 +1454,27 @@ def import_qa(db, profile, release, path):
 
 def execute(folder, db, args, *, already_locked=False):
     command = args.command
+    if command == "kickoff":
+        # Resolve the entire selection before any network activity.
+        selected = [fetch(db, "releases", identifier) for identifier in dict.fromkeys(args.ids)]
+        batch = []
+        for release in selected:
+            identifier = release["id"]
+            profile = fetch(db, "profiles", release["app"])
+            if not registration_matches(release, profile["targets"][release["platform"]]):
+                batch.append({"id": identifier, "platform": release["platform"], "open_questions": [],
+                              "preflight": {"error": REGISTRATION_CHANGED}})
+                continue
+            extra = {}
+            if args.store:
+                try:
+                    extra["preflight"] = execute(folder, db, argparse.Namespace(command="preflight", id=identifier, store=True))["preflight"]
+                except (ValueError, OSError, subprocess.TimeoutExpired):
+                    extra["preflight"] = {"error": "事前確認を完了できません。対象アプリの登録と接続を確認してください。"}
+            current = execute(folder, db, argparse.Namespace(command="intake", id=identifier, answers_json=None, revision=None))
+            batch.append({"id": identifier, "platform": release["platform"], **current,
+                          "open_questions": open_questions(current["intake"]), **extra})
+        return {"platforms": sorted({release["platform"] for release in selected}), "releases": batch}
     if command == "resume":
         if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)) and (not args.id or not args.run or not args.store):
             raise ValueError("下書き更新またはビルド投入には対象版と --run --store を指定してください。")
@@ -1429,6 +1557,11 @@ def execute(folder, db, args, *, already_locked=False):
         release = fetch(db, "releases", args.id)
         profile = fetch(db, "profiles", release["app"])
         target = profile["targets"][release["platform"]]
+        if not registration_matches(release, target):
+            if command == "intake" and args.answers_json is None and not getattr(args, "reuse", None):
+                return {"intake": checklist(release, target), "store_conditions": conditions_report(release, {}), "error": REGISTRATION_CHANGED}
+            if command != "preflight" or args.store:
+                raise ValueError(REGISTRATION_CHANGED)
         if command == "resume":
             return resume_release(db, profile, release, args, folder)
         if command == "approval-packet":
@@ -1448,7 +1581,8 @@ def execute(folder, db, args, *, already_locked=False):
             if bool(reuse_from) != bool(reuse):
                 raise ValueError("引継ぎ元と引き継ぐ項目を両方指定してください。")
             if args.answers_json is None and not reuse:
-                return {"intake": report, "store_conditions": conditions_report(release, saved_conditions(db, target, release))}
+                conditions = saved_conditions(db, target, release)
+                return {"intake": observed_intake(release, target, conditions), "store_conditions": conditions_report(release, conditions)}
             if args.revision is not None and args.revision != report["revision"]:
                 raise ValueError("確認リストが更新されました。対象版を開き直し、差分を確認してください。")
             try:
@@ -1466,8 +1600,6 @@ def execute(folder, db, args, *, already_locked=False):
                         or any(fields.get(key, {}).get("state") != "saved" for key in reuse)):
                     raise ValueError("確認済みの項目を、今回の回答と重複しないよう指定してください。")
                 inherited = {key: fields[key]["value"] for key in reuse}
-            if release.get("registration_identity", intake_identity(target)) != intake_identity(target):
-                raise ValueError("ストア登録先が変わりました。対象版の配信設定を再登録してください。")
             save_answers(release, target, {**inherited, **answers} if inherited else answers, now())
             release["intake"]["reused_from"].update({key: reuse_from for key in inherited})
             save_config(db, "releases", release)
@@ -1490,12 +1622,15 @@ def execute(folder, db, args, *, already_locked=False):
                 url = None if args.clear else validate_invite(args.url, target, release["track"])
                 record(db, release, "test-invite", scope, "pass", {"message": "", "url": url})
             else:
+                conflict = None
                 if args.stage == "qa" and (args.outcome == "pass" or getattr(args, "severity", None)):
-                    readbacks = saved_readbacks(db, target, release)
-                    receipts = [readbacks[key].get((args.device or "").strip(), {}) for key in ("devices", "running_apps")]
+                    readbacks = saved_readbacks(db, target, release, include_history=False)
+                    alias = (args.device or "").strip()
+                    receipts = [readbacks[key].get(alias, {}) for key in ("devices", "running_apps")]
                     if any(receipt.get("outcome") in {"mismatch", "not_installed"} for receipt in receipts):
                         raise ValueError("端末と起動中アプリの版を対象ビルドに揃え、改めて照合してください。")
-                save_observation(db, release, scope, args, now())
+                    conflict = readbacks["identity_conflicts"].get(alias)
+                save_observation(db, release, scope, args, now(), after_conflict=conflict)
             testing = testing_status(db, target, release, scope)
             return {"testing": testing, "test_workflow": decorate_steps(release, {"app": profile["name"]}, "test",
                     test_steps(release, testing, saved_readbacks(db, target, release), checklist(release, target)))}
@@ -1517,10 +1652,21 @@ def execute(folder, db, args, *, already_locked=False):
             state, keys = snapshot(db, profile, release)
             if command == "qa" and next(item["state"] for item in state["checks"] if item["name"] == "artifact") != "pass":
                 raise ValueError("署名済み成果物を確認してからQAを実行してください。")
-            result = run(expand(argv, release), profile["repo"], timeout=7200)
-            if command == "qa":
-                record(db, release, "qa", keys["qa"], "blocked" if result.returncode else "pass",
-                       {"message": f"登録済みQAの終了コードは {result.returncode} です。"})
+            try:
+                result = run(expand(argv, release), profile["repo"], timeout=7200)
+            except (OSError, subprocess.TimeoutExpired):
+                if command != "qa":
+                    raise
+                record(db, release, "qa-attempt", keys["qa"], "not_checked", {
+                    "message": "QAを実行できませんでした。実行環境と登録済み手順を確認して再試行してください。",
+                    "outcome": "runner_unavailable"})
+                return snapshot(db, profile, release)[0]
+            if command == "qa" and result.returncode:
+                record(db, release, "qa-attempt", keys["qa"], "not_checked", {
+                    "message": f"QAが終了コード {result.returncode} で停止しました。実行ログで環境要因とアプリの問題を切り分けてください。",
+                    "outcome": "unclassified_failure", "exit_code": result.returncode})
+            elif command == "qa":
+                record(db, release, "qa", keys["qa"], "pass", {"message": "登録済みQAが通過しました。"})
             elif result.returncode:
                 raise ValueError(f"再撮影の終了コードは {result.returncode} です。")
             return snapshot(db, profile, release)[0]

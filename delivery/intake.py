@@ -73,7 +73,7 @@ def questions(release):
                        (("confirmed", "対象アカウントを照合済み"), *NA), "testing")
         yield question("delivery_method", "参加リンクの届け方", "例　確認済みテスター宛てのメールに参加リンクとビルド番号を記載",
                        (("email", "確認済み宛先へメール"), ("direct", "端末で開ける既存の連絡経路"), *NA), "testing")
-        yield question("test_plan", "実機QAの端末と必須操作", "例　Android QA: PDFを開く, 再起動後に表示（1端末につき1行）",
+        yield question("test_plan", "実機QAの端末と操作", "例　Android QA: PDFを開く, 再起動後に表示（1端末につき1行）",
                        group="devices")
     devices = {"ios": (("iphone", "iPhone"), ("ipad", "iPad")),
                "android": (("android_phone", "Androidスマートフォン"), ("android_tablet", "Androidタブレット")),
@@ -83,7 +83,13 @@ def questions(release):
 
 
 def identity(target):
-    return {key: target.get(key) for key in ("bundle", "store_id", "provider")}
+    keys = ("bundle", "store_id", "provider")
+    console_ids = ("play_console_developer_id", "play_console_app_id")
+    return {**{key: target.get(key) for key in keys}, **{key: target[key] for key in console_ids if key in target}}
+
+
+def registration_matches(release, target):
+    return release.get("registration_identity", identity(target)) == identity(target)
 
 
 def plan_text(plan):
@@ -92,10 +98,10 @@ def plan_text(plan):
 
 def prefill(release, target):
     current = release.get("intake", {})
-    valid_scope = current.get("identity") == identity(target) and release.get("registration_identity", identity(target)) == identity(target)
-    values = current.get("answers", {}).copy() if valid_scope else {}
-    if release.get("registration_identity", identity(target)) != identity(target):
+    if not registration_matches(release, target):
         return {}, {}
+    valid_scope = current.get("identity") == identity(target)
+    values = current.get("answers", {}).copy() if valid_scope else {}
     for key in ("first", "purchases"):
         value = release.get(key)
         if type(value) is bool:
@@ -147,7 +153,7 @@ def parse_plan(value):
         names = [operation.strip() for operation in operations.split(",")]
         if (not separator or not device or device in plan or any(not name for name in names)
                 or len(names) != len(set(names))):
-            raise ValueError("実機QAは「端末の表示名: 必須操作, 必須操作」の形式で1端末ずつ入力してください。")
+            raise ValueError("実機QAは「端末の表示名: 操作, 操作」の形式で1端末ずつ入力してください。")
         plan[device] = names
     return plan
 
@@ -220,6 +226,16 @@ def save_answers(release, target, answers, timestamp):
 def unresolved(report, keys):
     return [item["title"] for item in report["fields"]
             if item["key"] in keys and item["state"] in ("missing", "undecided", "changed")]
+
+
+def open_questions(report):
+    fields = {item["key"]: item for item in report["fields"]}
+    group = fields.get("tester_group", {}).get("value")
+    inactive = {"tester_roster"} if group not in {"invited", "closed"} else set()
+    if group == "na":
+        inactive.add("delivery_method")
+    return [field for key, field in fields.items() if key not in inactive and (
+        field["state"] in {"missing", "undecided", "changed"} or key == "tester_roster" and field["value"] == "na")]
 
 
 def summary_rows(report):

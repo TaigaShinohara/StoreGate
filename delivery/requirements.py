@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 CONDITIONS = {
     "account": ("アカウント・認証", {"ready", "sign_in", "identity", "restricted", "unknown"}),
     "agreements": ("契約・規約", {"active", "action_required", "unknown"}),
-    "production_access": ("製品版アクセス", {"granted", "application_available", "closed_test_required", "unknown"}),
+    "production_access": ("製品版アクセス", {"granted", "not_required", "application_available", "closed_test_required", "unknown"}),
     "minimum_testers": ("必要な参加者数", None),
     "minimum_days": ("必要な連続参加日数", None),
     "opted_in_testers": ("参加中の人数", None),
@@ -19,13 +19,28 @@ DECLARATIONS = {"data_safety", "target_audience", "child_law_attestation", "age_
                 "encryption", "advertising", "app_access", "content_rights", "trader_status", "foreground_service"}
 
 
-def console_source(value, platform):
+def console_source(value, target, *, app_required=False):
+    platform = target["platform"]
+    store_id = target.get("store_id")
     host = "play.google.com" if platform == "android" else "appstoreconnect.apple.com"
     url = urlsplit(value)
-    if (url.scheme, url.netloc) != ("https", host) or url.query or url.fragment or not re.fullmatch(
+    if (url.scheme, url.netloc) != ("https", host) or url.query or url.fragment or {".", ".."} & set(url.path.split("/")) or not re.fullmatch(
         r"/[A-Za-z0-9_./-]+", url.path
     ) or (platform == "android" and not url.path.startswith("/console/")):
         raise ValueError("対象ストアの管理画面URLを指定してください。")
+    if platform == "android":
+        developer, app = target.get("play_console_developer_id"), target.get("play_console_app_id")
+        match = re.match(r"^/console/(?:u/[0-9]+/)?developers/([0-9]+)(?:/app/([0-9]+)(?:/|$)|/(?!app(?:/|$))|$)", url.path)
+        if app_required and not (match and match[2]):
+            raise ValueError("Play Consoleで対象アプリを開いた画面のURLを指定してください。")
+        if not (developer and app):
+            raise ValueError("対象のPlay Consoleの開発者IDとアプリIDをプロファイルに登録してください。")
+        if not match or match[1] != developer or (match[2] is not None and match[2] != app):
+            raise ValueError("対象アプリとアカウントに一致するPlay ConsoleのURLを指定してください。")
+    else:
+        app = re.match(r"^/apps/([0-9]+)(?:/|$)", url.path)
+        if (app_required and not app) or (app and app[1] != store_id):
+            raise ValueError("対象のApp Store ConnectアプリIDと一致する管理画面URLを指定してください。")
     return value
 
 

@@ -3,8 +3,9 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(dirname "$here")"
-qa_dir="$(mktemp -d "${STOREGATE_UI_BUILD_ROOT:-/private/tmp}/storegate-delivery-ui.XXXXXX")"
-workspace="$(mktemp -d /private/tmp/storegate-delivery-state.XXXXXX)"
+state_root="$(cd "${TMPDIR:-/private/tmp}" && pwd -P)"
+qa_dir="$(mktemp -d "${STOREGATE_UI_BUILD_ROOT:-$state_root}/storegate-delivery-ui.XXXXXX")"
+workspace="$(mktemp -d "$state_root/storegate-delivery-state.XXXXXX")"
 build="$qa_dir/build"
 bundle="$build/StoreGate.app"
 export TMPDIR="$qa_dir/tmp"
@@ -63,7 +64,7 @@ gate record-test "$id" availability --outcome blocked --source tester --device '
 gate record-test "$id" installation --outcome pass --source tester --device 'Android QA' --version 1.0.12 \
     --build 108 --build-source store --note 'Playから取得'
 
-bash "$here/run-ui-check.sh" "$bundle" "$workspace" python3 -c '
+STOREGATE_UI_STATE_ROOT="$state_root" bash "$here/run-ui-check.sh" "$bundle" "$workspace" python3 -c '
 from pathlib import Path
 import sys, time
 
