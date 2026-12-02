@@ -985,6 +985,51 @@ def reconcile_requests(db, release, remote, reconciled):
     return received
 
 
+PACK_FILES = ("review_notes.txt", "apple_declarations.json")
+
+
+def pack_digest(release):
+    """Hashes of the owner-written answers that are saved to the store, so an approval covers their exact text."""
+    folder = release.get("metadata")
+    if not folder:
+        return None
+    found = {name: digest(Path(folder) / name) for name in PACK_FILES if (Path(folder) / name).is_file()}
+    return found or None
+
+
+def sync_apple_pack(adapter, release):
+    """Save the review notes and declarations that the owner wrote into the listing folder, if any."""
+    from stores import apple_declarations_from_pack, review_notes_from_pack
+    if not release.get("metadata"):
+        return {}
+    folder, done = Path(release["metadata"]), {}
+    if (folder / PACK_FILES[0]).is_file():
+        done["review_notes"] = adapter.sync_review_notes(release, review_notes_from_pack(release))["state"]
+    if (folder / PACK_FILES[1]).is_file():
+        answers = apple_declarations_from_pack(release)
+        done["age_rating"] = adapter.sync_age_rating(release, answers["ageRating"])["state"]
+        done["export_compliance"] = adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])["state"]
+    return done
+
+
+def submit_with_saved_approval(folder, db, release):
+    """Submit for review only when an approval saved earlier matches the current summary exactly.
+    It never saves an approval itself and never publishes."""
+    try:
+        result = execute(folder, db, argparse.Namespace(command="submit", id=release["id"], use_approval=True,
+                                                        save_approval=None, approve=None), already_locked=True)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        return {"check": "submit", "outcome": "unconfirmed",
+                "message": str(exc) if isinstance(exc, ValueError) else "送信結果を確認できません。再送せず対象版のストア状態を照会してください。"}
+    outcome = result.get("state", "unconfirmed")
+    row = {"check": "submit", "outcome": outcome}
+    if outcome in {"confirmation_required", "approval_changed"}:
+        row.update(confirmation=result["confirmation"], changed_inputs=result.get("changed_inputs", []),
+                   message="保存済みの承認がないか、承認後に内容が変わりました。確認票(approval-packet)で内容を見て、"
+                           "同じ内容を --save-approval で承認すると送信できます。")
+    return row
+
+
 def dispatch_store(db, release, action, adapter, state=None, keys=None, approval=None, target=None, *,
                    save_approval=False, use_approval=False):
     from stores import StoreError
@@ -1016,6 +1061,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     if release.get("region_scope") == WORLDWIDE:
         summary["region_scope"] = WORLDWIDE
     summary.update(operation, action=action, before=remote, evidence=keys, images=state["images"])
+    if pack := pack_digest(release):
+        summary["review_pack"] = pack
     artifact = next((item for item in state["checks"] if item["name"] == "artifact"), None)
     if artifact:
         summary["artifact_sha256"] = artifact.get("sha256")
@@ -1313,6 +1360,14 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 local_issue = "準備後の状態を読み戻せません。配信設定とソースを確認してください。"
                 break
+    if (advance and getattr(args, "submit", False) and phase == "production" and local_issue is None
+            and platform in ("ios", "macos")):
+        progress.append(submit_with_saved_approval(folder, db, release))
+        try:
+            state, keys = snapshot(db, profile, release)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            local_issue = "送信後の状態を読み戻せません。対象版のストア状態を公式画面で確認してください。"
+            attach_workflow(db, target, release, state)
     workflow = state["workflow"]
     steps = workflow["phases"][phase]
     if steps[0]["state"] != "complete":
@@ -1368,6 +1423,7 @@ def parse():
     resume.add_argument("--apply-drafts", action="store_true", help="指定した1案件のストア下書きを照合・更新する（--run --store と併用）")
     resume.add_argument("--build-missing", action="store_true", help="指定した1案件に成果物がなければローカルビルドする（--run と併用）")
     resume.add_argument("--upload-build", action="store_true", help="指定した1案件のAppleビルドを投入・紐づけ照合する（--run --store と併用）")
+    resume.add_argument("--submit", action="store_true", help="保存済みの承認が現在の内容と一致するときだけ審査へ送信する（--run --store と併用）。公開はしない")
     resume.add_argument("--store", action="store_true", help="対象ストアを読み取り照会する")
     resume.add_argument("--device", help="保存する端末の表示名。テスト計画の端末名と同じ名前を使う")
     resume.add_argument("--device-id", help="adbまたはdevicectlで指定する端末ID")
@@ -1478,8 +1534,9 @@ def execute(folder, db, args, *, already_locked=False):
                           "open_questions": open_questions(current["intake"]), **extra})
         return {"platforms": sorted({release["platform"] for release in selected}), "releases": batch}
     if command == "resume":
-        if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)) and (not args.id or not args.run or not args.store):
-            raise ValueError("下書き更新またはビルド投入には対象版と --run --store を指定してください。")
+        if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)
+                or getattr(args, "submit", False)) and (not args.id or not args.run or not args.store):
+            raise ValueError("下書き更新・ビルド投入・審査送信には対象版と --run --store を指定してください。")
         if getattr(args, "build_missing", False) and (not args.id or not args.run):
             raise ValueError("ビルドには対象版と --run を指定してください。")
         if bool(args.device) != bool(args.device_id) or (args.device and not args.id):
@@ -1761,6 +1818,8 @@ def execute(folder, db, args, *, already_locked=False):
             result = adapter.sync_draft(release, state["images"])
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})
+            if release["track"] == "production":
+                result = {**result, **sync_apple_pack(adapter, release)}
             return result
         if command == "review-draft":
             if release["platform"] == "android":

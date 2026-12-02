@@ -19,7 +19,7 @@ from assets import inspect_images
 from builds import android_identity, build_host, file_identity, lock, packaged_privacy_manifests
 from jdk import JDK, resolve_jdk
 from storegate import (ROOT, audit, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
-                       privacy_corrections, record, save_config, snapshot)
+                       pack_digest, privacy_corrections, record, save_config, snapshot, sync_apple_pack)
 from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
                     review_notes_from_pack)
 
@@ -401,6 +401,49 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(adapter.calls, 0)
             self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
             self.assertEqual(adapter.calls, 1)
+
+    def test_saved_approval_is_void_after_the_review_pack_changes(self):
+        with self.workspace() as (_, db), tempfile.TemporaryDirectory() as pack:
+            notes = Path(pack) / "review_notes.txt"
+            notes.write_text("No sign-in is needed.")
+            release = {"id": "fixture", "build": "111", "regions": ["JP"], "publication": "automatic", "metadata": pack}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track")}
+            state.update(checks=[{"name": "qa", "state": "pending", "category": "additional_qa"}], images=[])
+            adapter = MockStore()
+            plan = dispatch_store(db, release, "submit", adapter, state, {})
+            self.assertEqual(set(plan["summary"]["review_pack"]), {"review_notes.txt"})
+            dispatch_store(db, release, "submit", adapter, state, {}, plan["confirmation"], save_approval=True)
+            notes.write_text("Rewritten after the approval.")
+            changed = dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)
+            self.assertEqual(changed["state"], "approval_changed")
+            self.assertIn("review_pack", changed["changed_inputs"])
+            self.assertEqual(adapter.calls, 0)
+            notes.write_text("No sign-in is needed.")
+            self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_pack_digest_and_pack_sync_follow_the_files_that_exist(self):
+        with tempfile.TemporaryDirectory() as pack:
+            release = {"metadata": pack, "build": "111"}
+            self.assertIsNone(pack_digest(release))
+            self.assertIsNone(pack_digest({}))
+            adapter = Mock()
+            self.assertEqual(sync_apple_pack(adapter, release), {})
+            adapter.assert_not_called()
+            Path(pack, "review_notes.txt").write_text("Use the sample catalog.")
+            Path(pack, "apple_declarations.json").write_text(json.dumps(
+                {"ageRating": {"gambling": False}, "usesNonExemptEncryption": False}))
+            self.assertEqual(set(pack_digest(release)), {"review_notes.txt", "apple_declarations.json"})
+            adapter.sync_review_notes.return_value = {"state": "review_notes_verified"}
+            adapter.sync_age_rating.return_value = {"state": "age_rating_verified"}
+            adapter.sync_build_encryption.return_value = {"state": "export_compliance_verified"}
+            self.assertEqual(sync_apple_pack(adapter, release), {
+                "review_notes": "review_notes_verified", "age_rating": "age_rating_verified",
+                "export_compliance": "export_compliance_verified"})
+            adapter.sync_review_notes.assert_called_once_with(release, "Use the sample catalog.")
+            adapter.sync_age_rating.assert_called_once_with(release, {"gambling": False})
+            adapter.sync_build_encryption.assert_called_once_with(release, False)
 
     def test_received_approval_cannot_be_replayed_after_store_readback_regresses(self):
         with self.workspace() as (_, db):
