@@ -15,6 +15,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- `scripts/verify-citations.py` recognises a fabricated Apple citation again. Apple's "Page Not Found" page began to echo the requested path in an analytics tag, so the body hash of a fabricated URL no longer matched the control page and the check missed it, which turned the citation test red on `main`. The requested path and query are now removed before hashing, and an offline test covers the echo.
 - Guard test shims no longer write through a symlink to a real executable. Objective-C++ source is scanned alongside Objective-C.
 - Android target SDK checks ignore comments, retain lower release variants, and report unresolved configuration as incomplete. Submit hooks refuse incomplete scans, including missing helpers.
 - Copilot repository installs include their own helper payload, verify a validator-only finding through the installed hooks, and preserve local payload edits in backups during updates. The guard excludes its own payload from app source checks.
