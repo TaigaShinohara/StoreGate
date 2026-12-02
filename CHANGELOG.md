@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- App Store Connect authentication no longer needs an external runner. When an API key (`AuthKey_<key id>.p8`, found through `STOREGATE_ASC_KEY_PATH` or Apple's documented key folders) and the release's `issuer_id` and `transporter_key_id` are registered, StoreGate mints a short-lived ES256 token itself, renews it before it expires, and keeps the key and token inside the process. A runner-supplied token still takes precedence. Preflight reports a usable key as ready and explains the missing pieces otherwise. This is the first step toward submitting to review from a single saved approval.
+
 ### Fixed
 
 - Guard test shims no longer write through a symlink to a real executable. Objective-C++ source is scanned alongside Objective-C.

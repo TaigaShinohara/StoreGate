@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import appleauth
+
 
 class StoreError(ValueError):
     def __init__(self, message, uncertain=False, status=None):
@@ -26,10 +28,28 @@ class Client:
     def __init__(self, base, target):
         self.base = base
         name = target.get("auth_env")
-        self.token = os.environ.get(name, "") if name else ""
-        if not self.token:
-            raise StoreError("案件に紐づくストア認証を既存の認証ランナーから渡してください。")
+        supplied = os.environ.get(name, "").strip() if name else ""
+        self.minter = None
+        if supplied and not supplied.startswith("op://"):
+            self._token = supplied
+        elif urlparse(base).netloc == "api.appstoreconnect.apple.com" and appleauth.find_key(
+                target.get("transporter_key_id")) and target.get("issuer_id"):
+            # No runner-supplied token: mint one from the local API key. It never leaves this process.
+            self.minter = appleauth.Minter(target["transporter_key_id"], target["issuer_id"])
+            self._token = ""
+        else:
+            raise StoreError("案件に紐づくストア認証を既存の認証ランナーから渡すか、"
+                             f"App Store ConnectのAPIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定してください。")
         self.opener = build_opener(NoRedirect())
+
+    @property
+    def token(self):
+        if self.minter:
+            try:
+                return self.minter.token()
+            except appleauth.AuthError as exc:
+                raise StoreError(str(exc)) from None
+        return self._token
 
     def request(self, path, method="GET", data=None, params=None, *, media=None):
         url = path if path.startswith("https://") else self.base + path
