@@ -1470,6 +1470,7 @@
       "enforcement_date": "2026-12-01",
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds",
       "priority": "high",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/18100766",
       "verified_on": "2026-11-14"
     },
