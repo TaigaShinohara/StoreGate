@@ -1396,6 +1396,8 @@ def parse():
     packet.add_argument("--baseline", action="store_true", help="現在の確認票を差分比較用に保存する")
     commands.add_parser("test-status", help="対象版のテストの記録を表示する").add_argument("id")
     commands.add_parser("review-contact", help="審査連絡先を環境変数からAppleの下書きへ保存する").add_argument("id")
+    commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
+    commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     invite = commands.add_parser("test-link", help="対象版のテスト参加リンクを記録する")
     invite.add_argument("id")
     link_action = invite.add_mutually_exclusive_group(required=True)
@@ -1612,6 +1614,18 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("Appleの本番トラックの対象版を選んでください。")
             contact = review_contact_from_env()
             return Apple(target).sync_review_contact(release, contact)
+        if command == "review-notes":
+            from stores import Apple, review_notes_from_pack
+            if release["platform"] not in ("ios", "macos") or release["track"] != "production":
+                raise ValueError("Appleの本番トラックの対象版を選んでください。")
+            return Apple(target).sync_review_notes(release, review_notes_from_pack(release))
+        if command == "apple-declarations":
+            from stores import Apple, apple_declarations_from_pack
+            if release["platform"] not in ("ios", "macos") or release["track"] != "production":
+                raise ValueError("Appleの本番トラックの対象版を選んでください。")
+            answers, adapter = apple_declarations_from_pack(release), Apple(target)
+            return {"age_rating": adapter.sync_age_rating(release, answers["ageRating"]),
+                    "export_compliance": adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])}
         if command == "defer-test-qa":
             return {"testing": record_qa_gap(db, target, release, args)}
         if command in ("test-link", "record-test"):

@@ -20,7 +20,8 @@ from builds import android_identity, build_host, file_identity, lock, packaged_p
 from jdk import JDK, resolve_jdk
 from storegate import (ROOT, audit, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        privacy_corrections, record, save_config, snapshot)
-from stores import Apple, Google, StoreError, apple_storefront, review_contact_from_env
+from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
+                    review_notes_from_pack)
 
 
 def png(width=320, height=480, color=2):
@@ -765,6 +766,132 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaisesRegex(StoreError, "対象版"):
             apple.sync_review_contact(release, contact)
         apple.client.request.assert_not_called()
+
+    def test_apple_review_notes_are_written_once_and_read_back(self):
+        apple = Apple.__new__(Apple)
+        apple.client = Mock()
+        apple.status = Mock(return_value={
+            "state": "PREPARE_FOR_SUBMISSION", "build": "111", "build_state": "VALID", "version_id": "version",
+        })
+        release = {"version": "1.0.12", "build": "111"}
+        notes = "Purpose: read local PDFs.\nNo sign-in is required."
+        stale = {"id": "detail", "attributes": {"notes": "old"}}
+        current = {"id": "detail", "attributes": {"notes": notes}}
+        verified = {"state": "review_notes_verified"}
+        apple.client.request.side_effect = [{"data": stale}, {}, {"data": current}, {"data": current}]
+        self.assertEqual(apple.sync_review_notes(release, notes), verified)
+        self.assertEqual(apple.sync_review_notes(release, notes), verified)
+        sent = apple.client.request.call_args_list[1]
+        self.assertEqual(sent.args, ("/v1/appStoreReviewDetails/detail", "PATCH", {
+            "data": {"type": "appStoreReviewDetails", "id": "detail", "attributes": {"notes": notes}}}))
+        self.assertEqual(apple.client.request.call_count, 4)
+
+        apple.client.reset_mock()
+        apple.client.request.side_effect = [{"data": None}, {}, {"data": {"id": "new", "attributes": {"notes": "other"}}}]
+        with self.assertRaisesRegex(StoreError, "審査メモが一致しません"):
+            apple.sync_review_notes(release, notes)
+        created = apple.client.request.call_args_list[1]
+        self.assertEqual(created.args[:2], ("/v1/appStoreReviewDetails", "POST"))
+        self.assertEqual(created.args[2]["data"]["relationships"]["appStoreVersion"],
+                         {"data": {"type": "appStoreVersions", "id": "version"}})
+
+        apple.client.reset_mock()
+        apple.status.return_value["state"] = "WAITING_FOR_REVIEW"
+        with self.assertRaisesRegex(StoreError, "下書き"):
+            apple.sync_review_notes(release, notes)
+        apple.client.request.assert_not_called()
+
+    def test_apple_age_rating_sends_only_changed_answers_and_reads_them_back(self):
+        apple = Apple.__new__(Apple)
+        apple.app = "app"
+        apple.client = Mock()
+        apple.status = Mock(return_value={"state": "PREPARE_FOR_SUBMISSION", "version_id": "version"})
+        answers = {"gambling": False, "contests": "NONE", "unrestrictedWebAccess": True}
+        before = {"id": "rating", "attributes": {"gambling": False, "contests": "FREQUENT", "unrestrictedWebAccess": True}}
+        after = {"id": "rating", "attributes": answers}
+        apple.client.elements.return_value = iter([
+            {"id": "old", "attributes": {"state": "READY_FOR_DISTRIBUTION"}},
+            {"id": "info", "attributes": {"state": "PREPARE_FOR_SUBMISSION"}}])
+        apple.client.request.side_effect = [{"data": before}, {}, {"data": after}]
+        result = apple.sync_age_rating({"version": "1.0.12"}, answers)
+        self.assertEqual(result, {"state": "age_rating_verified", "changed": ["contests"]})
+        calls = apple.client.request.call_args_list
+        self.assertEqual(calls[0].args, ("/v1/appInfos/info/ageRatingDeclaration",))
+        self.assertEqual(calls[1].args, ("/v1/ageRatingDeclarations/rating", "PATCH", {
+            "data": {"type": "ageRatingDeclarations", "id": "rating", "attributes": {"contests": "NONE"}}}))
+
+        apple.client.reset_mock()
+        apple.client.elements.return_value = iter([{"id": "info", "attributes": {"state": "PREPARE_FOR_SUBMISSION"}}])
+        apple.client.request.side_effect = [{"data": after}]
+        self.assertEqual(apple.sync_age_rating({"version": "1.0.12"}, answers), {"state": "age_rating_verified"})
+        self.assertEqual(apple.client.request.call_count, 1)
+
+        apple.client.reset_mock()
+        apple.client.elements.return_value = iter([{"id": "info", "attributes": {"state": "PREPARE_FOR_SUBMISSION"}}])
+        apple.client.request.side_effect = [{"data": before}, {}, {"data": before}]
+        with self.assertRaisesRegex(StoreError, "年齢制限の回答が一致しません"):
+            apple.sync_age_rating({"version": "1.0.12"}, answers)
+
+        apple.client.reset_mock()
+        apple.status.return_value = {"state": "WAITING_FOR_REVIEW"}
+        with self.assertRaisesRegex(StoreError, "下書き"):
+            apple.sync_age_rating({"version": "1.0.12"}, answers)
+        apple.client.request.assert_not_called()
+
+    def test_apple_export_compliance_automates_only_the_no_encryption_answer(self):
+        apple = Apple.__new__(Apple)
+        apple.client = Mock()
+        apple.status = Mock(return_value={"build": "111", "build_state": "VALID", "build_id": "build"})
+        release = {"build": "111"}
+        with self.assertRaisesRegex(StoreError, "書類"):
+            apple.sync_build_encryption(release, True)
+        apple.client.request.assert_not_called()
+        unanswered = {"data": {"attributes": {"usesNonExemptEncryption": None}}}
+        answered = {"data": {"attributes": {"usesNonExemptEncryption": False}}}
+        apple.client.request.side_effect = [unanswered, {}, answered]
+        self.assertEqual(apple.sync_build_encryption(release, False), {"state": "export_compliance_verified"})
+        self.assertEqual(apple.client.request.call_args_list[1].args, ("/v1/builds/build", "PATCH", {
+            "data": {"type": "builds", "id": "build", "attributes": {"usesNonExemptEncryption": False}}}))
+        apple.client.reset_mock()
+        apple.client.request.side_effect = [answered]
+        apple.sync_build_encryption(release, False)
+        self.assertEqual(apple.client.request.call_count, 1)
+        apple.client.reset_mock()
+        apple.client.request.side_effect = [unanswered, {}, unanswered]
+        with self.assertRaisesRegex(StoreError, "輸出コンプライアンス"):
+            apple.sync_build_encryption(release, False)
+        apple.status.return_value["build"] = "110"
+        with self.assertRaisesRegex(StoreError, "ビルド"):
+            apple.sync_build_encryption(release, False)
+
+    def test_apple_declarations_are_validated_before_use(self):
+        with tempfile.TemporaryDirectory() as folder:
+            release, path = {"metadata": folder}, Path(folder) / "apple_declarations.json"
+            with self.assertRaisesRegex(StoreError, "apple_declarations.json"):
+                apple_declarations_from_pack(release)
+            for bad in ("{", "[]", json.dumps({"ageRating": {}, "usesNonExemptEncryption": False}),
+                        json.dumps({"ageRating": {"bad key": "NONE"}, "usesNonExemptEncryption": False}),
+                        json.dumps({"ageRating": {"gambling": False}, "usesNonExemptEncryption": "no"})):
+                path.write_text(bad)
+                with self.assertRaises(StoreError):
+                    apple_declarations_from_pack(release)
+            good = {"ageRating": {"gambling": False, "contests": "NONE"}, "usesNonExemptEncryption": False}
+            path.write_text(json.dumps(good))
+            self.assertEqual(apple_declarations_from_pack(release), good)
+
+    def test_review_notes_are_taken_from_the_listing_pack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            release = {"metadata": folder}
+            with self.assertRaisesRegex(StoreError, "review_notes.txt"):
+                review_notes_from_pack(release)
+            (Path(folder) / "review_notes.txt").write_text("  \n")
+            with self.assertRaisesRegex(StoreError, "空"):
+                review_notes_from_pack(release)
+            (Path(folder) / "review_notes.txt").write_text("x" * 4001)
+            with self.assertRaisesRegex(StoreError, "4000"):
+                review_notes_from_pack(release)
+            (Path(folder) / "review_notes.txt").write_text("\nUse the sample catalog.\n")
+            self.assertEqual(review_notes_from_pack(release), "Use the sample catalog.")
 
     def test_review_contact_preflight_keeps_values_out_of_errors(self):
         with patch.dict(os.environ, {

@@ -126,6 +126,45 @@ def review_contact_from_env():
     return contact
 
 
+REVIEW_NOTES_FILE = "review_notes.txt"
+REVIEW_NOTES_LIMIT = 4000
+
+
+def review_notes_from_pack(release):
+    """App Review notes are version-wide, so they live beside the locale folders of the listing."""
+    path = Path(release["metadata"]) / REVIEW_NOTES_FILE
+    if not path.is_file():
+        raise StoreError(f"審査メモの原稿 {REVIEW_NOTES_FILE} を掲載原稿フォルダに用意してください。")
+    notes = path.read_text().strip()
+    if not notes:
+        raise StoreError("審査メモの原稿が空です。")
+    if len(notes) > REVIEW_NOTES_LIMIT:
+        raise StoreError(f"審査メモは{REVIEW_NOTES_LIMIT}文字以内にしてください。")
+    return notes
+
+
+DECLARATIONS_FILE = "apple_declarations.json"
+
+
+def apple_declarations_from_pack(release):
+    """The owner's answers for the questionnaires the API can set, kept beside the listing text."""
+    path = Path(release["metadata"]) / DECLARATIONS_FILE
+    if not path.is_file():
+        raise StoreError(f"申告の回答 {DECLARATIONS_FILE} を掲載原稿フォルダに用意してください。")
+    try:
+        data = json.loads(path.read_text())
+    except ValueError:
+        raise StoreError(f"{DECLARATIONS_FILE} をJSONとして読めません。") from None
+    age = data.get("ageRating") if isinstance(data, dict) else None
+    if not isinstance(age, dict) or not age or not all(
+            re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", key) and (value is None or isinstance(value, (str, bool)))
+            for key, value in age.items()):
+        raise StoreError("ageRating に年齢制限の回答(項目名と値)を入れてください。")
+    if not isinstance(data.get("usesNonExemptEncryption"), bool):
+        raise StoreError("usesNonExemptEncryption に true か false を入れてください。")
+    return {"ageRating": age, "usesNonExemptEncryption": data["usesNonExemptEncryption"]}
+
+
 def apple_storefront(app, bundle, platform, region):
     query = urlencode({"id": app, "country": region.lower(),
                        "entity": "macSoftware" if platform == "macos" else "software"})
@@ -335,7 +374,8 @@ class Apple:
             raise StoreError("App Store Connectから読み戻した掲載原稿が一致しません。")
         return {"state": "draft_verified", "localizations": sorted(changes), "screenshots": len(images)}
 
-    def sync_review_contact(self, release, contact):
+    def sync_review_details(self, release, attributes, state, label):
+        """Write App Review fields on the version draft and read them back. Only changed fields are sent."""
         remote = self.status(release)
         if (remote.get("state") != "PREPARE_FOR_SUBMISSION" or remote.get("build") != release["build"]
                 or remote.get("build_state") != "VALID"):
@@ -343,21 +383,67 @@ class Apple:
         version_id = remote["version_id"]
         path = f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail"
         kind = "appStoreReviewDetails"
-        fields = {f"fields[{kind}]": ",".join(contact)}
+        fields = {f"fields[{kind}]": ",".join(attributes)}
         previous = self.client.request(path, params=fields)["data"]
         if previous is None:
             self.client.request(f"/v1/{kind}", "POST", object_data(
-                kind, attributes=contact, relationships={"appStoreVersion": ref("appStoreVersions", version_id)}))
+                kind, attributes=attributes, relationships={"appStoreVersion": ref("appStoreVersions", version_id)}))
         else:
-            patch = {key: value for key, value in contact.items() if previous["attributes"].get(key) != value}
+            patch = {key: value for key, value in attributes.items() if previous["attributes"].get(key) != value}
             if not patch:
-                return {"state": "review_contact_verified"}
+                return {"state": state}
             self.client.request(f"/v1/{kind}/{previous['id']}", "PATCH",
                                 object_data(kind, id=previous["id"], attributes=patch))
         actual = self.client.request(path, params=fields)["data"]
-        if not actual or any(actual["attributes"].get(key) != value for key, value in contact.items()):
-            raise StoreError("App Store Connectから読み戻した審査連絡先が一致しません。")
-        return {"state": "review_contact_verified"}
+        if not actual or any(actual["attributes"].get(key) != value for key, value in attributes.items()):
+            raise StoreError(f"App Store Connectから読み戻した{label}が一致しません。")
+        return {"state": state}
+
+    def sync_review_contact(self, release, contact):
+        return self.sync_review_details(release, contact, "review_contact_verified", "審査連絡先")
+
+    def sync_review_notes(self, release, notes):
+        return self.sync_review_details(release, {"notes": notes}, "review_notes_verified", "審査メモ")
+
+    def editable_app_info(self):
+        infos = list(self.client.elements(f"/v1/apps/{self.app}/appInfos"))
+        editable = [row for row in infos if (row["attributes"].get("state") or row["attributes"].get("appStoreState"))
+                    == "PREPARE_FOR_SUBMISSION"]
+        return get_one(editable, "App Store Connectで編集可能なアプリ情報を一意に特定できません。")
+
+    def sync_age_rating(self, release, answers):
+        """Set the age-rating questionnaire answers on the editable app info and read them back."""
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        info = self.editable_app_info()
+        path = f"/v1/appInfos/{info['id']}/ageRatingDeclaration"
+        previous = self.client.request(path)["data"]
+        patch = {key: value for key, value in answers.items() if previous["attributes"].get(key) != value}
+        if not patch:
+            return {"state": "age_rating_verified"}
+        self.client.request(f"/v1/ageRatingDeclarations/{previous['id']}", "PATCH",
+                            object_data("ageRatingDeclarations", id=previous["id"], attributes=patch))
+        actual = self.client.request(path)["data"]
+        if any(actual["attributes"].get(key) != value for key, value in answers.items()):
+            raise StoreError("App Store Connectから読み戻した年齢制限の回答が一致しません。")
+        return {"state": "age_rating_verified", "changed": sorted(patch)}
+
+    def sync_build_encryption(self, release, uses_non_exempt):
+        """Answer the build's export-compliance question. Only the 'no non-exempt encryption' answer is automated."""
+        if uses_non_exempt is not False:
+            raise StoreError("非免除の暗号化を使う場合は、輸出コンプライアンスの書類が必要です。公式画面で申告してください。")
+        remote = self.status(release)
+        if remote.get("build") != release["build"] or remote.get("build_state") != "VALID" or not remote.get("build_id"):
+            raise StoreError("ストアに紐づいた有効なビルドを対象版と照合してください。")
+        path = f"/v1/builds/{remote['build_id']}"
+        if self.client.request(path)["data"]["attributes"].get("usesNonExemptEncryption") is False:
+            return {"state": "export_compliance_verified"}
+        self.client.request(path, "PATCH", object_data(
+            "builds", id=remote["build_id"], attributes={"usesNonExemptEncryption": False}))
+        if self.client.request(path)["data"]["attributes"].get("usesNonExemptEncryption") is not False:
+            raise StoreError("App Store Connectから読み戻した輸出コンプライアンスの回答が一致しません。")
+        return {"state": "export_compliance_verified"}
 
     def review_draft(self, remote, create=False):
         rows = list(self.client.elements("/v1/reviewSubmissions", {"filter[app]": self.app}))

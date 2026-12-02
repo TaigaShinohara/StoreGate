@@ -7,6 +7,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Added
 
 - App Store Connect authentication no longer needs an external runner. When an API key (`AuthKey_<key id>.p8`, found through `STOREGATE_ASC_KEY_PATH` or Apple's documented key folders) and the release's `issuer_id` and `transporter_key_id` are registered, StoreGate mints a short-lived ES256 token itself, renews it before it expires, and keeps the key and token inside the process. A runner-supplied token still takes precedence. Preflight reports a usable key as ready and explains the missing pieces otherwise. This is the first step toward submitting to review from a single saved approval.
+- Three App Store Connect answers that used to be typed by hand can now be saved and read back by the CLI, each sending only the fields that differ: `review-notes` (App Review notes from `review_notes.txt` beside the listing text), and `apple-declarations` (the age-rating questionnaire and the build's "no non-exempt encryption" export answer, both from `apple_declarations.json`). A "yes, non-exempt encryption" answer is refused because it needs documents. App Privacy answers have no documented API and stay a human step.
 
 ### Fixed
 
