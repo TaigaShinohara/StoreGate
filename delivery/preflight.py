@@ -111,14 +111,19 @@ def auth_checks(target, release):
         if supplied and not supplied.startswith("op://"):
             authentication.update(outcome="credential_present", message=
                                   "実行環境に認証情報があります。対象アプリを照会して読み取り権限を確認してください。")
-    if (release["platform"] != "android" and authentication["outcome"] != "credential_present"
-            and target.get("issuer_id") and appleauth.find_key(target.get("transporter_key_id"))):
-        authentication.update(outcome="credential_present", message=
-                              "App Store ConnectのAPIキーが見つかりました。StoreGateが実行のたびにトークンを発行します"
-                              "(鍵は外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
-    elif release["platform"] != "android" and authentication["outcome"] != "credential_present":
-        authentication["message"] += (f" App Store ConnectのAPIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定し、"
-                                      "issuer_id と transporter_key_id を登録すると、認証ランナーなしで実行できます。")
+    if release["platform"] != "android" and authentication["outcome"] != "credential_present":
+        if appleauth.env_credentials():
+            authentication.update(outcome="credential_present", message=
+                                  "環境変数にApp Store ConnectのAPIキーがあります。StoreGateがメモリ上でトークンを発行します"
+                                  "(鍵はディスクに書かず、外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
+        elif target.get("issuer_id") and appleauth.find_key(target.get("transporter_key_id")):
+            authentication.update(outcome="credential_present", message=
+                                  "App Store ConnectのAPIキーが見つかりました。StoreGateが実行のたびにトークンを発行します"
+                                  "(鍵は外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
+        else:
+            authentication["message"] += (
+                f" {appleauth.KEY_ID_ENV}・{appleauth.ISSUER_ENV}・{appleauth.KEY_CONTENT_ENV} を環境変数で渡す"
+                f"(例 op run)か、APIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定すると、認証ランナーなしで実行できます。")
     result = [authentication]
     if release["platform"] != "android":
         transporter = all(target.get(key) for key in ("provider", "issuer_id", "transporter_key_id"))

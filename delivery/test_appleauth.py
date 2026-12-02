@@ -58,6 +58,75 @@ class AppleAuthTests(unittest.TestCase):
                                   input=f"{header}.{claims}".encode(), capture_output=True)
         self.assertEqual(verified.returncode, 0, verified.stderr)
 
+    def shared_env(self, **override):
+        values = {appleauth.KEY_ID_ENV: "FIXTURE01", appleauth.ISSUER_ENV: "issuer-fixture",
+                  appleauth.KEY_CONTENT_ENV: self.key.read_text(), **override}
+        return patch.dict(os.environ, values, clear=True)
+
+    def signature_ok(self, token):
+        header, claims, signature = token.split(".")
+        der = self.folder / "check.der"
+        der.write_bytes(raw_to_der(b64d(signature)))
+        return subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(self.public), "-signature", str(der)],
+                              input=f"{header}.{claims}".encode(), capture_output=True).returncode == 0
+
+    def test_a_key_given_as_text_signs_through_a_pipe_not_a_file(self):
+        with patch("appleauth.subprocess.run", wraps=subprocess.run) as run:
+            token = appleauth.mint("FIXTURE01", "issuer-fixture", now=1_000, key_pem=self.key.read_text())
+        self.assertTrue(self.signature_ok(token))
+        argv = run.call_args.args[0]
+        self.assertTrue(argv[-1].startswith("/dev/fd/"), argv)
+        self.assertIn("pass_fds", run.call_args.kwargs)
+        self.assertNotIn("BEGIN", " ".join(argv))
+
+    def test_shared_environment_credentials_are_read_strictly(self):
+        with self.shared_env():
+            key_id, issuer, pem = appleauth.env_credentials()
+            self.assertEqual((key_id, issuer), ("FIXTURE01", "issuer-fixture"))
+            self.assertTrue(pem.startswith("-----BEGIN") and pem.endswith("\n"))
+        escaped = self.key.read_text().strip().replace("\n", "\\n")
+        with self.shared_env(**{appleauth.KEY_CONTENT_ENV: escaped}):
+            self.assertEqual(appleauth.env_credentials()[2], self.key.read_text().strip() + "\n")
+        for override in ({appleauth.KEY_ID_ENV: ""}, {appleauth.ISSUER_ENV: "op://vault/item/issuer"},
+                         {appleauth.KEY_CONTENT_ENV: "op://vault/item/key"}, {appleauth.KEY_CONTENT_ENV: "not a key"}):
+            with self.shared_env(**override):
+                self.assertIsNone(appleauth.env_credentials(), override)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(appleauth.env_credentials())
+
+    def test_client_uses_shared_environment_credentials_in_order_of_precedence(self):
+        with self.shared_env():
+            client = Client(BASE, {})
+            token = client.token
+            self.assertTrue(self.signature_ok(token))
+            self.assertEqual(json.loads(b64d(token.split(".")[1]))["iss"], "issuer-fixture")
+            with patch.dict(os.environ, {"FIXTURE_ASC": "runner.token.value"}):
+                self.assertEqual(Client(BASE, {"auth_env": "FIXTURE_ASC"}).token, "runner.token.value")
+            with self.assertRaises(StoreError):
+                Client("https://androidpublisher.googleapis.com", {})
+
+    def test_a_broken_shared_key_fails_without_echoing_it(self):
+        secret = "-----BEGIN PRIVATE KEY-----\nsecret-looking-body\n-----END PRIVATE KEY-----"
+        with self.shared_env(**{appleauth.KEY_CONTENT_ENV: secret}):
+            with self.assertRaises(StoreError) as caught:
+                Client(BASE, {}).token
+        self.assertNotIn("secret-looking-body", str(caught.exception))
+        self.assertNotIn("FIXTURE01", str(caught.exception))
+
+    def test_preflight_reports_shared_environment_credentials_without_showing_them(self):
+        release = {"platform": "ios", "track": "production"}
+        with self.shared_env():
+            row = auth_checks({}, release)[0]
+        self.assertEqual(row["outcome"], "credential_present")
+        text = json.dumps(row, ensure_ascii=False)
+        self.assertNotIn("FIXTURE01", text)
+        self.assertNotIn("issuer-fixture", text)
+        self.assertNotIn("BEGIN", text)
+        with patch.dict(os.environ, {}, clear=True), patch("appleauth.Path.home", return_value=self.folder / "none"):
+            missing = auth_checks({}, release)[0]
+        self.assertEqual(missing["outcome"], "reference_missing")
+        self.assertIn(appleauth.KEY_CONTENT_ENV, missing["message"])
+
     def test_der_conversion_pads_short_values_and_rejects_garbage(self):
         der = b"\x30\x08\x02\x02\x01\x02\x02\x02\x03\x04"
         raw = appleauth.der_to_raw(der)

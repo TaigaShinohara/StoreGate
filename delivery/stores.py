@@ -30,16 +30,22 @@ class Client:
         name = target.get("auth_env")
         supplied = os.environ.get(name, "").strip() if name else ""
         self.minter = None
+        apple = urlparse(base).netloc == "api.appstoreconnect.apple.com"
         if supplied and not supplied.startswith("op://"):
             self._token = supplied
-        elif urlparse(base).netloc == "api.appstoreconnect.apple.com" and appleauth.find_key(
+        elif apple and (shared := appleauth.env_credentials()):
+            # The shared key arrives as environment variables (for example through `op run`). It is used from memory only.
+            self.minter = appleauth.Minter(shared[0], shared[1], key_pem=shared[2])
+            self._token = ""
+        elif apple and appleauth.find_key(
                 target.get("transporter_key_id")) and target.get("issuer_id"):
             # No runner-supplied token: mint one from the local API key. It never leaves this process.
             self.minter = appleauth.Minter(target["transporter_key_id"], target["issuer_id"])
             self._token = ""
         else:
             raise StoreError("案件に紐づくストア認証を既存の認証ランナーから渡すか、"
-                             f"App Store ConnectのAPIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定してください。")
+                             f"{appleauth.KEY_ID_ENV}・{appleauth.ISSUER_ENV}・{appleauth.KEY_CONTENT_ENV} を環境変数で渡すか、"
+                             f"APIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定してください。")
         self.opener = build_opener(NoRedirect())
 
     @property
