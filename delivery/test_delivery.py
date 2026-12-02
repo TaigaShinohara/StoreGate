@@ -425,6 +425,25 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
             self.assertEqual(adapter.calls, 1)
 
+    def test_reading_the_store_does_not_need_a_transporter_provider(self):
+        from preflight import local_checks
+        target = {"store_id": "42", "bundle": "org.example.app", "platform": "ios", "auth_env": "FIXTURE_ASC",
+                  "build_method": "ci", "locales": ["ja"]}
+        release = {"id": "fixture/ios/1.0/1/production", "platform": "ios", "version": "1.0", "build": "1",
+                   "track": "production"}
+        with patch.dict(os.environ, {"FIXTURE_ASC": "runner.token.value"}, clear=True):
+            apple = Apple(target)
+            self.assertEqual(apple.app, "42")
+            with self.assertRaisesRegex(StoreError, "配信プロバイダ"):
+                apple.transporter(Path("release.ipa"))
+            with self.assertRaisesRegex(StoreError, "アプリID"):
+                Apple({key: value for key, value in target.items() if key != "store_id"})
+        self.assertEqual(local_checks(target, release, ROOT)[0]["state"], "pending")
+        self.assertEqual(local_checks({**target, "store_id": ""}, release, ROOT)[0]["state"], "blocked")
+        android = {"platform": "android", "bundle": "org.example.app", "store_id": "org.example.app",
+                   "build_method": "ci", "locales": ["ja"]}
+        self.assertEqual(local_checks(android, {**release, "platform": "android"}, ROOT)[0]["state"], "blocked")
+
     def test_review_stages_cover_every_known_apple_state(self):
         expected = {"PREPARE_FOR_SUBMISSION": "draft", "READY_FOR_REVIEW": "draft", "WAITING_FOR_REVIEW": "waiting",
                     "PENDING_APPLE_RELEASE": "waiting", "IN_REVIEW": "in_review", "PENDING_DEVELOPER_RELEASE": "approved",

@@ -215,8 +215,8 @@ def apple_storefront(app, bundle, platform, region):
 
 class Apple:
     def __init__(self, target):
-        if not target.get("store_id") or not target.get("provider"):
-            raise StoreError("App Store ConnectのアプリIDと配信プロバイダを登録してください。")
+        if not target.get("store_id"):
+            raise StoreError("App Store ConnectのアプリIDを登録してください。")
         self.target = target
         self.client = Client("https://api.appstoreconnect.apple.com", target)
         self.app = target["store_id"]
@@ -340,6 +340,8 @@ class Apple:
         return apple_storefront(self.app, self.target["bundle"], self.target["platform"], region)
 
     def transporter(self, path):
+        if not self.target.get("provider"):
+            raise StoreError("ビルドの投入には、Transporterの配信プロバイダの登録が必要です。")
         issuer = self.target.get("issuer_id")
         key = self.target.get("transporter_key_id")
         try:

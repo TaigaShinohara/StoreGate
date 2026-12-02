@@ -78,12 +78,12 @@ def local_checks(target, release, repo):
     android = target["platform"] == "android"
     store_id = target.get("store_id") or ""
     has_app = store_id == target["bundle"] if android else bool(re.fullmatch(r"[0-9]+", store_id))
-    if has_app and target.get("provider"):
+    if has_app and (target.get("provider") or not android):
         registration = row("registration", "ストアのアプリ登録", "pending",
                            "管理画面で対象アプリを確認するか、APIで読み取り照会してください。")
     else:
         action = ("Play Consoleで対象アプリIDとアカウントを確認してください。" if android else
-                  "App Store Connectで対象Bundle IDのアプリレコードと配信プロバイダを確認してください。")
+                  "App Store Connectで対象Bundle IDのアプリレコードを確認し、アプリIDを登録してください。")
         registration = row("registration", "ストアのアプリ登録", "blocked", action)
     checks = [registration, build_inputs(target, release, repo), signing_inputs(target)]
     if android:
