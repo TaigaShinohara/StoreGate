@@ -84,7 +84,7 @@ else
   mkdir -p "$WORK/good"
   cat > "$WORK/good/ok.md" <<'EOF'
 https://support.google.com/googleplay/android-developer/answer/10787469
-https://developer.apple.com/support/privacy-manifest-files
+https://developer.apple.com/documentation/bundleresources/privacy-manifest-files
 EOF
   out="$(python3 "$VERIFY" --dir "$WORK/good" 2>&1)"
   rc=$?
