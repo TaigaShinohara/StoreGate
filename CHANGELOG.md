@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Fixed
+
+- The Mac app did not copy `appleauth.py` into its bundle, so `storegate.py` failed on import (`No module named 'appleauth'`) and every command the app runs stopped working. `desktop/build.sh` now copies it, and `test_bundle.py` fails when any module the engine imports is missing from that list.
+
 ### Added
 
 - The Mac app has a "初回ガイド…" button beside the release list. It shows the same `start` rounds as the CLI, the verified waits and the work only the person can do, and registers on this Mac only after a separate button press. Written without a Mac build in the authoring environment, so it has not been compiled or looked at yet; `check-delivery-ui.sh` now includes the new file, and a Python test pins the JSON keys the Swift model decodes.
