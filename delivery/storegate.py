@@ -1012,6 +1012,20 @@ def sync_apple_pack(adapter, release):
     return done
 
 
+def sync_apple_terms(adapter, release):
+    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched."""
+    from stores import RELEASE_TYPES, apple_declarations_from_pack
+    if not release.get("metadata"):
+        return {}
+    answers = apple_declarations_from_pack(release) if (Path(release["metadata"]) / PACK_FILES[1]).is_file() else {}
+    done = {}
+    if release.get("publication") in RELEASE_TYPES:
+        done["version_terms"] = adapter.sync_version_terms(release, answers.get("copyright"))["state"]
+    if str(release.get("price") or "").strip().lower() == "free":
+        done["price"] = adapter.sync_free_price(release, answers.get("baseTerritory"))["state"]
+    return done
+
+
 def submit_with_saved_approval(folder, db, release):
     """Submit for review only when an approval saved earlier matches the current summary exactly.
     It never saves an approval itself and never publishes."""
@@ -1760,6 +1774,9 @@ def execute(folder, db, args, *, already_locked=False):
             if path.suffix != expected:
                 raise ValueError("ストア提出用に書き出した成果物を選択してください。")
             remote = adapter.status(release)
+            if remote["state"] == "registration_required":
+                adapter.create_version(release)
+                remote = adapter.status(release)
             if remote["state"] != "PREPARE_FOR_SUBMISSION":
                 raise ValueError("App Store Connectで対象版の編集可能な下書きを確認してください。")
             sha = next(item["sha256"] for item in state["checks"] if item["name"] == "artifact")
@@ -1819,7 +1836,7 @@ def execute(folder, db, args, *, already_locked=False):
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})
             if release["track"] == "production":
-                result = {**result, **sync_apple_pack(adapter, release)}
+                result = {**result, **sync_apple_terms(adapter, release), **sync_apple_pack(adapter, release)}
             return result
         if command == "review-draft":
             if release["platform"] == "android":

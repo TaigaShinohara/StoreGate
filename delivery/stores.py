@@ -143,6 +143,7 @@ def review_notes_from_pack(release):
     return notes
 
 
+RELEASE_TYPES = {"manual": "MANUAL", "automatic": "AFTER_APPROVAL"}
 DECLARATIONS_FILE = "apple_declarations.json"
 
 
@@ -162,7 +163,16 @@ def apple_declarations_from_pack(release):
         raise StoreError("ageRating に年齢制限の回答(項目名と値)を入れてください。")
     if not isinstance(data.get("usesNonExemptEncryption"), bool):
         raise StoreError("usesNonExemptEncryption に true か false を入れてください。")
-    return {"ageRating": age, "usesNonExemptEncryption": data["usesNonExemptEncryption"]}
+    answers = {"ageRating": age, "usesNonExemptEncryption": data["usesNonExemptEncryption"]}
+    if "baseTerritory" in data:
+        if not isinstance(data["baseTerritory"], str) or not re.fullmatch(r"[A-Z]{3}", data["baseTerritory"]):
+            raise StoreError("baseTerritory には JPN のような3文字の地域IDを入れてください。")
+        answers["baseTerritory"] = data["baseTerritory"]
+    if "copyright" in data:
+        if not isinstance(data["copyright"], str) or not data["copyright"].strip() or len(data["copyright"]) > 200:
+            raise StoreError("copyright には200文字以内の文字列を入れてください。")
+        answers["copyright"] = data["copyright"].strip()
+    return answers
 
 
 def apple_storefront(app, bundle, platform, region):
@@ -410,6 +420,94 @@ class Apple:
         editable = [row for row in infos if (row["attributes"].get("state") or row["attributes"].get("appStoreState"))
                     == "PREPARE_FOR_SUBMISSION"]
         return get_one(editable, "App Store Connectで編集可能なアプリ情報を一意に特定できません。")
+
+    def create_version(self, release):
+        """Create the App Store version record when the app has none, with the release method set."""
+        remote = self.status(release)
+        if remote["state"] != "registration_required":
+            return {"state": "version_verified"}
+        expected = RELEASE_TYPES.get(release.get("publication"))
+        if not expected:
+            raise StoreError("公開方式(manual か automatic)を決めてから版を作成してください。")
+        self.client.request("/v1/appStoreVersions", "POST", object_data(
+            "appStoreVersions", attributes={"platform": remote["platform"], "versionString": release["version"],
+                                            "releaseType": expected},
+            relationships={"app": ref("apps", self.app)}))
+        actual = self.status(release)
+        if actual.get("state") != "PREPARE_FOR_SUBMISSION" or actual.get("release_type") != expected:
+            raise StoreError("App Store Connectから読み戻した版の状態が一致しません。")
+        return {"state": "version_created"}
+
+    def sync_version_terms(self, release, copyright=None):
+        """Set the release method (and copyright when given) on the editable version draft."""
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        expected = RELEASE_TYPES.get(release.get("publication"))
+        if not expected:
+            raise StoreError("公開方式(manual か automatic)を決めてください。")
+        wanted = {"releaseType": expected, **({"copyright": copyright} if copyright else {})}
+        path = f"/v1/appStoreVersions/{remote['version_id']}"
+        current = self.client.request(path)["data"]["attributes"]
+        patch = {key: value for key, value in wanted.items() if current.get(key) != value}
+        if not patch:
+            return {"state": "version_terms_verified"}
+        self.client.request(path, "PATCH", object_data("appStoreVersions", id=remote["version_id"], attributes=patch))
+        actual = self.client.request(path)["data"]["attributes"]
+        if any(actual.get(key) != value for key, value in wanted.items()):
+            raise StoreError("App Store Connectから読み戻した公開方式・著作権が一致しません。")
+        return {"state": "version_terms_verified", "changed": sorted(patch)}
+
+    def free_price_state(self):
+        """(base territory, whether every manual price is free) for the app's price schedule; (None, None) if unset."""
+        try:
+            schedule = self.client.request(f"/v1/apps/{self.app}/appPriceSchedule", params={"include": "baseTerritory"})["data"]
+        except StoreError as exc:
+            if exc.status == 404:
+                return None, None
+            raise
+        if not schedule:
+            return None, None
+        base = ((schedule.get("relationships") or {}).get("baseTerritory", {}).get("data") or {}).get("id")
+        amounts = []
+        params = {"include": "appPricePoint", "fields[appPricePoints]": "customerPrice", "limit": 200}
+        for page in self.client.pages(f"/v1/appPriceSchedules/{schedule['id']}/manualPrices", params):
+            included = {(item["type"], item["id"]): item["attributes"] for item in page.get("included", [])}
+            for item in page["data"]:
+                point = item["relationships"]["appPricePoint"]["data"]
+                amounts.append(included[("appPricePoints", point["id"])]["customerPrice"])
+        return base, (all(float(amount) == 0 for amount in amounts) if amounts else None)
+
+    def sync_free_price(self, release, base_territory=None):
+        """Make the app free. A priced app is never overwritten; that decision stays with the owner."""
+        if str(release.get("price") or "").strip().lower() != "free":
+            raise StoreError("無料以外の価格はApp Store Connectの公式画面で設定してください。")
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        base, free = self.free_price_state()
+        if free:
+            return {"state": "price_verified"}
+        if free is False:
+            raise StoreError("既存の価格が無料ではありません。有料から無料への変更は公式画面で確認してください。")
+        territory = base or base_territory
+        if not territory or not re.fullmatch(r"[A-Z]{3}", territory):
+            raise StoreError("基準地域(3文字の地域ID)を apple_declarations.json の baseTerritory に入れてください。")
+        points = [row for row in self.client.elements(f"/v1/apps/{self.app}/appPricePoints", {
+            "filter[territory]": territory, "fields[appPricePoints]": "customerPrice", "limit": 200})
+            if float(row["attributes"]["customerPrice"]) == 0]
+        point = get_one(points, f"{territory} の無料の価格ポイントを一意に特定できません。")
+        temporary = "${price-0}"
+        self.client.request("/v1/appPriceSchedules", "POST", {
+            "data": {"type": "appPriceSchedules", "attributes": {},
+                     "relationships": {"app": ref("apps", self.app), "baseTerritory": ref("territories", territory),
+                                       "manualPrices": {"data": [{"type": "appPrices", "id": temporary}]}}},
+            "included": [{"type": "appPrices", "id": temporary, "attributes": {"startDate": None},
+                          "relationships": {"appPricePoint": ref("appPricePoints", point["id"])}}]})
+        base, free = self.free_price_state()
+        if free is not True or base != territory:
+            raise StoreError("App Store Connectから読み戻した価格が無料になっていません。")
+        return {"state": "price_verified", "base_territory": territory}
 
     def sync_age_rating(self, release, answers):
         """Set the age-rating questionnaire answers on the editable app info and read them back."""
