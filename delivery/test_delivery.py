@@ -19,8 +19,8 @@ from assets import inspect_images
 from builds import android_identity, build_host, file_identity, lock, packaged_privacy_manifests
 from jdk import JDK, resolve_jdk
 from storegate import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
-                       pack_digest, privacy_corrections, record, save_config, snapshot, sync_apple_pack,
-                       sync_apple_terms)
+                       pack_digest, privacy_corrections, record, record_rejection, review_stage, review_watch,
+                       save_config, snapshot, sync_apple_pack, sync_apple_terms)
 from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
                     review_notes_from_pack)
 
@@ -424,6 +424,81 @@ class DeliveryTests(unittest.TestCase):
             notes.write_text("No sign-in is needed.")
             self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
             self.assertEqual(adapter.calls, 1)
+
+    def test_review_stages_cover_every_known_apple_state(self):
+        expected = {"PREPARE_FOR_SUBMISSION": "draft", "READY_FOR_REVIEW": "draft", "WAITING_FOR_REVIEW": "waiting",
+                    "PENDING_APPLE_RELEASE": "waiting", "IN_REVIEW": "in_review", "PENDING_DEVELOPER_RELEASE": "approved",
+                    "READY_FOR_SALE": "published", "READY_FOR_DISTRIBUTION": "published", "REJECTED": "rejected",
+                    "METADATA_REJECTED": "rejected", "INVALID_BINARY": "rejected", "SOMETHING_NEW": "unknown", None: "unknown"}
+        for state, stage in expected.items():
+            self.assertEqual(review_stage(state), stage, state)
+
+    def test_review_watch_reports_only_what_changed(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "version": "1.0.12", "build": "111"}
+            save_config(db, "releases", release)
+            adapter = Mock()
+
+            def look(state, submission):
+                adapter.status.return_value = {"state": state, "version_id": "v", "build": "111", "platform": "IOS"}
+                adapter.review_submission_state.return_value = submission
+                return review_watch(db, release, adapter)
+
+            first = look("WAITING_FOR_REVIEW", "WAITING_FOR_REVIEW")
+            self.assertEqual((first["state"], first["changed"], first["previous"]), ("waiting", True, None))
+            self.assertEqual(look("WAITING_FOR_REVIEW", "WAITING_FOR_REVIEW")["changed"], False)
+            moved = look("IN_REVIEW", "IN_REVIEW")
+            self.assertEqual((moved["state"], moved["changed"]), ("in_review", True))
+            self.assertEqual(moved["previous"]["version_state"], "WAITING_FOR_REVIEW")
+            self.assertNotIn("rejection_notes", moved)
+            rejected = look("REJECTED", "UNRESOLVED_ISSUES")
+            self.assertEqual((rejected["state"], rejected["changed"], rejected["rejection_notes"]), ("rejected", True, []))
+            self.assertIn("record-rejection", rejected["next"])
+            recorded = record_rejection(db, release, "2.1", "Review notes were incomplete")
+            self.assertIn("APPLE-2.1-REVIEW-NOTES-INCOMPLETE", [item["id"] for item in recorded["patterns"]])
+            again = look("REJECTED", "UNRESOLVED_ISSUES")
+            self.assertFalse(again["changed"])
+            self.assertEqual(again["rejection_notes"][0]["guideline"], "2.1")
+            self.assertIn("APPLE-2.1-REVIEW-NOTES-INCOMPLETE", again["rejection_notes"][0]["patterns"])
+            adapter.status.return_value = {"state": "registration_required"}
+            self.assertEqual(review_watch(db, release, adapter)["state"], "registration_required")
+
+    def test_record_rejection_validates_input_and_lists_known_fixes(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture"}
+            save_config(db, "releases", release)
+            for bad in ("", "abc", "2.1(", "2..1", "2.1; drop"):
+                with self.assertRaises(ValueError):
+                    record_rejection(db, release, bad)
+            with self.assertRaisesRegex(ValueError, "2000"):
+                record_rejection(db, release, "2.1", "x" * 2001)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM operations WHERE action='rejection-note'").fetchone()[0], 0)
+            broad = {item["id"] for item in record_rejection(db, release, " 5.1 ")["patterns"]}
+            self.assertTrue(any(name.startswith("APPLE-5.1.1") for name in broad), broad)
+            none = record_rejection(db, release, "9.9")
+            self.assertEqual((none["patterns"], none["state"]), ([], "recorded"))
+            self.assertTrue(none["message"])
+            self.assertTrue(all({"id", "title", "severity", "fix"} <= item.keys()
+                                for item in record_rejection(db, release, "2.1")["patterns"]))
+
+    def test_apple_finds_the_review_submission_that_carries_the_version(self):
+        apple = Apple.__new__(Apple)
+        apple.app = "app"
+        apple.client = Mock()
+        remote = {"platform": "IOS", "version_id": "v"}
+
+        def item(version):
+            return {"relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": version}}}}
+
+        submissions = [{"id": "old", "attributes": {"platform": "IOS", "state": "COMPLETE"}},
+                       {"id": "mac", "attributes": {"platform": "MAC_OS", "state": "COMPLETE"}},
+                       {"id": "now", "attributes": {"platform": "IOS", "state": "WAITING_FOR_REVIEW"}}]
+        apple.client.elements.side_effect = [iter(submissions), iter([item("other")]), iter([item("v")])]
+        self.assertEqual(apple.review_submission_state(remote), "WAITING_FOR_REVIEW")
+        paths = [call.args[0] for call in apple.client.elements.call_args_list]
+        self.assertEqual(paths, ["/v1/reviewSubmissions", "/v1/reviewSubmissions/old/items", "/v1/reviewSubmissions/now/items"])
+        apple.client.elements.side_effect = [iter(submissions[:1]), iter([item("other")])]
+        self.assertIsNone(apple.review_submission_state(remote))
 
     def test_first_apple_production_listing_audit_requires_review_notes(self):
         with self.workspace() as (_, db):

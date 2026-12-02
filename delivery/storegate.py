@@ -29,7 +29,8 @@ from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
-from workflow import NON_GATING, decorate_steps, environment_steps, test_steps, workflows
+from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
+                      decorate_steps, environment_steps, test_steps, workflows)
 
 ROOT = Path(__file__).resolve().parents[1]
 STORES = {"ios": ("App Store Connect", "https://appstoreconnect.apple.com/apps"),
@@ -1028,6 +1029,66 @@ def sync_apple_terms(adapter, release):
     return done
 
 
+REVIEW_STAGES = (("rejected", REVIEW_REJECTED), ("in_review", {"IN_REVIEW"}), ("waiting", REVIEW_WAIT),
+                 ("approved", REVIEW_APPROVED), ("published", PUBLISHED), ("draft", SUBMISSION_READY))
+REVIEW_NEXT = {
+    "draft": "審査にはまだ送信されていません。",
+    "waiting": "Appleの審査待ちです。対応は不要です。時間をおいて再確認してください。",
+    "in_review": "審査中です。対応は不要です。",
+    "approved": "承認されました。公開方法が手動なら、公開の承認(publish)が必要です。",
+    "published": "公開されています。ストアページで版と配信地域を確認してください。",
+    "rejected": "差し戻されました。理由はApp Store ConnectのResolution Centerとメールで確認し、"
+                "record-rejection で指摘番号を記録すると、該当する修正案を表示します。",
+    "unknown": "状態を判定できません。App Store Connectの公式画面で確認してください。",
+}
+GUIDELINE = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:\([a-z0-9]+\))*")
+
+
+def review_stage(state):
+    return next((name for name, states in REVIEW_STAGES if state in states), "unknown")
+
+
+def review_watch(db, release, adapter):
+    """Read where App Review stands and report what changed since the last look. Safe to poll."""
+    remote = adapter.status(release)
+    if not remote.get("version_id"):
+        return {"state": "registration_required", "changed": False, "next": REVIEW_NEXT["unknown"]}
+    observed = {"version_state": remote["state"], "submission_state": adapter.review_submission_state(remote),
+                "build": remote.get("build")}
+    stage = review_stage(remote["state"])
+    seen = history(db, release, "review-watch")
+    key = fingerprint(observed)
+    changed = not seen or seen[0]["digest"] != key
+    previous = json.loads(seen[0]["data"]) if seen else None
+    if changed:
+        save_operation(db, release, "review-watch", key, "observed", {**observed, "stage": stage, "observed_at": now()})
+    result = {"state": stage, "observed": observed, "changed": changed, "next": REVIEW_NEXT[stage],
+              "previous": {name: previous.get(name) for name in ("version_state", "submission_state", "observed_at")}
+              if previous else None}
+    if stage == "rejected":
+        result["rejection_notes"] = [{name: json.loads(row["data"]).get(name) for name in ("guideline", "note", "patterns")}
+                                     for row in history(db, release, "rejection-note")]
+    return result
+
+
+def record_rejection(db, release, guideline, note=""):
+    """Record the guideline App Review cited and list the repository's known fixes for it."""
+    guideline = (guideline or "").strip()
+    if not GUIDELINE.fullmatch(guideline):
+        raise ValueError("指摘番号は 2.1 や 5.1.1 のような形式で入力してください。")
+    note = (note or "").strip()
+    if len(note) > 2000:
+        raise ValueError("メモは2000文字以内にしてください。")
+    patterns = json.loads((ROOT / "data/rejection-patterns.json").read_text())["patterns"]
+    found = [{"id": item["id"], "title": item["title"], "severity": item["severity"], "fix": item["fix"]}
+             for item in patterns if item.get("platform") in ("apple", "both") and (
+                 item.get("guideline") == guideline or str(item.get("guideline", "")).startswith((guideline + ".", guideline + "(")))]
+    save_operation(db, release, "rejection-note", fingerprint([guideline, note]), "recorded",
+                   {"guideline": guideline, "note": note, "patterns": [item["id"] for item in found], "recorded_at": now()})
+    return {"state": "recorded", "guideline": guideline, "patterns": found,
+            "message": "" if found else "このリポジトリに該当するパターンはありません。Resolution Centerの文面に沿って対応してください。"}
+
+
 def submit_with_saved_approval(folder, db, release):
     """Submit for review only when an approval saved earlier matches the current summary exactly.
     It never saves an approval itself and never publishes."""
@@ -1470,6 +1531,11 @@ def parse():
     commands.add_parser("review-contact", help="審査連絡先を環境変数からAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
+    commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
+    rejection = commands.add_parser("record-rejection", help="差し戻しで指摘された番号を記録し、該当する修正案を表示する")
+    rejection.add_argument("id")
+    rejection.add_argument("--guideline", required=True, help="例　2.1 や 5.1.1")
+    rejection.add_argument("--note", default="", help="Resolution Centerの要点（任意）")
     invite = commands.add_parser("test-link", help="対象版のテスト参加リンクを記録する")
     invite.add_argument("id")
     link_action = invite.add_mutually_exclusive_group(required=True)
@@ -1692,6 +1758,13 @@ def execute(folder, db, args, *, already_locked=False):
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
                 raise ValueError("Appleの本番トラックの対象版を選んでください。")
             return Apple(target).sync_review_notes(release, review_notes_from_pack(release))
+        if command == "review-watch":
+            from stores import Apple
+            if release["platform"] not in ("ios", "macos") or release["track"] != "production":
+                raise ValueError("Appleの本番トラックの対象版を選んでください。")
+            return review_watch(db, release, Apple(target))
+        if command == "record-rejection":
+            return record_rejection(db, release, args.guideline, args.note)
         if command == "apple-declarations":
             from stores import Apple, apple_declarations_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":

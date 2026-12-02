@@ -543,6 +543,17 @@ class Apple:
             raise StoreError("App Store Connectから読み戻した輸出コンプライアンスの回答が一致しません。")
         return {"state": "export_compliance_verified"}
 
+    def review_submission_state(self, remote):
+        """State of the review submission that carries this version, or None when no submission does."""
+        target = ref("appStoreVersions", remote["version_id"])["data"]
+        for row in self.client.elements("/v1/reviewSubmissions", {"filter[app]": self.app}):
+            if row["attributes"].get("platform") != remote.get("platform"):
+                continue
+            items = self.client.elements(f"/v1/reviewSubmissions/{row['id']}/items", {"include": "appStoreVersion"})
+            if any(item.get("relationships", {}).get("appStoreVersion", {}).get("data") == target for item in items):
+                return row["attributes"].get("state")
+        return None
+
     def review_draft(self, remote, create=False):
         rows = list(self.client.elements("/v1/reviewSubmissions", {"filter[app]": self.app}))
         candidates = [
