@@ -18,7 +18,7 @@ import zipfile
 from assets import inspect_images
 from builds import android_identity, build_host, file_identity, lock, packaged_privacy_manifests
 from jdk import JDK, resolve_jdk
-from storegate import (ROOT, audit, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
+from storegate import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        pack_digest, privacy_corrections, record, save_config, snapshot, sync_apple_pack,
                        sync_apple_terms)
 from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
@@ -405,7 +405,8 @@ class DeliveryTests(unittest.TestCase):
 
     def test_saved_approval_is_void_after_the_review_pack_changes(self):
         with self.workspace() as (_, db), tempfile.TemporaryDirectory() as pack:
-            notes = Path(pack) / "review_notes.txt"
+            notes = Path(pack) / "review_information" / "notes.txt"
+            notes.parent.mkdir()
             notes.write_text("No sign-in is needed.")
             release = {"id": "fixture", "build": "111", "regions": ["JP"], "publication": "automatic", "metadata": pack}
             save_config(db, "releases", release)
@@ -413,7 +414,7 @@ class DeliveryTests(unittest.TestCase):
             state.update(checks=[{"name": "qa", "state": "pending", "category": "additional_qa"}], images=[])
             adapter = MockStore()
             plan = dispatch_store(db, release, "submit", adapter, state, {})
-            self.assertEqual(set(plan["summary"]["review_pack"]), {"review_notes.txt"})
+            self.assertEqual(set(plan["summary"]["review_pack"]), {"review_information/notes.txt"})
             dispatch_store(db, release, "submit", adapter, state, {}, plan["confirmation"], save_approval=True)
             notes.write_text("Rewritten after the approval.")
             changed = dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)
@@ -424,6 +425,19 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
             self.assertEqual(adapter.calls, 1)
 
+    def test_first_apple_production_listing_audit_requires_review_notes(self):
+        with self.workspace() as (_, db):
+            apple = {"platform": "ios"}
+            base = {"id": "fixture", "metadata": "/listing", "track": "production"}
+            cases = ((apple, {**base, "first": True}, True), (apple, {**base, "first": False}, False),
+                     (apple, {**base, "first": True, "track": "test"}, False),
+                     ({"platform": "android"}, {**base, "first": True}, False))
+            for target, release, expected in cases:
+                save_config(db, "releases", release)
+                with patch("storegate.run", return_value=Mock(returncode=0, stdout=b"ok")) as run:
+                    audit_metadata(db, release, target, "key")
+                self.assertEqual("--require-review-notes" in run.call_args.args[0], expected, (target, release))
+
     def test_pack_digest_and_pack_sync_follow_the_files_that_exist(self):
         with tempfile.TemporaryDirectory() as pack:
             release = {"metadata": pack, "build": "111"}
@@ -432,10 +446,11 @@ class DeliveryTests(unittest.TestCase):
             adapter = Mock()
             self.assertEqual(sync_apple_pack(adapter, release), {})
             adapter.assert_not_called()
-            Path(pack, "review_notes.txt").write_text("Use the sample catalog.")
+            Path(pack, "review_information").mkdir()
+            Path(pack, "review_information", "notes.txt").write_text("Use the sample catalog.")
             Path(pack, "apple_declarations.json").write_text(json.dumps(
                 {"ageRating": {"gambling": False}, "usesNonExemptEncryption": False}))
-            self.assertEqual(set(pack_digest(release)), {"review_notes.txt", "apple_declarations.json"})
+            self.assertEqual(set(pack_digest(release)), {"review_information/notes.txt", "apple_declarations.json"})
             adapter.sync_review_notes.return_value = {"state": "review_notes_verified"}
             adapter.sync_age_rating.return_value = {"state": "age_rating_verified"}
             adapter.sync_build_encryption.return_value = {"state": "export_compliance_verified"}
@@ -1073,15 +1088,16 @@ class DeliveryTests(unittest.TestCase):
     def test_review_notes_are_taken_from_the_listing_pack(self):
         with tempfile.TemporaryDirectory() as folder:
             release = {"metadata": folder}
-            with self.assertRaisesRegex(StoreError, "review_notes.txt"):
+            with self.assertRaisesRegex(StoreError, "review_information/notes.txt"):
                 review_notes_from_pack(release)
-            (Path(folder) / "review_notes.txt").write_text("  \n")
+            (Path(folder) / "review_information").mkdir()
+            (Path(folder) / "review_information" / "notes.txt").write_text("  \n")
             with self.assertRaisesRegex(StoreError, "空"):
                 review_notes_from_pack(release)
-            (Path(folder) / "review_notes.txt").write_text("x" * 4001)
+            (Path(folder) / "review_information" / "notes.txt").write_text("x" * 4001)
             with self.assertRaisesRegex(StoreError, "4000"):
                 review_notes_from_pack(release)
-            (Path(folder) / "review_notes.txt").write_text("\nUse the sample catalog.\n")
+            (Path(folder) / "review_information" / "notes.txt").write_text("\nUse the sample catalog.\n")
             self.assertEqual(review_notes_from_pack(release), "Use the sample catalog.")
 
     def test_review_contact_preflight_keeps_values_out_of_errors(self):

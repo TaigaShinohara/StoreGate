@@ -126,7 +126,7 @@ def review_contact_from_env():
     return contact
 
 
-REVIEW_NOTES_FILE = "review_notes.txt"
+REVIEW_NOTES_FILE = "review_information/notes.txt"
 REVIEW_NOTES_LIMIT = 4000
 
 

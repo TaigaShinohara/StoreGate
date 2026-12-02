@@ -845,6 +845,8 @@ def audit_source(db, profile, release, target, artifact, key):
 def audit_metadata(db, release, target, key):
     cmd = [sys.executable, str(ROOT / "scripts/metadata-audit.py"), release["metadata"],
            "--platform", "google" if target["platform"] == "android" else "apple", "--check-urls", "--release-check"]
+    if target["platform"] != "android" and release["track"] == "production" and release.get("first") is True:
+        cmd.append("--require-review-notes")
     meta = run(cmd, timeout=240)
     state = {0: "pass", 2: "blocked"}.get(meta.returncode, "not_checked")
     record(db, release, "metadata", key, state,
@@ -985,7 +987,7 @@ def reconcile_requests(db, release, remote, reconciled):
     return received
 
 
-PACK_FILES = ("review_notes.txt", "apple_declarations.json")
+PACK_FILES = ("review_information/notes.txt", "apple_declarations.json")
 
 
 def pack_digest(release):
