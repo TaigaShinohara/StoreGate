@@ -55,6 +55,9 @@ case "${1:-}" in
     cp "$here/Resources/audit_bridge.py" "$resources/"
     cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,start,fixplan,appleauth}.py "$resources/delivery/"
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
+    mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
+    cp "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/"
+    cp "$repo/docs/GO-NO-GO.md" "$resources/"
     python3 "$repo/scripts/validate-privacy-manifest.py" "$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
     cp "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/"
     cp "$repo/scripts/metadata-audit.py" "$repo/scripts/ruling-register.py" \
