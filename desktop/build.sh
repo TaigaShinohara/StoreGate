@@ -57,7 +57,8 @@ case "${1:-}" in
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
     mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
     cp "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/"
-    cp "$repo/docs/GO-NO-GO.md" "$resources/"
+    mkdir -p "$resources/docs"
+    cp "$repo/docs/"{GO-NO-GO,PRE-SUBMISSION-CHECKLIST,EU-REGULATORY-2026,GLOBAL-REGULATORY-2026}.md "$resources/docs/"
     python3 "$repo/scripts/validate-privacy-manifest.py" "$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
     cp "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/"
     cp "$repo/scripts/metadata-audit.py" "$repo/scripts/ruling-register.py" \

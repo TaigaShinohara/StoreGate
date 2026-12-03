@@ -18,12 +18,12 @@ You help the person who owns the app decide whether it may go to review. You pre
 
 ## Steps
 
-Where StoreGate is installed from the repository, run commands from its root. In the Mac app they live under the bundled `StoreGateTools` folder, and the app shows the same results.
+Where StoreGate is installed from the repository, run commands from its root. In the Mac app the same scripts, data and the docs named below live under the bundled `StoreGateTools` folder, so run them from there.
 
-1. **Scope.** `python3 delivery/storegate.py resume [ID]` for a registered app, or `python3 delivery/storegate.py start` for a new one. Note the platforms, version, build and any recorded waits.
+1. **Scope.** `python3 delivery/storegate.py resume [ID]` for a registered app. Note the platforms, version, build and any recorded waits. If the app is not registered yet, tell the person that registering it (`start`) saves a local draft and is their choice. Do not run it unasked. Ask the platforms and version instead and carry on.
 2. **Gate A, automated.**
    - `bash agent-os/hooks/storegate-guard.sh <app folder>`. Only a last line of `CLEAR.` passes. `BLOCKED.` and `NOT CHECKED.` fail.
-   - `python3 scripts/metadata-audit.py <metadata folder>` if listing text is available.
+   - `python3 scripts/metadata-audit.py <metadata folder> --check-urls` if listing text is available. It checks that the support and privacy URLs are reachable.
    - For a Mac app, the macOS source audit and the archive check.
    - List every finding by severity. Any critical or high that stands is NO-GO unless the person recorded a reasoned decision.
 3. **Gate B, checklist.** Walk `docs/PRE-SUBMISSION-CHECKLIST.md` for the chosen platforms. Start with the two start checks: a demo account that works today on the live backend, and a privacy declaration that matches real runtime collection including every SDK. Then the privacy policy URL, which must open from inside the app. These can never be N/A. For every other box, record checked, or N/A with a one-line reason. Ask the person about the items no script can see: the review-notes recording from a physical device, whether the screenshots show real use, and the consent and AI notices as a user sees them.
