@@ -698,15 +698,26 @@ struct SharedDeliveryView: View {
         move(to: section)
     }
 
+    /// 次の一手は中央の「次にすること」と同じ内容なので、そこへ移動する。
     private func openNext(_ code: String) {
-        guard let release = selected else { return }
-        let steps = currentPhase(release).flatMap { release.workflow?.phases[$0] } ?? []
-        if let step = steps.first(where: { $0.code == code }) {
-            move(to: ResumePane.anchor(step.id), step: step.id)
-        } else {
-            // 作業一覧にない一手は、最初の質問が残っていれば「次にすること」へ。
-            move(to: release.intake.map { $0.saved_at == nil } == true ? "section-next" : "section-tasks")
+        move(to: "section-next")
+    }
+
+    /// 次の一手の正本は `journey.next`。古い出力では工程一覧の先頭を使う。
+    private func orderedSteps(_ release: SharedRelease, phase: String?) -> (intake: Bool, next: HandoffStep?, steps: [HandoffStep]) {
+        let steps = phase.flatMap { release.workflow?.phases[$0] } ?? []
+        guard let journey = phase.flatMap({ release.workflow?.journey?[$0] }) else {
+            let unanswered = release.intake.map { $0.saved_at == nil } ?? false
+            return (unanswered, unanswered ? nil : steps.first, steps)
         }
+        guard let next = journey.next else { return (false, steps.first, steps) }
+        if next.code == "intake" { return (release.intake != nil, nil, steps) }
+        guard let index = steps.firstIndex(where: { $0.code == next.code && $0.device == next.device }) else {
+            return (false, next.step, steps)
+        }
+        var ordered = steps
+        let chosen = ordered.remove(at: index)
+        return (false, chosen, [chosen] + ordered)
     }
 
     private func move(to target: String, step: String? = nil) {
@@ -720,7 +731,7 @@ struct SharedDeliveryView: View {
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
             .foregroundStyle(.secondary)
         let phase = currentPhase(release)
-        let steps = phase.flatMap { release.workflow?.phases[$0] } ?? []
+        let (askIntake, nextStep, steps) = orderedSteps(release, phase: phase)
         if let workflow = release.workflow, let phase {
             if workflow.phases.count > 1 {
                 Picker("工程", selection: Binding(get: { phase }, set: { selectedPhase = $0 })) {
@@ -734,8 +745,9 @@ struct SharedDeliveryView: View {
                     .id("\(release.id)#\(phase)")
             }
         }
-        nextAction(release, phase: phase, step: steps.first)
+        nextAction(release, phase: phase, step: nextStep, askIntake: askIntake)
             .id("section-next")
+            .storeGateCheckID("section-next")
         DisclosureGroup("詳細と操作", isExpanded: $showDetails) {
             VStack(alignment: .leading, spacing: 18) {
                 moreDetails(release, phase: phase, steps: steps)
@@ -747,15 +759,16 @@ struct SharedDeliveryView: View {
     }
 
     /// The one thing to do now. Everything else lives under 詳細と操作.
-    @ViewBuilder private func nextAction(_ release: SharedRelease, phase: String?, step: HandoffStep?) -> some View {
+    @ViewBuilder private func nextAction(_ release: SharedRelease, phase: String?, step: HandoffStep?, askIntake: Bool) -> some View {
         WorkCard(title: "次にすること") {
-            if let intake = release.intake, intake.saved_at == nil {
+            if askIntake, let intake = release.intake {
                 Text("最初の質問に答える").font(.title3.bold())
                 Button("質問に答える…") { openIntake(intake, release: release) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .storeGateCheckID("intake-edit")
             } else if let step {
                 Text([stepTitle(step), step.device].compactMap { $0 }.joined(separator: " · ")).font(.title3.bold())
+                    .storeGateCheckID("next-title-\(step.id)")
                 Text(step.reason).foregroundStyle(.secondary).textSelection(.enabled)
                     .lineLimit(showFullReason ? nil : 3)
                 if step.reason.count > 120 || step.reason.split(separator: "\n").count > 3 {
@@ -855,7 +868,8 @@ struct SharedDeliveryView: View {
     @ViewBuilder private func moreDetails(_ release: SharedRelease, phase: String?, steps: [HandoffStep]) -> some View {
         detailSection("作業の一覧", id: "section-tasks") {
             ResumePane(steps: steps, history: release.readbacks?.history ?? [],
-                       firstShownAbove: release.intake.map { $0.saved_at != nil } ?? true,
+                       // 中央の「次にすること」に同じ作業が出ていれば、先頭の行は要約だけにする。
+                       firstShownAbove: steps.first.map { $0.id == orderedSteps(release, phase: phase).next?.id } ?? false,
                        focus: jump.step, request: jump.step == nil ? 0 : jump.request) { arguments in
                 perform(arguments)
             }

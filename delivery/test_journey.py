@@ -67,6 +67,26 @@ class JourneyTest(unittest.TestCase):
                                         step("qa", check_category="additional_qa")], NON_GATING)
         self.assertEqual(result["current"], "review")
 
+    def test_unanswered_intake_comes_before_everything(self):
+        result = journey("production", [step("account"), step("source", "ai", "ready")], NON_GATING, True)
+        self.check(result, "setup", "owner", "intake", "current upcoming upcoming upcoming skipped upcoming upcoming")
+        self.assertEqual(result["next"]["title"], "最初の質問に答える")
+        # 公開まで確認済みなら、質問が残っていても現在地を戻さない。
+        done = journey("production", [step("complete", "none", "complete")], NON_GATING, True)
+        self.assertEqual((done["current"], done["next"]), ("publish", None))
+
+    def test_next_carries_what_the_screen_needs(self):
+        chosen = step("qa", "tester", "blocked", reason="r", resume_when="w", device="Pixel", command=["qa", "x"])
+        self.assertEqual(journey("test", [chosen], NON_GATING)["next"],
+                         {"code": "qa", "title": "qa", "owner": "tester", "state": "blocked", "reason": "r",
+                          "resume_when": "w", "device": "Pixel", "command": ["qa", "x"]})
+
+    def test_later_blocked_work_is_counted_without_moving_the_position(self):
+        result = journey("production", [step("source", "ai", "ready"), step("review_feedback", state="blocked"),
+                                        step("store_state", state="blocked"), step("upload_build")], NON_GATING)
+        self.assertEqual(result["current"], "prepare")
+        self.assertEqual([item["attention"] for item in result["stages"]], [0, 0, 0, 0, 0, 2, 0])
+
 
 class ListedJourneyTest(unittest.TestCase):
     def test_list_carries_a_journey_for_each_phase(self):
@@ -101,8 +121,11 @@ class ListedJourneyTest(unittest.TestCase):
                     seen.add(phase)
                     self.assertEqual([item["key"] for item in result["stages"]], KEYS)
                     self.assertEqual(sum(state in ("current", "waiting", "attention") for state in states(result)), 1)
-                    # 登録直後の未確認（アカウント）は、テスト phase でも完了扱いにしない。
-                    self.assertEqual(result["current"], "preflight", (release["platform"], phase, result))
+                    # 登録直後は開始時の質問が未回答なので、どの phase でもそれが最初の一手。
+                    self.assertEqual((result["current"], result["next"]["code"]), ("setup", "intake"),
+                                     (release["platform"], phase, result))
+                    # 質問の後も、未確認のアカウントはテスト phase でも完了扱いにしない。
+                    self.assertNotEqual(result["stages"][1]["state"], "done")
             self.assertEqual(seen, {"test", "production"})
 
 

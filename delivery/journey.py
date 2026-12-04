@@ -24,6 +24,11 @@ STAGE_OF = {code: stage for stage, codes in CODES.items() for code in codes}
 # ストアが対象版を持っている間は、手元で残った確認があっても現在地を戻さない。
 IN_STORE = {"review", "publication"}
 OTHERS = {"store", "tester"}
+# 開始時の確認リストが未回答の間は、何より先にそれを答える。画面の「次にすること」と同じ一手。
+INTAKE = {"code": "intake", "title": "最初の質問に答える", "owner": "owner", "state": "ready",
+          "reason": "開始時の確認リストがまだ保存されていません。", "resume_when": "最初の質問に答えて保存する。"}
+# 画面が「次にすること」をこの一手だけで描けるよう、工程の中身も渡す。
+NEXT_FIELDS = ("code", "title", "owner", "state", "reason", "resume_when", "device", "category", "command")
 
 
 def stage_of(phase, item):
@@ -42,7 +47,7 @@ def priority(item):
     return 3 if item["owner"] in OTHERS else 2
 
 
-def journey(phase, steps, non_gating):
+def journey(phase, steps, non_gating, intake_pending=False):
     skipped = SKIPPED[phase]
     order = [key for key, _ in STAGES if key not in skipped]
     finished = steps[0]["code"] in ("complete", "test_complete")
@@ -52,7 +57,9 @@ def journey(phase, steps, non_gating):
             if item["state"] != "complete" and item.get("check_category") not in non_gating:
                 remaining.setdefault(stage_of(phase, item), []).append(item)
     current, chosen = order[-1], None
-    if remaining:
+    if intake_pending and not finished:
+        current, chosen = "setup", INTAKE
+    elif remaining:
         held = stage_of(phase, steps[0]) if steps[0]["code"] in IN_STORE else None
         current = held or next(key for key in order if key in remaining)
         chosen = min(remaining[current], key=priority)
@@ -67,6 +74,9 @@ def journey(phase, steps, non_gating):
             state = position
         else:
             state = "done" if not chosen or order.index(key) < order.index(current) else "upcoming"
-        stages.append({"key": key, "title": title, "state": state, "owner": owner if key == current else "none"})
+        # 現在地より後の段階に要対応が残っていれば、件数だけ添える（現在地は動かさない）。
+        later = state == "upcoming" and sum(item["state"] == "blocked" for item in remaining.get(key, []))
+        stages.append({"key": key, "title": title, "state": state, "owner": owner if key == current else "none",
+                       "attention": later or 0})
     return {"stages": stages, "current": current, "turn": owner,
-            "next": {"code": chosen["code"], "title": chosen["title"]} if chosen else None}
+            "next": {field: chosen[field] for field in NEXT_FIELDS if field in chosen} if chosen else None}

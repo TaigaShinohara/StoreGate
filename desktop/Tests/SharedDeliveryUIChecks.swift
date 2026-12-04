@@ -91,6 +91,11 @@ struct SharedDeliveryUIChecks {
         guard current.spoken(current.stages[2]) == "監査・素材準備、今ここ、AIの番" else {
             throw Failure(description: "段階の読み上げが違います \(current.spoken(current.stages[2]))")
         }
+        // 後の段階の要対応は、現在地を動かさずに件数だけ添える。
+        guard let review = current.stages.first(where: { $0.key == "review" }), review.flagged,
+              current.place(review) == "これから・要対応 1件" else {
+            throw Failure(description: "後の段階の要対応が出ていません")
+        }
         guard JourneyActivity.name(["prepare", "x"]) == "監査・準備",
               JourneyActivity.name(["resume", "x", "--phase", "test", "--store"]) == "ストアの読み取り照会",
               JourneyActivity.name(["submit", "x"]) == "審査送信の内容確認" else {
@@ -107,7 +112,7 @@ struct SharedDeliveryUIChecks {
         try await click("journey-stage-setup", in: window)
         try await visible("section-registration")
 
-        // 次の一手は、作業一覧の該当行（畳まれた残りの作業を含む）へ移る。
+        // 次の一手は中央の「次にすること」と同じ作業で、押すとそこへ移る。
         let listed = try cli(workspace, ["list"])["releases"] as? [[String: Any]]
         let workflow = listed?.first { $0["id"] as? String == android }?["workflow"] as? [String: Any]
         guard let phase = workflow?["default_phase"] as? String,
@@ -118,9 +123,10 @@ struct SharedDeliveryUIChecks {
         try JSONSerialization.data(withJSONObject: document).write(to: live)
         show(window, workspace: workspace)
         _ = try await anchor("release-detail-\(android)")
-        try await click("journey-next", in: window)
         let device = steps.last?["device"] as? String ?? ""
-        try await visible(ResumePane.anchor("\(code)/\(device)"))
+        _ = try await anchor("next-title-\(code)/\(device)")
+        try await click("journey-next", in: window)
+        try await visible("section-next")
         try await capture(window, workspace: workspace, name: "next")
 
         // 実行中の表示と、終了後の1行。

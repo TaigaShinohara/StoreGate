@@ -34,7 +34,8 @@
    "key": "review",
    "title": "審査",
    "state": "upcoming",
-   "owner": "store"
+   "owner": "store",
+   "attention": 1
   },
   {
    "key": "publish",
