@@ -446,8 +446,10 @@ def workflows(release, state, readbacks):
                 steps.append(tasks)
         decorate_steps(release, state, phase, steps)
     audits = pending_audits(release, state, ("pending", "stale", "not_checked"))
+    intake = state.get("intake")
+    intake_pending = bool(intake) and not intake.get("saved_at")
     journeys = {phase: journey(phase, steps + test_prerequisites(release, state, steps, audits)
-                               if phase == "test" else steps, NON_GATING)
+                               if phase == "test" else steps, NON_GATING, intake_pending)
                 for phase, steps in phases.items()}
     return {"default_phase": default, "phases": phases,
             "flight": {phase: flight(phase, steps, state["checks"], NON_GATING) for phase, steps in phases.items()},

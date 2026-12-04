@@ -13,6 +13,10 @@ struct Journey: Decodable, Sendable {
         let title: String
         let state: String
         let owner: String
+        /// 現在地より後の段階に残っている要対応の件数。古い出力にはない。
+        let attention: Int?
+
+        var flagged: Bool { (attention ?? 0) > 0 && !["current", "waiting", "attention"].contains(state) }
 
         /// 記号は Mac 案件の工程一覧（`DeliveryConsole`）と揃える。知らない状態は未着手として扱う。
         var symbol: String {
@@ -26,9 +30,23 @@ struct Journey: Decodable, Sendable {
         }
     }
 
+    /// 次の一手。中央の「次にすること」と作業一覧の先頭も、これを正本にする。
     struct Next: Decodable, Sendable {
         let code: String
         let title: String
+        let owner: String?
+        let state: String?
+        let reason: String?
+        let resume_when: String?
+        let device: String?
+        let category: String?
+        let command: [String]?
+
+        /// 工程一覧にない一手（テストの前提確認など）も、同じ形で中央に出せるようにする。
+        var step: HandoffStep {
+            HandoffStep(code: code, title: title, owner: owner ?? "none", state: state ?? "waiting", reason: reason ?? "",
+                        resume_when: resume_when ?? "", device: device, impact: nil, category: category, command: command)
+        }
     }
 
     static func ownerLabel(_ owner: String?) -> String {
@@ -36,7 +54,8 @@ struct Journey: Decodable, Sendable {
     }
 
     func place(_ stage: Stage) -> String {
-        stage.key == current && !["current", "done"].contains(stage.state) ? "\(stage.stateLabel)・今ここ" : stage.stateLabel
+        let place = stage.key == current && !["current", "done"].contains(stage.state) ? "\(stage.stateLabel)・今ここ" : stage.stateLabel
+        return stage.flagged ? "\(place)・要対応 \(stage.attention ?? 0)件" : place
     }
 
     func spoken(_ stage: Stage) -> String {
@@ -159,7 +178,7 @@ struct JourneyRail: View {
                     Text(next.title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .controlSize(.large)
-                .accessibilityHint("中央の該当する作業へ移動します")
+                .accessibilityHint("中央の「次にすること」へ移動します")
                 .storeGateCheckID("journey-next")
             }
         } else {
@@ -170,12 +189,12 @@ struct JourneyRail: View {
     private func row(_ stage: Journey.Stage, in journey: Journey) -> some View {
         let here = stage.key == journey.current
         return HStack(spacing: 8) {
-            Image(systemName: stage.symbol)
-                .foregroundStyle(stage.state == "attention" ? Color.orange : stage.state == "done" || here ? Color.primary : Color.secondary)
+            Image(systemName: stage.flagged ? "exclamationmark.circle" : stage.symbol)
+                .foregroundStyle(stage.state == "attention" || stage.flagged ? Color.orange : stage.state == "done" || here ? Color.primary : Color.secondary)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(stage.title).fontWeight(here ? .semibold : .regular)
-                Text(journey.place(stage)).font(.caption).foregroundStyle(.secondary)
+                Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.orange : Color.secondary)
             }
             Spacer(minLength: 0)
         }
