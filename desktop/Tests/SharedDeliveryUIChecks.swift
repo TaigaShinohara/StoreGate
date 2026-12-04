@@ -25,14 +25,22 @@ struct SharedDeliveryUIChecks {
         let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 1120, height: 1020),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Launch Tower Delivery UI Check"
-        window.contentView = NSHostingView(rootView: SharedDeliveryView(
-            workspace: workspace, delivery: DeliveryStore(url: workspace.appendingPathComponent("delivery-workspace.json")),
-            startAdding: .constant(false), openMac: { _ in }, newMacProject: {}, openOnboarding: {}, openSample: {}))
+        show(window, workspace: workspace)
         window.makeKeyAndOrderFront(nil)
         app.activate()
         Task {
             do {
+                // 実画面を目で確かめるときは、指定した状態の画面を開いたままにする。
+                if let hold = ProcessInfo.processInfo.environment["STOREGATE_UI_HOLD"] {
+                    let fixture = workspace.appendingPathComponent("journey-\(hold).json")
+                    if let data = try? Data(contentsOf: fixture) {
+                        try data.write(to: workspace.appendingPathComponent("journey-fixture.json"))
+                    }
+                    show(window, workspace: workspace)
+                    try await Task.sleep(for: .seconds(600))
+                }
                 try await check(window, workspace: workspace, board: board)
+                try await checkJourney(window, workspace: workspace)
                 try "pass".write(to: result, atomically: true, encoding: .utf8)
             } catch {
                 saveScreenshot(window, to: workspace.appendingPathComponent("ui-failure.png"))
@@ -41,6 +49,132 @@ struct SharedDeliveryUIChecks {
             app.terminate(nil)
         }
         app.run()
+    }
+
+    private static func show(_ window: NSWindow, workspace: URL) {
+        window.contentView = NSHostingView(rootView: SharedDeliveryView(
+            workspace: workspace, delivery: DeliveryStore(url: workspace.appendingPathComponent("delivery-workspace.json")),
+            startAdding: .constant(false), openMac: { _ in }, newMacProject: {}, openOnboarding: {}, openSample: {}))
+        window.setContentSize(NSSize(width: 1120, height: 1020))
+    }
+
+    /// 現在地パネル。状態ごとに画面を作り直し、レール・次の一手・実行中表示を確かめる。
+    private static func checkJourney(_ window: NSWindow, workspace: URL) async throws {
+        let manager = FileManager.default
+        let live = workspace.appendingPathComponent("journey-fixture.json")
+        func journey(_ name: String) throws -> Journey {
+            try JSONDecoder().decode(Journey.self, from: Data(contentsOf: workspace.appendingPathComponent("journey-\(name).json")))
+        }
+
+        // journey のない出力は、空の案内だけを出す。
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        _ = try await anchor("journey-empty")
+        guard DeliveryCheckAnchor.views["journey-next"] == nil else { throw Failure(description: "journey がないのに次の一手があります") }
+        try await capture(window, workspace: workspace, name: "none")
+
+        for name in ["current", "waiting", "attention", "done"] {
+            let expected = try journey(name)
+            guard expected.stages.map(\.key) == ["setup", "preflight", "prepare", "build", "test", "review", "publish"] else {
+                throw Failure(description: "フィクスチャが契約の7段階ではありません \(name)")
+            }
+            try? manager.removeItem(at: live)
+            try manager.copyItem(at: workspace.appendingPathComponent("journey-\(name).json"), to: live)
+            show(window, workspace: workspace)
+            _ = try await anchor("release-detail-\(android)")
+            for stage in expected.stages { _ = try await anchor("journey-stage-\(stage.key)") }
+            _ = try await anchor(expected.next == nil ? "journey-no-next" : "journey-next")
+            try await capture(window, workspace: workspace, name: name)
+        }
+
+        let current = try journey("current")
+        guard current.spoken(current.stages[2]) == "監査・素材準備、今ここ、AIの番" else {
+            throw Failure(description: "段階の読み上げが違います \(current.spoken(current.stages[2]))")
+        }
+        guard JourneyActivity.name(["prepare", "x"]) == "監査・準備",
+              JourneyActivity.name(["resume", "x", "--phase", "test", "--store"]) == "ストアの読み取り照会",
+              JourneyActivity.name(["submit", "x"]) == "審査送信の内容確認" else {
+            throw Failure(description: "操作名の対応が違います")
+        }
+
+        // 段階を押すと中央の該当箇所が見える。
+        try manager.removeItem(at: live)
+        try manager.copyItem(at: workspace.appendingPathComponent("journey-current.json"), to: live)
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        try await click("journey-stage-build", in: window)
+        try await visible("section-build")
+        try await click("journey-stage-setup", in: window)
+        try await visible("section-registration")
+
+        // 次の一手は、作業一覧の該当行（畳まれた残りの作業を含む）へ移る。
+        let listed = try cli(workspace, ["list"])["releases"] as? [[String: Any]]
+        let workflow = listed?.first { $0["id"] as? String == android }?["workflow"] as? [String: Any]
+        guard let phase = workflow?["default_phase"] as? String,
+              let steps = (workflow?["phases"] as? [String: [[String: Any]]])?[phase],
+              let code = steps.last?["code"] as? String else { throw Failure(description: "作業一覧を読めません") }
+        var document = try JSONSerialization.jsonObject(with: Data(contentsOf: live)) as? [String: Any] ?? [:]
+        document["next"] = ["code": code, "title": "最後の作業へ移動"]
+        try JSONSerialization.data(withJSONObject: document).write(to: live)
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        try await click("journey-next", in: window)
+        let device = steps.last?["device"] as? String ?? ""
+        try await visible(ResumePane.anchor("\(code)/\(device)"))
+        try await capture(window, workspace: workspace, name: "next")
+
+        // 実行中の表示と、終了後の1行。
+        let delay = workspace.appendingPathComponent("ui-delay")
+        try Data().write(to: delay)
+        show(window, workspace: workspace)
+        _ = try await anchor("journey-activity-running")
+        try await capture(window, workspace: workspace, name: "running")
+        _ = try await anchor("release-detail-\(android)")
+        try await click("release-details", in: window, disclosure: true)
+        try await click("journey-stage-preflight", in: window)
+        try await click("preflight-open", in: window)
+        _ = try await anchor("preflight-content")
+        try manager.removeItem(at: delay)
+        try await closeSheet(window)
+        _ = try await anchor("journey-activity-result")
+        try await capture(window, workspace: workspace, name: "finished")
+
+        // 閉じて、開き直せる。
+        try await click("journey-toggle", in: window)
+        try await Task.sleep(for: .milliseconds(600))
+        if let rail = DeliveryCheckAnchor.views["journey-rail"], !rail.isHiddenOrHasHiddenAncestor, !rail.visibleRect.isEmpty {
+            let frame = rail.convert(rail.bounds, to: nil)
+            if frame.width > 1, frame.minX < (window.contentView?.bounds.width ?? 0) - 1 {
+                throw Failure(description: "現在地パネルを閉じられません \(frame)")
+            }
+        }
+        try await click("journey-toggle", in: window)
+        _ = try await anchor("journey-rail")
+        try manager.removeItem(at: live)
+    }
+
+    private static func visible(_ id: String) async throws {
+        for _ in 0..<50 {
+            if let view = DeliveryCheckAnchor.views[id], !view.visibleRect.isEmpty { return }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        throw Failure(description: "移動先が表示範囲にありません \(id)")
+    }
+
+    private static func capture(_ window: NSWindow, workspace: URL, name: String) async throws {
+        // 画面外描画でも読めるように、撮影は明るい外観に固定する。
+        window.appearance = NSAppearance(named: .aqua)
+        defer { window.appearance = nil }
+        try await Task.sleep(for: .milliseconds(700))
+        let path = workspace.appendingPathComponent("journey-\(name).png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(window.windowNumber), path.path]
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        // 画面収録の権限がない場合は、ウィンドウ内の描画を保存する。
+        if !FileManager.default.fileExists(atPath: path.path) { saveScreenshot(window, to: path) }
     }
 
     private static func saveScreenshot(_ window: NSWindow, to path: URL) {

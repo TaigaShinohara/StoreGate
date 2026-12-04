@@ -1,0 +1,49 @@
+{
+ "stages": [
+  {
+   "key": "setup",
+   "title": "アプリの登録",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "preflight",
+   "title": "始める前の確認",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "prepare",
+   "title": "監査・素材準備",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "build",
+   "title": "ビルド",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "test",
+   "title": "テスト",
+   "state": "skipped",
+   "owner": "none"
+  },
+  {
+   "key": "review",
+   "title": "審査",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "publish",
+   "title": "公開",
+   "state": "done",
+   "owner": "none"
+  }
+ ],
+ "current": "publish",
+ "turn": "none",
+ "next": null
+}

@@ -15,10 +15,13 @@ printf 'StoreGate UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
 STOREGATE_SWIFT_JOBS=1 STOREGATE_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
 xcrun --sdk macosx swiftc -swift-version 6 -D STOREGATE_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
   -j 1 -module-cache-path "$build/ModuleCache" \
-  "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" \
+  "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" "$here/Sources/JourneyRail.swift" \
   "$here/Sources/ReleaseFlow.swift" "$here/Sources/DeliveryInputs.swift" "$here/Sources/DeliveryFlow.swift" \
   "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/DeliveryStore.swift" \
   "$here/Tests/SharedDeliveryUIChecks.swift" -o "$bundle/Contents/MacOS/StoreGate"
+tools="$bundle/Contents/Resources/StoreGateTools/delivery"
+mv "$tools/storegate.py" "$tools/storegate_engine.py"
+cp "$here/Tests/journey_fixture_engine.py" "$tools/storegate.py"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.taigashinohara.storegate.delivery-ui-check' "$bundle/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle"
 
@@ -52,6 +55,7 @@ release = {"app": "fixture", "version": "1.0.12", "build": "108"}
 PY
 engine="$bundle/Contents/Resources/StoreGateTools/delivery/storegate.py"
 gate() { python3 "$engine" --workspace "$workspace" "$@" >/dev/null; }
+cp "$here/Tests/Fixtures/"journey-*.json "$workspace/"
 gate register "$workspace/profile.json"
 gate release "$workspace/android.json"
 gate release "$workspace/ios.json"
@@ -72,12 +76,12 @@ import sys, time
 
 result = Path(sys.argv[1]) / "ui-result.txt"
 pid = int(sys.argv[2])
-for _ in range(300):
+for _ in range(600):
     if result.exists():
         message = result.read_text()
         if message != "pass":
             sys.exit(message)
-        print("GUI check passed. Intake save and reopen, preflight, invitation, QA history, and approval packet.")
+        print("GUI check passed. Intake save and reopen, preflight, invitation, QA history, approval packet, and journey rail.")
         break
     time.sleep(0.3)
 else:
