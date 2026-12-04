@@ -6,6 +6,8 @@ struct ReleaseHandoff: Decodable, Sendable {
     var phases: [String: [HandoffStep]]
     let pending_audits: [String]
     var flight: [String: Flight]?
+    /// 古い配信エンジンの出力にはない。
+    var journey: [String: Journey]?
 }
 
 struct HandoffStep: Decodable, Identifiable, Sendable {
@@ -109,37 +111,67 @@ struct ResumePane: View {
     let history: [ReleaseReadbacks.Observation]
     /// 先頭の作業が「次にすること」に出ているときは、見出しと理由を繰り返さない。
     let firstShownAbove: Bool
+    /// 現在地パネルから移動してきた作業。`request` が変わるたびにフォーカスを移す。
+    var focus: String? = nil
+    var request = 0
     let run: ([String]) -> Void
+    @State private var showRemaining = false
+    @FocusState private var focused: String?
+    @AccessibilityFocusState private var spoken: String?
 
     var body: some View {
-        if let first = steps.first {
-            task(first, summarized: firstShownAbove)
-            if steps.count > 1 {
-                DisclosureGroup("残りの作業 \(steps.count - 1)件") {
-                    ForEach(steps.dropFirst()) { remaining in
-                        task(remaining).padding(.top, 6)
+        VStack(alignment: .leading, spacing: 8) {
+            if let first = steps.first {
+                row(first, summarized: firstShownAbove)
+                if steps.count > 1 {
+                    DisclosureGroup("残りの作業 \(steps.count - 1)件", isExpanded: $showRemaining) {
+                        ForEach(steps.dropFirst()) { remaining in
+                            row(remaining).padding(.top, 6)
+                        }
+                    }
+                }
+            }
+            if !history.isEmpty {
+                DisclosureGroup("ストアや端末を確認した履歴") {
+                    ForEach(history) { observation in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(observation.title).font(.headline)
+                            if let state = observation.state { Text(state) }
+                            if let message = observation.message { Text(message) }
+                            if let build = observation.build ?? observation.versionCode {
+                                Text([observation.version, "ビルド \(build)"].compactMap { $0 }.joined(separator: " · "))
+                            }
+                            Text("\(observation.source) · \(displayTime(observation.observed_at))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
             }
         }
-        if !history.isEmpty {
-            DisclosureGroup("ストアや端末を確認した履歴") {
-                ForEach(history) { observation in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(observation.title).font(.headline)
-                        if let state = observation.state { Text(state) }
-                        if let message = observation.message { Text(message) }
-                        if let build = observation.build ?? observation.versionCode {
-                            Text([observation.version, "ビルド \(build)"].compactMap { $0 }.joined(separator: " · "))
-                        }
-                        Text("\(observation.source) · \(displayTime(observation.observed_at))")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
+        // 移動先が畳まれていれば開き、行が現れてからフォーカスを移す。
+        .task(id: request) {
+            guard request > 0, let step = steps.first(where: { $0.id == focus }) else { return }
+            if step.id != steps.first?.id { showRemaining = true }
+            try? await Task.sleep(for: .milliseconds(100))
+            focused = step.id
+            spoken = step.id
         }
     }
+
+    private func row(_ step: HandoffStep, summarized: Bool = false) -> some View {
+        let here = request > 0 && step.id == focus
+        return task(step, summarized: summarized)
+            .padding(here ? 8 : 0)
+            .background(here ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .focusable(here)
+            .focused($focused, equals: step.id)
+            .accessibilityFocused($spoken, equals: step.id)
+            .id(Self.anchor(step.id))
+            .storeGateCheckID(Self.anchor(step.id))
+    }
+
+    static func anchor(_ id: String) -> String { "resume-step-\(id)" }
 
     private func task(_ step: HandoffStep, summarized: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {

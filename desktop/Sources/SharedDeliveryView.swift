@@ -243,6 +243,7 @@ private struct SharedPreflight: Decodable, Sendable {
 struct SharedDeliveryView: View {
     let workspace: URL
     @ObservedObject var delivery: DeliveryStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var startAdding: Bool
     let openMac: (DeliveryProject.ID?) -> Void
     let newMacProject: () -> Void
@@ -291,6 +292,16 @@ struct SharedDeliveryView: View {
     @State private var showPacket = false
     @State private var showStartGuide = false
     @State private var storeIdsApp: StoreIdsTarget?
+    @AppStorage("showJourneyRail") private var showJourney = true
+    @State private var activity: JourneyActivity?
+    @State private var jump = Jump()
+
+    /// 現在地パネルから中央への移動先。
+    private struct Jump: Equatable {
+        var target = ""
+        var step: String?
+        var request = 0
+    }
 
     private struct TestEntryTarget: Identifiable {
         var id: String { "\(release)/\(stage.rawValue)/\(device ?? "")" }
@@ -388,11 +399,22 @@ struct SharedDeliveryView: View {
                 .disabled(busy)
             }
             .padding(16)
-            .frame(minWidth: 250, idealWidth: 290)
+            .frame(minWidth: 200, idealWidth: 290)
 
+            VStack(spacing: 0) {
+            // スクロールしても同じ場所で開閉できるようにする。
+            Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
+                .buttonStyle(.link)
+                .storeGateCheckID("journey-toggle")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            Divider()
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if busy { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
+                    // 実行中の表示は現在地パネルが正本。閉じている間だけここに出す。
+                    if busy && !showJourney { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
                     if let message { Text(message).font(.callout).textSelection(.enabled) }
                     if let release = releases.first(where: { $0.id == selectedID }) {
                         details(release)
@@ -411,7 +433,21 @@ struct SharedDeliveryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
             }
-            .frame(minWidth: 485, maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: jump.request) {
+                guard jump.request > 0 else { return }
+                // 開いた直後の項目が配置されるのを待つ。
+                try? await Task.sleep(for: .milliseconds(150))
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                    proxy.scrollTo(jump.target, anchor: .top)
+                }
+            }
+            }
+            }
+            .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .inspector(isPresented: $showJourney) {
+            JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage, openNext: openNext)
+                .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
         }
         .task { perform(["list"]) }
         .onChange(of: startAdding, initial: true) { _, start in
@@ -423,7 +459,7 @@ struct SharedDeliveryView: View {
         .sheet(item: $storeIdsApp) { target in
             StoreIdsPane(workspace: workspace, app: target.id) { perform(["list"]) }
         }
-        .onChange(of: selectedID) { _, _ in selectedPhase = nil; showDetails = false; showFullReason = false }
+        .onChange(of: selectedID) { _, _ in selectedPhase = nil; showDetails = false; showFullReason = false; jump = Jump() }
         .sheet(item: $testEntry) { target in
             if let release = releases.first(where: { $0.id == target.release }), let testing = release.testing {
                 TestEntrySheet(
@@ -632,12 +668,58 @@ struct SharedDeliveryView: View {
         }
     }
 
+    private var selected: SharedRelease? { releases.first { $0.id == selectedID } }
+
+    private func currentPhase(_ release: SharedRelease) -> String? {
+        release.workflow.flatMap { selectedPhase ?? $0.default_phase }
+    }
+
+    private var journeySubject: JourneyRail.Subject? {
+        selected.map { release in
+            let phase = currentPhase(release)
+            return JourneyRail.Subject(app: release.app,
+                                       version: "\(release.platformTitle) · \(release.version)（ビルド \(release.build)）",
+                                       phase: phase, journey: phase.flatMap { release.workflow?.journey?[$0] })
+        }
+    }
+
+    /// 終わった操作の1行は、その版を見ているときだけ出す。
+    private var visibleActivity: JourneyActivity? {
+        guard let activity, activity.state == .running || activity.release == nil || activity.release == selectedID else { return nil }
+        return activity
+    }
+
+    private func openStage(_ key: String) {
+        guard let release = selected else { return }
+        let testing = release.testing != nil && currentPhase(release) != "production"
+        let section = ["setup": "section-registration", "preflight": "section-checks", "prepare": "section-checks",
+                       "build": "section-build", "test": testing ? "section-test" : "section-tasks",
+                       "review": "section-build", "publish": "section-store"][key] ?? "section-tasks"
+        move(to: section)
+    }
+
+    private func openNext(_ code: String) {
+        guard let release = selected else { return }
+        let steps = currentPhase(release).flatMap { release.workflow?.phases[$0] } ?? []
+        if let step = steps.first(where: { $0.code == code }) {
+            move(to: ResumePane.anchor(step.id), step: step.id)
+        } else {
+            // 作業一覧にない一手は、最初の質問が残っていれば「次にすること」へ。
+            move(to: release.intake.map { $0.saved_at == nil } == true ? "section-next" : "section-tasks")
+        }
+    }
+
+    private func move(to target: String, step: String? = nil) {
+        if target != "section-next" { showDetails = true }
+        jump = Jump(target: target, step: step, request: jump.request + 1)
+    }
+
     @ViewBuilder private func details(_ release: SharedRelease) -> some View {
         Text(release.app).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             .storeGateCheckID("release-detail-\(release.id)")
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
             .foregroundStyle(.secondary)
-        let phase = release.workflow.flatMap { selectedPhase ?? $0.default_phase }
+        let phase = currentPhase(release)
         let steps = phase.flatMap { release.workflow?.phases[$0] } ?? []
         if let workflow = release.workflow, let phase {
             if workflow.phases.count > 1 {
@@ -653,6 +735,7 @@ struct SharedDeliveryView: View {
             }
         }
         nextAction(release, phase: phase, step: steps.first)
+            .id("section-next")
         DisclosureGroup("詳細と操作", isExpanded: $showDetails) {
             VStack(alignment: .leading, spacing: 18) {
                 moreDetails(release, phase: phase, steps: steps)
@@ -770,9 +853,10 @@ struct SharedDeliveryView: View {
     }
 
     @ViewBuilder private func moreDetails(_ release: SharedRelease, phase: String?, steps: [HandoffStep]) -> some View {
-        detailSection("作業の一覧") {
+        detailSection("作業の一覧", id: "section-tasks") {
             ResumePane(steps: steps, history: release.readbacks?.history ?? [],
-                       firstShownAbove: release.intake.map { $0.saved_at != nil } ?? true) { arguments in
+                       firstShownAbove: release.intake.map { $0.saved_at != nil } ?? true,
+                       focus: jump.step, request: jump.step == nil ? 0 : jump.request) { arguments in
                 perform(arguments)
             }
             .disabled(busy)
@@ -788,9 +872,11 @@ struct SharedDeliveryView: View {
             TestingPane(testing: testing, releaseID: release.id, app: release.app, version: release.version,
                         build: release.build, busy: busy, save: perform)
                 .id(release.id)
+                .id("section-test")
+                .storeGateCheckID("section-test")
         }
         Divider()
-        detailSection("ストアと端末の状態") {
+        detailSection("ストアと端末の状態", id: "section-store") {
             HStack {
                 if let phase {
                     Button("ストアの状態を確認") { perform(["resume", release.id, "--phase", phase, "--store"]) }
@@ -803,7 +889,7 @@ struct SharedDeliveryView: View {
             .disabled(busy)
         }
         Divider()
-        detailSection("ビルドと提出") {
+        detailSection("ビルドと提出", id: "section-build") {
             HStack {
                 Button("アプリをビルド") { perform(["build", release.id]) }
                 if release.track == "production" {
@@ -822,7 +908,7 @@ struct SharedDeliveryView: View {
             }
         }
         Divider()
-        detailSection("登録内容") {
+        detailSection("登録内容", id: "section-registration") {
             HStack {
                 if let intake = release.intake, intake.saved_at != nil {
                     Button("最初の質問の回答を編集…") { openIntake(intake, release: release) }
@@ -839,7 +925,7 @@ struct SharedDeliveryView: View {
             }
         }
         Divider()
-        detailSection("チェック結果") {
+        detailSection("チェック結果", id: "section-checks") {
             HStack {
                 Button("自動チェックをやり直す") { perform(["prepare", release.id]) }
                 Button("確認結果を記録…") { openEvidence("account") }
@@ -878,9 +964,13 @@ struct SharedDeliveryView: View {
         }
     }
 
-    private func detailSection(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    private func detailSection(_ title: String, id: String? = nil, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            if let id {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader).id(id).storeGateCheckID(id)
+            } else {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            }
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1037,6 +1127,8 @@ struct SharedDeliveryView: View {
         }
         busy = true
         message = nil
+        var running = JourneyActivity(arguments: arguments)
+        activity = running
         let checkingPreflight = arguments[0] == "preflight"
         let checkingPacket = arguments[0] == "approval-packet"
         let savingIntake = arguments[0] == "intake"
@@ -1047,13 +1139,18 @@ struct SharedDeliveryView: View {
             .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
         let folder = workspace.path
         Task {
+            // 途中で抜けた場合も含め、成否が分からないままの「実行中」を残さない。
+            var outcome = JourneyActivity.State.failed
             defer {
+                running.state = outcome
+                activity = arguments == ["list"] && outcome == .finished ? nil : running
                 busy = false
                 if arguments == ["list"] { listed = true }
             }
             do {
                 let first = try await Task.detached { try Self.call(script, folder, arguments) }.value
                 let decoded = try JSONDecoder().decode(SharedResponse.self, from: first)
+                outcome = decoded.error != nil ? .failed : decoded.state == "approval_changed" ? .notRun : .finished
                 if savingIntake, let error = decoded.error {
                     intakeError = error
                     return
@@ -1101,9 +1198,11 @@ struct SharedDeliveryView: View {
                            let fresh = try? JSONDecoder().decode(SharedResponse.self, from: data),
                            let updated = fresh.releases?.first(where: { $0.id == arguments[1] }) {
                             releases[index].workflow?.flight = updated.workflow?.flight
+                            releases[index].workflow?.journey = updated.workflow?.journey
                         }
                         onFinish(nil)
                     } else {
+                        outcome = .failed
                         onFinish("テストの保存結果を読み込めませんでした。")
                     }
                     return
@@ -1154,6 +1253,7 @@ struct SharedDeliveryView: View {
                     editingIntake = nil
                 }
             } catch {
+                outcome = .failed
                 let error = "配信エンジンを読み込めませんでした。Python 3と保存先を確認してください。"
                 if savingIntake {
                     intakeError = error
