@@ -356,6 +356,10 @@ The regulatory deadline check runs on every guard invocation automatically, and 
 python3 scripts/deadline-checker.py
 ```
 
+### Updating an app that is already published
+
+Start with `python3 delivery/storegate.py update` before building or editing the store listing. It registers the live app for its next version, runs the audits, and `update-status` shows what carries over from the previous version and everything only you can do, asked once. The exact options are in `AGENTS.md`.
+
 ## If something goes wrong
 
 | You see | Do this |

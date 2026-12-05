@@ -30,6 +30,7 @@ from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
                        local_checks, probe_store, signing_inputs, tool_checks)
 import start as guide
+import update as updating
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -170,7 +171,7 @@ def profile_from(source):
 
 
 def release_from(source, profile, value):
-    fields_only(value, "app platform version build track pack artifact artifact_pattern metadata regions region_scope price purchases publication first test_plan")
+    fields_only(value, "app platform version build track pack artifact artifact_pattern metadata regions region_scope price purchases publication first test_plan update")
     if value["app"] != profile["id"]:
         raise ValueError("配信設定のアプリが一致しません。")
     target = profile["targets"][value["platform"]]
@@ -193,6 +194,10 @@ def release_from(source, profile, value):
                         for operation in operations) or len(set(operations)) != len(operations)
                     for device, operations in plan.items())):
             raise ValueError("test_plan には端末名と重複のない操作名の配列を指定してください。")
+    if "update" in value:
+        if value.get("first") is True or track != "production":
+            raise ValueError("update は公開中アプリの本番案件（first は false）に指定してください。")
+        value.update(update=updating.settings(value["update"]), first=False)
     regions = value.get("regions", [])
     if not isinstance(regions, list) or any(not isinstance(region, str) or not re.fullmatch(r"[A-Z]{2}", region)
                                             for region in regions):
@@ -661,6 +666,13 @@ def incomplete_snapshot(db, target, release, message):
     return attach_workflow(db, target, release, state)
 
 
+def update_basis(release, source, artifact):
+    metadata = release.get("metadata")
+    pack = release.get("pack")
+    return {"source": source, "artifact": artifact.get("sha256"),
+            "listing": [tree_digest(Path(path)) if path and Path(path).is_dir() else None for path in (metadata, pack)]}
+
+
 def snapshot(db, profile, release):
     target = profile["targets"][release["platform"]]
     images, problems = inspect_images(release.get("pack"), target["platform"], target["locales"],
@@ -737,6 +749,9 @@ def snapshot(db, profile, release):
                           "required" if target.get("qa_required", bool(target.get("qa_command"))) else
                           "unverified_risk" if qa["state"] == "not_checked" else "additional_qa")
         stages.append(qa)
+    if release.get("update"):
+        stages.append(updating.readiness(db, profile["repo"], target, release,
+                                         update_basis(release, source, artifact), images))
     store, console = STORES[target["platform"]]
 
     publication = next((item for item in stages if item["name"] == "publication"), None)
@@ -1492,6 +1507,131 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "operations": operation_statuses(db, release), **({"testing": state["testing"]} if "testing" in state else {})}}
 
 
+def update_report(db, profile, release, audits=()):
+    target = profile["targets"][release["platform"]]
+    images, _ = inspect_images(release.get("pack"), target["platform"], target["locales"],
+                               target["locales"][0], target.get("slots", {}))
+    state, _ = snapshot(db, profile, release)
+    artifact = next(item for item in state["checks"] if item["name"] == "artifact")
+    rows = audits or [{"name": item["name"], "state": item["state"]} for item in state["checks"]
+                      if item["name"] in ("source", "metadata", "build_preflight")]
+    return updating.report(db, profile["repo"], target, release,
+                           update_basis(release, git_source(Path(profile["repo"])), artifact), images,
+                           [item["title"] for item in open_questions(checklist(release, target))], rows)
+
+
+def adopt_update(folder, db, args):
+    """Bring an already published app into the ledger for its next version, and audit it right away."""
+    platform = args.platform
+    app = args.app or guide.slug(args.name or "")
+    if not app:
+        raise ValueError("登録済みの --app か、英数字を含む --name を指定してください。")
+    token(app)
+    version, build_number = token(args.version), token(args.build)
+    update = updating.settings({"published_version": args.published_version,
+                                **({"published_ref": args.published_ref} if args.published_ref else {})})
+    if version == update["published_version"]:
+        raise ValueError("公開中の版より新しい版を指定してください。")
+    row = db.execute("SELECT data FROM profiles WHERE id=?", (app,)).fetchone()
+    repo = Path(json.loads(row["data"])["repo"]) if row else args.repo and args.repo.expanduser().resolve()
+    if repo:
+        git_source(repo)  # Fail before anything is registered: the audits need the source under Git.
+    inputs = folder / "updates" / app
+    inputs.mkdir(parents=True, exist_ok=True)
+    if row:
+        profile = json.loads(row["data"])
+        if platform not in profile["targets"]:
+            raise ValueError("登録済みのプロファイルに対象ストアがありません。プロファイルへ追加して register してください。")
+        target = profile["targets"][platform]
+        stated = (("--repo", args.repo and str(args.repo.expanduser().resolve()), profile["repo"]),
+                  ("--bundle", args.bundle, target["bundle"]), ("--method", args.method, target["build_method"]),
+                  ("--store-id", args.store_id, target.get("store_id")))
+        differing = [flag for flag, given, current in stated if given and given != current]
+        if differing:
+            raise ValueError(f"登録済みの内容と異なります（{'、'.join(differing)}）。ストアIDの追加は store-ids、"
+                             "その他の変更は設定ファイルを直して register してください。")
+    else:
+        if not (args.name and args.repo and args.bundle and args.method):
+            raise ValueError("未登録のアプリは --name --repo --bundle --method を指定してください。")
+        target = {"bundle": args.bundle, "build_method": args.method}
+        if args.method == "flutter" and platform in guide.COMMANDS:
+            target["build_command"] = guide.COMMANDS[platform][0]
+        if platform == "android":
+            target["store_id"] = args.bundle
+        if args.store_id:
+            target["store_id"] = args.store_id
+        source = inputs / "profile.json"
+        source.write_text(json.dumps({"id": app, "name": args.name, "repo": str(args.repo.expanduser().resolve()),
+                                      "targets": {platform: target}}, ensure_ascii=False, indent=2) + "\n")
+        execute(folder, db, argparse.Namespace(command="register", file=source))
+        profile = fetch(db, "profiles", app)
+    identifier = "/".join((app, platform, version, build_number, "production"))
+    paths = {key: str(path.expanduser().resolve()) for key, path in (("metadata", args.metadata), ("pack", args.pack)) if path}
+    existing = db.execute("SELECT data FROM releases WHERE id=?", (identifier,)).fetchone()
+    if existing:
+        # Keep everything already recorded for this version; only add what this call states.
+        with lock(folder / (app + ".lock")):
+            release = fetch(db, "releases", identifier)
+            release.update(paths, update=update, first=False)
+            save_config(db, "releases", release)
+    else:
+        source = inputs / f"release-{platform}.json"
+        value = {"app": app, "platform": platform, "version": version, "build": build_number,
+                 "track": "production", "first": False, "update": update, **paths}
+        if profile["targets"][platform]["build_method"] == "flutter" and platform in guide.COMMANDS:
+            value["artifact_pattern"] = str(Path(profile["repo"]) / guide.COMMANDS[platform][1])
+        source.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+        execute(folder, db, argparse.Namespace(command="release", file=source))
+    with lock(folder / (app + ".lock")):
+        profile, release = fetch(db, "profiles", app), fetch(db, "releases", identifier)
+        # The audits are part of starting an update, so an update can never proceed without them having been tried.
+        try:
+            audit(db, profile, release)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            failed = str(exc) if isinstance(exc, ValueError) else "監査を完了できません。ツールと設定を確認してください。"
+        else:
+            failed = ""
+        state, _ = snapshot(db, profile, release)
+        audits = [{"name": item["name"], "state": item["state"]} for item in state["checks"]
+                  if item["name"] in ("source", "metadata", "build_preflight")]
+        if not release.get("metadata"):
+            audits = [item for item in audits if item["name"] != "metadata"]
+            audits.append({"name": "metadata", "state": "pending", "message": "--metadata で掲載原稿を指定すると監査します。"})
+        if failed:
+            audits.append({"name": "audit", "state": "not_checked", "message": failed})
+        return {"update": update_report(db, profile, release, audits)}
+
+
+def record_update(db, profile, release, args):
+    if not release.get("update"):
+        raise ValueError("公開中アプリの更新として登録した版を指定してください（`update`）。")
+    target = profile["targets"][release["platform"]]
+    state, _ = snapshot(db, profile, release)
+    artifact = next(item for item in state["checks"] if item["name"] == "artifact")
+    item = next((row for row in updating.checks_for(release["platform"]) if row["id"] == args.item), {})
+    if item.get("depends") == "artifact" and args.outcome == "ok" and artifact["state"] != "pass":
+        raise ValueError("対象成果物の署名と版を照合してから記録してください。")
+    if args.values_json is not None:
+        if args.item != "store.listing_text":
+            raise ValueError("--values-json は store.listing_text の照合に使います。")
+        try:
+            values = json.loads(args.values_json)
+        except ValueError:
+            raise ValueError("値をJSONオブジェクトで指定してください。") from None
+        outcome, message = updating.compare_listing(release.get("metadata"), target["locales"], release["platform"], values)
+    else:
+        if not args.outcome:
+            raise ValueError("--outcome を指定してください。")
+        if args.item == "store.listing_text" and args.outcome == "ok":
+            raise ValueError("掲載文の一致は --values-json で画面の文を渡して照合してください。")
+        outcome, message = args.outcome, updating.checked_note(args.note)
+    source = console_source(args.source, target) if args.source else None
+    updating.save(db, target, release, update_basis(release, git_source(Path(profile["repo"])), artifact),
+                  args.item, outcome, message, now(), source)
+    return {"recorded": {"item": args.item, "state": outcome, "note": message},
+            "update": update_report(db, profile, release)}
+
+
 def parse():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=workspace())
@@ -1519,6 +1659,28 @@ def parse():
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
     plan.add_argument("id", nargs="?", help="登録済みの対象版")
     plan.add_argument("--repo", type=Path, help="登録前に確認するアプリのフォルダ")
+    updated = commands.add_parser("update", help="公開中のアプリを台帳に取り込み、次の版の更新を始める（監査も実行する）")
+    updated.add_argument("--app", help="登録済みのアプリID。未登録なら --name から作る")
+    updated.add_argument("--name")
+    updated.add_argument("--repo", type=Path)
+    updated.add_argument("--bundle")
+    updated.add_argument("--method", choices=("flutter", "xcode", "gradle", "ci"))
+    updated.add_argument("--platform", choices=sorted(STORES), required=True)
+    updated.add_argument("--version", required=True, help="これから出す版")
+    updated.add_argument("--build", required=True)
+    updated.add_argument("--published-version", required=True, help="ストアで公開中の版")
+    updated.add_argument("--published-ref", help="公開版のコミットかタグ。権限・保存形式の差分を照合する")
+    updated.add_argument("--store-id", help="ストアのアプリID（公開情報）")
+    updated.add_argument("--metadata", type=Path, help="掲載原稿のフォルダ")
+    updated.add_argument("--pack", type=Path, help="素材パックのフォルダ")
+    commands.add_parser("update-status", help="更新固有の点検の残りと、本人への依頼一覧を表示する").add_argument("id")
+    noted = commands.add_parser("update-record", help="更新固有の点検結果を記録する")
+    noted.add_argument("id")
+    noted.add_argument("item")
+    noted.add_argument("--outcome", choices=updating.OUTCOMES)
+    noted.add_argument("--note")
+    noted.add_argument("--values-json", help="store.listing_text のみ。画面の掲載文を {言語: {項目: 文}} で渡す")
+    noted.add_argument("--source", help="読み取った管理画面のURL")
     ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
     ids.add_argument("app", help="アプリID（プロファイルのid）")
     ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
@@ -1670,6 +1832,8 @@ def execute(folder, db, args, *, already_locked=False):
             return {"start": {**guide.report(draft), "state": "registered", "releases": ids,
                               "next": f"ストア画面でアプリを作ったら `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
         return {"start": guide.report(draft)}
+    if command == "update":
+        return adopt_update(folder, db, args)
     if command == "store-ids":
         with lock(folder / (args.app + ".lock")):
             profile = fetch(db, "profiles", args.app)
@@ -1743,7 +1907,8 @@ def execute(folder, db, args, *, already_locked=False):
             target = profile["targets"][release["platform"]]
             batch.append({"id": identifier, "platform": release["platform"], **current,
                           "open_questions": open_questions(current["intake"]), **extra,
-                          "lead_times": lead_times(release["platform"], saved_conditions(db, target, release))})
+                          "lead_times": lead_times(release["platform"], saved_conditions(db, target, release)),
+                          **({"update": update_report(db, profile, release)} if release.get("update") else {})})
         return {"platforms": sorted({release["platform"] for release in selected}), "releases": batch}
     if command == "resume":
         if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)
@@ -1802,7 +1967,8 @@ def execute(folder, db, args, *, already_locked=False):
                 preserve = {"price", "first", "purchases", "publication", "test_plan"} - supplied
                 if not supplied & {"regions", "region_scope"}:
                     preserve.update(("regions", "region_scope"))
-                release.update({key: previous[key] for key in preserve | {"intake", "qa_gaps"} if key in previous})
+                preserve.update({"intake", "qa_gaps"} | ({"update"} - supplied))
+                release.update({key: previous[key] for key in preserve if key in previous})
             elif not supplied & {"regions", "region_scope"} and release["track"] == "production" and release_defaults(db) == WORLDWIDE:
                 release["region_scope"] = WORLDWIDE
             release["registration_identity"] = identity
@@ -1827,6 +1993,10 @@ def execute(folder, db, args, *, already_locked=False):
         return result
     if command == "status":
         return snapshot(db, profile, release)[0]
+    if command == "update-status":
+        if not release.get("update"):
+            raise ValueError("公開中アプリの更新として登録した版を指定してください（`update`）。")
+        return {"update": update_report(db, profile, release)}
     with (nullcontext() if already_locked else lock(folder / (profile["id"] + ".lock"))):
         release = fetch(db, "releases", args.id)
         profile = fetch(db, "profiles", release["app"])
@@ -1836,6 +2006,8 @@ def execute(folder, db, args, *, already_locked=False):
                 return {"intake": checklist(release, target), "store_conditions": conditions_report(release, {}), "error": REGISTRATION_CHANGED}
             if command != "preflight" or args.store:
                 raise ValueError(REGISTRATION_CHANGED)
+        if command == "update-record":
+            return record_update(db, profile, release, args)
         if command == "resume":
             return resume_release(db, profile, release, args, folder)
         if command == "approval-packet":
