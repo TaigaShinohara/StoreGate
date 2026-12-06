@@ -20,7 +20,7 @@ CHECK_LABELS = {
     "production_access": "Google Playの製品版アクセス", "account_setup": "ストアの認証・契約", "store_regions": "ストアの配信地域との差分",
     "store_declarations": "ストアの未確定申告", "child_law_attestation": "児童関連法令の準拠保証", "test_regressions": "実機QAで観測した重大な問題",
     "qa": "登録済みQA", "publication": "公開確認", "intake_production": "開始時の確認リスト",
-    "update_readiness": "公開中アプリの更新の点検",
+    "update_readiness": "公開中アプリの更新の点検", "public_pages": "ポリシーとサポートページの置き場所",
 }
 
 APPLE_BETA_ACTIVE = {"IN_BETA_TESTING", "IN_EXTERNAL_TESTING"}
@@ -217,7 +217,7 @@ def production_steps(release, state, receipt):
         args = None
         status = "waiting" if check["state"] == "pending" else "blocked"
         owner = {"device": "tester", "intake_production": "owner", "conditions": "owner",
-                 "account_setup": "owner", "child_law_attestation": "owner"}.get(name, "operator")
+                 "account_setup": "owner", "child_law_attestation": "owner", "public_pages": "owner"}.get(name, "operator")
         has_metadata = release.get("metadata") and Path(release["metadata"]).is_dir()
         if (name in ("source", "build_preflight") or name == "metadata" and has_metadata) and check["state"] in ("pending", "stale"):
             args, owner = ["resume", identifier, "--phase", "production", "--prepare"], "ai"

@@ -29,6 +29,7 @@ from jdk import resolve_jdk
 from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
                        local_checks, probe_store, signing_inputs, tool_checks)
+import pages
 import start as guide
 import update as updating
 from readback import device_readback, store_readback
@@ -116,7 +117,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -128,6 +129,9 @@ def profile_from(source):
         for name, allowed in (("default_language", {"ja", "en-US", "other"}), ("app_type", {"app", "game"}),
                               ("price_type", {"free", "paid"})):
             if name in target and (target[name] not in allowed or name != "default_language" and platform != "android"):
+                raise ValueError(f"{name} の値を確認してください。")
+        for name, allowed in (("public_pages", pages.PLACE_KEYS), ("public_pages_status", pages.STATUS_KEYS)):
+            if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
         console_ids = ("play_console_developer_id", "play_console_app_id")
         if any(key in target for key in console_ids) and (platform != "android" or any(
@@ -627,6 +631,12 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding("store_regions", "blocked",
                 f"予定とストアの配信地域が異なります。未設定: {', '.join(missing) or 'なし'}／予定外: {', '.join(unexpected) or 'なし'}。",
                 missing=missing, unexpected=unexpected, **store_regions))
+    if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
+        undecided = target.get("public_pages", "later") == "later"
+        state["checks"].append(finding(
+            "public_pages", "blocked" if undecided else "pending",
+            ("プライバシーポリシーとサポートページの置き場所が未定です。" if undecided else
+             "プライバシーポリシーとサポートページがまだ公開されていません。") + "決める・公開する期限は " + pages.WHEN))
     if release["platform"] == "android" and release["track"] == "production":
         access = conditions.get("production_access", {"value": "unknown"})
         if production_access_blocked(conditions):
@@ -1685,6 +1695,9 @@ def parse():
     noted.add_argument("--note")
     noted.add_argument("--values-json", help="store.listing_text のみ。画面の掲載文を {言語: {項目: 文}} で渡す")
     noted.add_argument("--source", help="読み取った管理画面のURL")
+    checked = commands.add_parser("pages-check", help="ポリシー・サポートページの置き場所を、ネットワークで確認する（明示したときだけ。URLは保存しない）")
+    checked.add_argument("--repo", help="アプリのフォルダ。GitHubリモートがあれば、リポジトリが公開かを確認する")
+    checked.add_argument("--url", action="append", default=[], help="開けるか確認するhttpsのURL（複数可。結果にはホスト名と状態だけを出す）")
     ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
     ids.add_argument("app", help="アプリID（プロファイルのid）")
     ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
@@ -1838,6 +1851,12 @@ def execute(folder, db, args, *, already_locked=False):
         return {"start": guide.report(draft)}
     if command == "update":
         return adopt_update(folder, db, args)
+    if command == "pages-check":
+        if not args.repo and not args.url:
+            raise ValueError("--repo か --url を指定してください。")
+        if args.repo and not Path(args.repo).expanduser().is_dir():
+            raise ValueError("アプリのフォルダを確認してください。")
+        return {"pages_check": pages.check(Path(args.repo).expanduser() if args.repo else None, args.url)}
     if command == "store-ids":
         with lock(folder / (args.app + ".lock")):
             profile = fetch(db, "profiles", args.app)
