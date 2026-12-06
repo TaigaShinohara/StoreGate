@@ -81,6 +81,34 @@ The list below is what `start` prints as `procedures`, each with the store page 
 4. Never write an address into a note, evidence, a commit or a PR. If a screen shows addresses back, do not copy them into your reply.
 5. Apple (TestFlight): StoreGate has no verified minimum or waiting period for testers, so state none. Add testers in App Store Connect the same way, from addresses the person gave for that step.
 
+## Privacy policy and support page on GitHub Pages
+
+`start` defaults to GitHub Pages (`start --accept-defaults`). The facts below are read from GitHub Docs and recorded with the day they were read in `data/pages-hosting.json`; re-read the page before stating them as current.
+
+- GitHub Free and GitHub Free for organizations: Pages only from a **public** repository. GitHub Pro, Team and Enterprise: public and private repositories. A Pages site is public on the internet even when its repository is private, so nothing private goes in the published folder.
+- If the app repository is private on a free plan, use a separate public repository for the pages. The source stays private.
+- The entry file is `index.html`, `index.md` or `README.md` at the top of the publishing source. A change can take up to 10 minutes to appear.
+
+How to connect is the person's choice, asked by `start` and shown again by `python3 delivery/storegate.py pages-connect [--repo <folder>] [--method gh_login|browser|existing_auth|later]`:
+
+| Choice | Who does what |
+|---|---|
+| `gh_login` | The person runs `gh auth login` in their own terminal and signs in (two-step verification included). The agent never reads the token |
+| `browser` | The agent opens GitHub in the browser tool. The person signs in and completes two-step verification. The agent never types a password or code |
+| `existing_auth` | An SSH key or git authentication that is already set up. `pages-connect --check` reads whether the remote answers |
+| `later` | Not connected yet. The release stays blocked on `public_pages` until the pages are published |
+
+`pages-connect --repo <folder> --check` is read-only: whether `gh` is signed in, whether the remote answers, whether this account can push, whether Pages is enabled. It prints states only. A missing remote, a missing `gh`, no sign-in, no push permission and Pages not enabled each come back with the next step.
+
+Publishing is an external action. Do these in order, and stop for the person's approval first (the per-app approval for submission is separate and unchanged):
+
+1. Show the person the files that will become public and the repository name and visibility. Wait for a yes. Creating a repository or changing its visibility needs its own yes with the exact name.
+2. Push the files to the pages repository (browser tool or the person's terminal).
+3. In the repository, Settings > Pages: set the publishing source and save. Read the saved state back from the screen.
+4. After the delay, run `pages-check --url <https URL>`. Only the host and the state are kept. Then write the URL into the listing text, not into StoreGate.
+
+Never push, create a repository or enable Pages before the yes in step 1. Do not use a token the person pasted into the chat; ask them to sign in themselves.
+
 ## ID rules asked first
 
 Bundle IDs and package names are chosen before any screen is opened, so `start` asks for the ID in its second round and shows the rules for the chosen stores beside it (`id_rules`, from `data/store-id-rules.json`, each tied to the operator's page and the day it was read).

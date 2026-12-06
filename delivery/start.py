@@ -66,7 +66,9 @@ ROUNDS = (
     ("pages", "プライバシーポリシーとサポートページの置き場所", (
         question("pages_place", "ポリシーとサポートページの置き場所",
                  "Play ConsoleとApp Store Connectの掲載情報、Data safety・App Privacy、アプリ内のリンクに必要です。"
-                 "URLとメールはここでは入力しません。" + pages.WHEN, pages.PLACES, group="start"),
+                 "URLとメールはここでは入力しません。選ばずに進めると、既定のGitHub Pagesになります。" + pages.WHEN, pages.PLACES, group="start"),
+        {**question("pages_connect", "GitHubとのつなぎ方", pages.CONNECT_HINT, pages.CONNECT, group="start"),
+         "when": {"key": "pages_place", "is": "github_pages"}},
         {**question("pages_status", "もう公開していますか", "公開済みなら、その状態で進めます。URLが開くかは `pages-check` で確認できます",
                     pages.STATUS), "when": {"key": "pages_place", "not": "later"}})),
     ("testers", "テストに入れる人", (
@@ -97,7 +99,10 @@ def applies(item, values):
     limit = item.get("only")
     chosen = platforms_of(values)
     when = item.get("when")
-    if when and values.get(when["key"], PENDING) in (when["not"], PENDING):
+    if when and "is" in when:
+        if values.get(when["key"]) != when["is"]:
+            return False
+    elif when and values.get(when["key"], PENDING) in (when["not"], PENDING):
         return False
     return not limit or not chosen or bool(set(limit) & set(chosen))
 
@@ -285,6 +290,12 @@ def procedures(values):
     chosen = pages.decision(values)
     if chosen["place"] == "later":
         steps.append((PERSON, "プライバシーポリシーとサポートページの置き場所を決める。" + pages.WHEN, ""))
+    elif chosen["place"] == "github_pages" and chosen["status"] != "live":
+        for item in pages.connection_steps(pages.connect_method(values), pages.connection_signals(values.get("repo") if values.get("repo") != PENDING else None)):
+            steps.append((BROWSER if item["who"] == "browser" else PERSON, item["text"], pages.DOCS))
+        for item in pages.publish_steps():
+            steps.append((BROWSER if item["who"] == "browser" else PERSON, item["text"], pages.DOCS))
+        steps.append((PERSON, "公開できたら、公開URLを掲載原稿に書く（ここには入力しない）。" + pages.WHEN, ""))
     elif chosen["status"] != "live":
         steps.append((PERSON, "サポートページとプライバシーポリシーを公開する（URLは掲載原稿に書く。ここには入力しない）。" + pages.WHEN, ""))
     return [{"who": who, "text": text, "official_page": page} for who, text, page in steps]
@@ -359,16 +370,37 @@ def notes(values, number):
     if values.get("pages_place") in ("later", PENDING):
         result.append(pages.summary(values)["message"])
     if values.get("pages_place") == "github_pages":
-        result.append("GitHub Pagesの公開には公開リポジトリが必要です。アプリ本体は非公開のまま、ページ専用の公開リポジトリを別に作る構成を勧めます。")
+        repo = values.get("repo")
+        result.append(pages.plan_fact()["message"] + "アプリ本体は非公開のまま、ページ専用の公開リポジトリを別に作る構成を勧めます。")
+        method = pages.connect_method(values)
+        if method in (None, "later") or values.get("pages_status") != "live":
+            result.append("GitHubとのつなぎ方: " + dict(pages.CONNECT).get(method, "未選択")
+                          + "。ページの公開（push・Pages有効化・公開URLの確認）は外部への公開なので、承認を得てから行います。")
+        if method is not None and method != "later":
+            problems = pages.connection_problems(method, pages.connection_signals(repo if repo not in (None, PENDING) else None))
+            result += [item["message"] for item in problems if item["code"] != "push_and_pages_unverified"]
     return result
 
 
 def recommended_pages(item, values):
     """The place question, with the option that fits this app's folder marked. Read-only, no network."""
     repo = values.get("repo")
-    if item["key"] != "pages_place" or repo in (None, PENDING):
+    if item["key"] != "pages_place":
         return item
+    if repo in (None, PENDING):
+        return pages.labelled_options(item, pages.DEFAULT_PLACE)
     return pages.labelled_options(item, pages.recommend(repo)["place"])
+
+
+def default_answers(draft):
+    """Answers for the current round's questions that name a default. `start --accept-defaults` saves these, so Enter alone
+    takes GitHub Pages. A question without a default is left for the person."""
+    values = draft.get("answers", {})
+    number = current_round(values)
+    if number is None:
+        return {}
+    items = [recommended_pages(item, values) for item in ROUNDS[number][2] if item["key"] not in values and applies(item, values)]
+    return {item["key"]: item["default"] for item in items if item.get("default")}
 
 
 def report(draft):
@@ -436,6 +468,8 @@ def files(values):
     for target in targets.values():
         target["public_pages"] = chosen["place"]
         target["public_pages_status"] = chosen["status"]
+        if chosen["place"] == "github_pages" and pages.connect_method(values):
+            target["public_pages_connect"] = pages.connect_method(values)
     profile = {"id": app, "name": values["name"], "repo": values["repo"], "targets": targets}
     releases = {}
     for platform in targets:

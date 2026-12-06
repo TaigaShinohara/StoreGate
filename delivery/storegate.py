@@ -119,7 +119,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status tester_plan tester_count tester_emails")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -132,7 +132,8 @@ def profile_from(source):
                               ("price_type", {"free", "paid"})):
             if name in target and (target[name] not in allowed or name != "default_language" and platform != "android"):
                 raise ValueError(f"{name} の値を確認してください。")
-        for name, allowed in (("public_pages", pages.PLACE_KEYS), ("public_pages_status", pages.STATUS_KEYS)):
+        for name, allowed in (("public_pages", pages.PLACE_KEYS), ("public_pages_status", pages.STATUS_KEYS),
+                              ("public_pages_connect", pages.CONNECT_KEYS)):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
         for name, allowed in (("tester_plan", {"self", "others", "pending"}), ("tester_emails", {"ready", "later", "pending"})):
@@ -1700,6 +1701,7 @@ def parse():
     doctor.add_argument("--platform", action="append", choices=sorted(STORES), help="対象ストア（複数可）")
     first = commands.add_parser("start", help="初回ガイド。登録前の質問を少しずつ聞き、案件の登録まで案内する")
     first.add_argument("--answers-json", help="質問のキーと回答をJSONで保存する")
+    first.add_argument("--accept-defaults", action="store_true", help="この回で既定が決まっている質問（ポリシーの置き場所＝GitHub Pages）を、既定のまま保存する。--answers-json があればそちらを優先")
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
@@ -1731,6 +1733,10 @@ def parse():
     checked = commands.add_parser("pages-check", help="ポリシー・サポートページの置き場所を、ネットワークで確認する（明示したときだけ。URLは保存しない）")
     checked.add_argument("--repo", help="アプリのフォルダ。GitHubリモートがあれば、リポジトリが公開かを確認する")
     checked.add_argument("--url", action="append", default=[], help="開けるか確認するhttpsのURL（複数可。結果にはホスト名と状態だけを出す）")
+    linked = commands.add_parser("pages-connect", help="GitHub Pagesで公開するために、GitHubとつなぐ手順を示す。--check だけが読み取りでネットワークに触れる")
+    linked.add_argument("--repo", help="アプリのフォルダ（リモートの有無を読む）")
+    linked.add_argument("--method", choices=sorted(pages.CONNECT_KEYS), help="つなぎ方。省略すると4つの選択肢を示す")
+    linked.add_argument("--check", action="store_true", help="`gh auth status`・リモートへの到達・push権限・Pagesの有効を、読み取りだけで確認する（結果は保存しない）")
     ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
     ids.add_argument("app", help="アプリID（プロファイルのid）")
     ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
@@ -1856,13 +1862,16 @@ def execute(folder, db, args, *, already_locked=False):
         if draft.get("registered") and not (args.finish or args.register):
             # A registered draft is used up: the next call starts the questions for another app.
             draft = {"id": guide.DRAFT_ID, "answers": {}}
-        if args.answers_json is not None:
+        if args.answers_json is not None or getattr(args, "accept_defaults", False):
             try:
-                answers = json.loads(args.answers_json)
+                answers = json.loads(args.answers_json) if args.answers_json is not None else {}
             except ValueError:
                 raise ValueError("回答をJSONオブジェクトで指定してください。") from None
-            draft = guide.update(draft, answers)
-            save_config(db, "settings", draft)
+            if getattr(args, "accept_defaults", False):
+                answers = {**guide.default_answers(draft), **(answers if isinstance(answers, dict) else {})}
+            if answers or args.answers_json is not None:
+                draft = guide.update(draft, answers)
+                save_config(db, "settings", draft)
         if args.finish or args.register:
             app, profile, releases = guide.files(draft["answers"])
             if args.register and not draft.get("written"):
@@ -1897,6 +1906,19 @@ def execute(folder, db, args, *, already_locked=False):
         if args.repo and not Path(args.repo).expanduser().is_dir():
             raise ValueError("アプリのフォルダを確認してください。")
         return {"pages_check": pages.check(Path(args.repo).expanduser() if args.repo else None, args.url)}
+    if command == "pages-connect":
+        repo = Path(args.repo).expanduser() if args.repo else None
+        if repo and not repo.is_dir():
+            raise ValueError("アプリのフォルダを確認してください。")
+        result = pages.connection({"pages_connect": args.method} if args.method else {}, repo)
+        if not args.method:
+            result["choices"] = [{"value": key, "label": label} for key, label in pages.CONNECT]
+            result["ask"] = "接続の仕方はあなたが選びます。選んだら `--method <値>` を付けて、もう一度実行してください。"
+        if args.check:
+            if not repo:
+                raise ValueError("--check には --repo が必要です。")
+            result["check"] = pages.connection_check(repo)
+        return {"pages_connect": result}
     if command == "store-ids":
         with lock(folder / (args.app + ".lock")):
             profile = fetch(db, "profiles", args.app)
