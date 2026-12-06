@@ -32,6 +32,7 @@ from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks
 import pages
 import start as guide
 import contacts
+import listing_copy
 import testers
 import uploads
 import update as updating
@@ -120,7 +121,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -141,6 +142,10 @@ def profile_from(source):
                               ("contact_ready", contacts.READY_KEYS)):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください（メールアドレスは登録できません）。")
+        for name, allowed in (("listing_copy", listing_copy.CHOICE_KEYS), ("listing_languages", listing_copy.LANGUAGE_KEYS),
+                              ("listing_tone", listing_copy.TONE_KEYS)):
+            if name in target and target[name] not in allowed:
+                raise ValueError(f"{name} の値を確認してください。")
         for name, allowed in (("tester_plan", {"self", "others", "pending"}), ("tester_emails", {"ready", "later", "pending"})):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
@@ -664,6 +669,10 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding(
                 "contacts", "pending", "連絡先メールのアドレスがまだ作成済みではありません。" + contacts.WHEN_CREATE
                 + "ストア画面に入力する直前に、アドレスをあなたから受け取ります（保存しません）。"))
+    if release["track"] == "production" and "listing_copy" in target:
+        message = listing_copy.check_message(target)
+        if message:
+            state["checks"].append(finding("listing_copy", message[0], message[1]))
     if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
         undecided = target.get("public_pages", "later") == "later"
         state["checks"].append(finding(

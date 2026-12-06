@@ -88,7 +88,7 @@ struct StartGuideResponse: Decodable, Sendable {
 
 /// First-run guide. It asks a few questions at a time, keeps the draft in the workspace, and registers the app on
 /// this Mac only. Nothing is sent to a store, and no URL, contact address or credential is entered here (the tester
-/// plan and the contact email policy are kinds and states only; the addresses are given at the store step).
+/// plan, the contact email policy and the listing text writer are kinds and states only; the addresses are given at the store step).
 @MainActor
 struct StartGuidePane: View {
     let workspace: URL
