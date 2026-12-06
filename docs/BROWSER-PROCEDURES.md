@@ -139,3 +139,13 @@ Bundle IDs and package names are chosen before any screen is opened, so `start` 
 - Google Play package names are permanent and cannot be reused. Whether Apple lets a Bundle ID change after the app record exists is not confirmed, so decide it as if it cannot.
 
 A rule not yet read from an official page is shown as unconfirmed with the page to read. StoreGate does not guess a format.
+
+## Listing text: drafting and entering it
+
+`start` records who writes the listing text (a draft by the agent, the person, or later), the languages and an optional tone. It records no text. When a draft was asked for:
+
+1. Read only the app's README, source and existing documents. Write what they show; leave out anything that cannot be confirmed there.
+2. Do not put in a price, discount or ranking, another store, another app or another company's service, a feature that is not implemented or a plan for one, emoji, ALL CAPS or decoration.
+3. Keep each field within its store limit (the limits in `scripts/metadata-audit.py`: Google Play name 30, short description 80, description 4000; Apple name 30, subtitle 30, keywords 100, promotional text 170, description 4000).
+4. Save the draft in the metadata folder and run `python3 scripts/metadata-audit.py <metadata-dir>` (`--platform google` for Google Play). Fix what it reports.
+5. Show the draft to the person and wait. It is not approved until they have read it. Only after their yes, type it into the store screen and read the saved result back; publishing needs the usual per-version approval.

@@ -14,6 +14,7 @@ from idrules import bundle_problem, id_rules
 from intake import PENDING, question
 from leadtimes import lead_times
 import contacts
+import listing_copy
 import pages
 import testers
 from preflight import tool_checks
@@ -78,6 +79,12 @@ ROUNDS = (
                     contacts.PRIVATE_POLICIES, group="start"), "when": {"key": "contact_public", "in": ["app", "shared", "personal"]}},
         {**question("contact_ready", "そのアドレスは作成済みですか", "受信できる状態かだけを答えます。" + contacts.WHEN_CREATE, contacts.READY),
          "when": {"key": "contact_public", "in": ["app", "shared", "personal"]}})),
+    ("listing", "ストア掲載文の書き手", (
+        question("listing_copy", "ストア掲載文の下書き", listing_copy.HINT, listing_copy.CHOICES + (("later", "後で決める"),), group="start"),
+        {**question("listing_languages", "掲載文の言語", "下書きを頼む場合の言語です", listing_copy.LANGUAGES, group="start"),
+         "when": {"key": "listing_copy", "is": "draft"}},
+        {**question("listing_tone", "文体の希望（任意）", "決まっていなければ「指定なし」で構いません。文体は、事実と違う内容を書く理由にはなりません",
+                    listing_copy.TONES, group="start"), "when": {"key": "listing_copy", "is": "draft"}})),
     ("testers", "テストに入れる人", (
         question("tester_plan", "テストの人数方針", "内部テストなどに入れる人の範囲です。" + TESTER_HINT, TESTER_PLANS, group="start"),
         {**question("tester_count", "テスターの人数（自分を含む）", "目安の人数を数字で。クローズドテストの最低人数は下の待機表示を参照",
@@ -316,6 +323,13 @@ def procedures(values):
             steps.append((BROWSER, "Play Console の Store settings > Store listing contact details に、サポートメールを入力する（ストアに表示される）", PLAY_SUPPORT))
         if {"ios", "macos"} & set(platforms):
             steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前", APPLE_REVIEW))
+    chosen_listing = listing_copy.decision(values)["choice"]
+    if chosen_listing == "draft":
+        steps.append((BROWSER, "掲載文（アプリ名・短い説明・詳しい説明・新機能）の下書きを、アプリのREADME・ソース・既存資料だけを根拠に作る。"
+                      "守る条件: " + "。".join(listing_copy.RULES) + "。保存したら `scripts/metadata-audit.py` を通す", ""))
+        steps.append((PERSON, "掲載文の下書きを読んで確認する（確認するまで承認済みにしない。ストアへの入力・公開は、確認のあと）", ""))
+    elif chosen_listing in ("later", "pending"):
+        steps.append((PERSON, "掲載文を下書きにするか自分で書くかを決める（ストアの掲載を入力する前まで）", ""))
     steps.append((BROWSER, "審査に必要な残りの入力（App Privacy、Data safety、年齢、価格・地域、掲載内容など）は、`resume` が示す項目ごとにブラウザ操作で入力する", ""))
     steps.append((PERSON, "審査への提出と公開は、版ごとの承認（`approval-packet`）のあと、本人の承認で実行する", ""))
     chosen = pages.decision(values)
@@ -400,6 +414,8 @@ def notes(values, number):
         result.append("テスターが未定です。" + TESTER_HINT)
     if "contact_public" in values or number == 99:
         result += contacts.notes(values, slug(values.get("name", "")) if values.get("name") != PENDING else "")
+    if "listing_copy" in values or number == 99:
+        result += listing_copy.notes(values)
     if values.get("pages_place") in ("later", PENDING):
         result.append(pages.summary(values)["message"])
     if values.get("pages_place") == "github_pages":
@@ -444,6 +460,7 @@ def report(draft):
               "procedures": procedures(values),
               "pages": pages.summary(values, repo if repo not in (None, PENDING) else None)
               if "pages_place" in values or repo not in (None, PENDING) else None,
+              "listing_copy": listing_copy.summary(values) if "listing_copy" in values else None,
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "contacts": contacts.summary(values, slug(values.get("name", "")) if values.get("name") not in (None, PENDING) else "")
               if "contact_public" in values else None,
@@ -497,6 +514,10 @@ def files(values):
         targets[platform] = target
     for target in targets.values():
         for key in ("tester_plan", "tester_count", "tester_emails"):
+            if values.get(key) not in (None,):
+                target[key] = values[key]
+    for target in targets.values():
+        for key in ("listing_copy", "listing_languages", "listing_tone"):
             if values.get(key) not in (None,):
                 target[key] = values[key]
     for target in targets.values():
