@@ -37,9 +37,86 @@ class StartTests(unittest.TestCase):
     def answer_all(self, **extra):
         values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
-                  "version": "1.0.0", "build": "1", "apple_account": "have", "play_account": "personal", "mac": "no",
+                  "version": "1.0.0", "build": "1", "default_language": "ja", "app_type": "app",
+                  "price_type": "free", "apple_account": "have", "play_account": "personal", "mac": "no",
                   "support_place": "github_pages", "policy_place": "github_pages", "public_ready": "no"}
         return self.start({**values, **extra})
+
+    def basics_draft(self, platforms):
+        self.start({"platforms": platforms, "app_source": "new", "name": "Simple Timer"})
+        return self.start({"bundle": "dev.storegatetest.simpletimer"})
+
+    def test_the_store_basics_are_asked_right_after_the_id(self):
+        report = self.basics_draft("android")
+        self.assertEqual("basics", report["round"]["key"])
+        self.assertEqual(["default_language", "app_type", "price_type"], [q["key"] for q in report["round"]["questions"]])
+        self.assertNotIn("confirmation", report)
+        free = [q for q in report["round"]["questions"] if q["key"] == "price_type"][0]
+        self.assertIn("有料に変更できません", free["hint"])
+        self.assertEqual(["free", "paid", "pending"], [o["value"] for o in free["options"]])
+
+    def test_questions_for_one_store_are_not_asked_for_the_other(self):
+        report = self.basics_draft("ios")
+        self.assertEqual(["default_language"], [q["key"] for q in report["round"]["questions"]])
+        self.start({"default_language": "ja", "bundle_confirm": "yes", "framework": "xcode", "repo": str(self.repo),
+                    "version": "1.0.0", "build": "1"})
+        report = self.start()
+        self.assertEqual(["apple_account", "mac"], [q["key"] for q in report["round"]["questions"]])
+        self.basics_draft_reset("android")
+        self.start({"default_language": "ja", "app_type": "app", "price_type": "free", "bundle_confirm": "yes",
+                    "framework": "gradle", "repo": str(self.repo), "version": "1.0.0", "build": "1"})
+        self.assertEqual(["play_account"], [q["key"] for q in self.start()["round"]["questions"]])
+
+    def basics_draft_reset(self, platforms):
+        self.start({"platforms": platforms})
+        return self.start()
+
+    def test_the_confirmation_table_lists_the_values_that_cannot_change_with_their_sources(self):
+        self.basics_draft("android")
+        report = self.start({"default_language": "ja", "app_type": "app", "price_type": "free"})
+        self.assertEqual("identity", report["round"]["key"])
+        rows = {row["key"]: row for row in report["confirmation"]}
+        self.assertEqual(["name", "bundle", "default_language", "app_type", "price_type"], list(rows))
+        self.assertEqual("Simple Timer", rows["name"]["value"])
+        self.assertEqual("日本語", rows["default_language"]["value"])
+        self.assertEqual("無料", rows["price_type"]["value"])
+        self.assertEqual("fixed", rows["price_type"]["change"])
+        self.assertEqual("fixed", rows["bundle"]["change"])
+        self.assertEqual("unverified", rows["default_language"]["change"])
+        for row in rows.values():
+            self.assertTrue(row["source_url"].startswith("https://support.google.com/"))
+        self.assertIn("| 無料 / 有料 | 無料 |", report["confirmation_table"])
+        self.assertTrue(any(step["who"] == "browser" and "確認表" in step["text"] for step in report["procedures"]))
+
+    def test_pending_basics_show_as_undecided_and_block_the_files_for_android(self):
+        self.answer_all(price_type="pending")
+        report = self.start()
+        self.assertEqual("incomplete", report["state"])
+        self.assertIn("無料か有料か", report["blockers"])
+        self.assertEqual("未定", {row["key"]: row["value"] for row in report["confirmation"]}["price_type"])
+
+    def test_the_basics_are_saved_in_the_profile_and_ios_needs_only_the_language(self):
+        self.answer_all(default_language="en-US", app_type="game", price_type="paid")
+        self.start(finish=True)
+        written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
+        self.assertEqual(("en-US", "game", "paid"), tuple(written["targets"]["android"][k] for k in ("default_language", "app_type", "price_type")))
+        self.assertEqual({"bundle", "build_method", "build_command", "default_language"}, set(written["targets"]["ios"]))
+        self.assertEqual("registered", self.start(register=True)["state"])
+
+    def test_a_basics_answer_outside_the_choices_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.start({"price_type": "freemium"})
+        with self.assertRaises(ValueError):
+            self.start({"default_language": "xx"})
+
+    def test_a_profile_registered_before_the_basics_existed_still_loads(self):
+        profile = {"id": "old-app", "name": "Old App", "repo": str(self.repo),
+                   "targets": {"android": {"bundle": "dev.storegatetest.old", "build_method": "gradle", "store_id": "dev.storegatetest.old"}}}
+        path = self.repo / "profile.json"
+        path.write_text(json.dumps(profile))
+        with database(self.folder) as db:
+            execute(self.folder, db, argparse.Namespace(command="register", file=path))
+            self.assertNotIn("price_type", fetch(db, "profiles", "old-app")["targets"]["android"])
 
     def test_a_registered_draft_gives_way_to_the_next_app(self):
         self.answer_all()

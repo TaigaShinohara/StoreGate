@@ -12,7 +12,7 @@ Steps a release needs on a store's own screens are done by the agent through bro
 1. Use the browser tool the session has, in this order: the built-in browser, then Claude in Chrome. Read that tool's own skill before the first step. Work in the person's own signed-in browser, so no password is ever typed by the agent.
 2. If no browser tool is available (a cloud session with no computer attached, for example), say so, give the steps for the person, and do not report a step as done. Attach the person's computer when the step needs it.
 3. Check the screen against the store's own help page before acting. If the screen and the page disagree, stop and report the difference instead of guessing.
-4. Before typing a value that is fixed for good once the app exists (Bundle ID, package name, SKU, the first app name), show the exact value to the person and wait for a yes. `start` shows the ID rules first, and refuses an ID the chosen store refuses.
+4. Before typing a value that is fixed for good once the app exists (Bundle ID, package name, SKU, the first app name), show the exact value to the person and wait for a yes. `start` builds that table for you (`confirmation` and `confirmation_table`: app name, package name, default language, app or game, free or paid, with whether each can change later and the official page). Show it as it is, then type its values unchanged. `start` shows the ID rules first, and refuses an ID the chosen store refuses.
 5. After a step, read the result back from the screen and keep it as evidence (`record-readback`, `store-ids`). A step that was not read back is not done.
 
 ## Updating a published app

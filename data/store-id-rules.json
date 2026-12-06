@@ -1,6 +1,6 @@
 {
   "version": "2.4.0",
-  "updated": "2026-12-02",
+  "updated": "2026-12-06",
   "description": "Rules for the IDs and names a person types while creating an app in a store, each tied to the official page it was read from. StoreGate shows them before the first ID is chosen, because an ID can be fixed for good once the app exists. An entry with status unverified states no format: StoreGate shows it as unconfirmed with the page to check.",
   "id_rules": [
     {
@@ -87,6 +87,49 @@
       "status": "unverified",
       "title": "Whether an App Store bundle ID can change after the app record exists",
       "requirement": "Not confirmed. Decide it as if it cannot change, and read the official page to check.",
+      "irreversible": true,
+      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+    },
+    {
+      "id": "GOOGLE-PLAY-FREE-TO-PAID",
+      "family": "android",
+      "field": "price_type",
+      "status": "verified",
+      "title": "Play free apps cannot become paid",
+      "requirement": "An app can be changed from paid to free. Once an app has been offered for free, it cannot be changed to paid. To charge for it you must create a new app with a new package name and set a price.",
+      "irreversible": true,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/6334373",
+      "verified_on": "2026-12-06",
+      "source_note": "Read from Play Console Help (Set up your app's prices), the store operator's own page, through a search excerpt of that page. Treated as primary for Google Play's own rules only. Free or paid is chosen on the Create app screen."
+    },
+    {
+      "id": "GOOGLE-PLAY-CREATE-APP-FIELDS",
+      "family": "android",
+      "field": "app_type",
+      "status": "verified",
+      "title": "Play Create app: name and app/game can change later",
+      "requirement": "On Create app you enter the app name (can be changed later), a package name, a default language, whether it is an app or a game (can be changed later), and whether it is free or paid.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859152",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from Play Console Help (Create and set up your app), the store operator's own page."
+    },
+    {
+      "id": "GOOGLE-PLAY-DEFAULT-LANGUAGE-CHANGE",
+      "family": "android",
+      "field": "default_language",
+      "status": "unverified",
+      "title": "Whether the Play default language can change after creation",
+      "requirement": "Not confirmed. The Create app page names the field but does not say whether it can be changed later. Decide it as if it cannot change.",
+      "irreversible": true,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859152"
+    },
+    {
+      "id": "APPLE-PRIMARY-LANGUAGE-AND-PRICE",
+      "family": "apple",
+      "field": "default_language",
+      "status": "unverified",
+      "title": "App Store Connect primary language and price fields",
+      "requirement": "Not confirmed. StoreGate has not read whether the primary language can change after the app record exists, or whether a free app can later become paid. Read the official page before choosing.",
       "irreversible": true,
       "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
     }

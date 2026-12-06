@@ -116,7 +116,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -125,6 +125,10 @@ def profile_from(source):
         for name in ("store_id", "provider", "auth_env", "team_id", "issuer_id", "transporter_key_id"):
             if target.get(name):
                 token(target[name])
+        for name, allowed in (("default_language", {"ja", "en-US", "other"}), ("app_type", {"app", "game"}),
+                              ("price_type", {"free", "paid"})):
+            if name in target and (target[name] not in allowed or name != "default_language" and platform != "android"):
+                raise ValueError(f"{name} の値を確認してください。")
         console_ids = ("play_console_developer_id", "play_console_app_id")
         if any(key in target for key in console_ids) and (platform != "android" or any(
                 not isinstance(target.get(key), str) or not re.fullmatch(r"[0-9]{1,24}", target[key]) for key in console_ids)):
