@@ -15,6 +15,18 @@ Steps a release needs on a store's own screens are done by the agent through bro
 4. Before typing a value that is fixed for good once the app exists (Bundle ID, package name, SKU, the first app name), show the exact value to the person and wait for a yes. `start` shows the ID rules first, and refuses an ID the chosen store refuses.
 5. After a step, read the result back from the screen and keep it as evidence (`record-readback`, `store-ids`). A step that was not read back is not done.
 
+## Updating a published app
+
+`update-status <ID>` lists the `browser` items. Read them in one pass before preparing anything, because values from the previous version stay in place and declarations added after the last release can stop "Add for Review" late. See `data/update-checks.json`.
+
+## When the screen does not cooperate
+
+- A long text field can keep its old value after an automated fill. Type it with key input, save, reload and compare the saved text with the source.
+- A save can fail on a combination of answers (age rating). Read the error, then read the saved state back.
+- If the browser freezes, reload and read the saved state before typing again.
+- Phone screen mirroring stops receiving input when its window is on another Space. Keep it on the current Space, or reopen it.
+- Before an overwrite test, install the published version and create data, then update without deleting the app. Say this before the person touches the device.
+
 ## What stays with the person
 
 | Step | Why |

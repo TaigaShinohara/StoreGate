@@ -159,6 +159,19 @@ Cross-cutting.
 - [ ] Releasing in Syria. EAR jurisdiction, classification, and the license exception or license relied on are documented (15 CFR 746.9).
 - [ ] Non-store card payments for real goods implement PSD2 SCA and 3D Secure in the EU or UK, store no card number, and identify the correct PCI SAQ (the card industry self-assessment form that fits how the app takes payments).
 
+## Updating a published app (skip for a first release)
+
+`python3 delivery/storegate.py update` tracks these per version and blocks review preparation until they are resolved. See `data/update-checks.json`.
+
+- [ ] Listing text, screenshots, review contact and review notes were read from the store screen and none is left over from the previous version.
+- [ ] Screenshot slots that are required today were confirmed before capturing, and the previous images were replaced slot by slot.
+- [ ] The published privacy answers and content-rights answer still match what this version sends and bundles.
+- [ ] Every unanswered age-rating question, declaration and notice on the version and app pages was found before "Add for Review", including ones the page calls optional.
+- [ ] Purpose strings, entitlements and permissions were compared with the published commit, and every removal or addition is intended.
+- [ ] A migration test from the published storage format passes, and an empty or denied read never overwrites saved data.
+- [ ] The published store version was installed on a device, given data, and updated in place without deleting it. Data survived a restart.
+- [ ] Changes an existing user will notice (onboarding shown again, renamed records) are intended.
+
 ## The two checks that prevent the most rejections
 
 Two checks stop the majority of rejections across both stores. A working demo account with a live backend, and a privacy declaration that matches actual runtime behavior including SDKs. If you verify nothing else, verify these two.

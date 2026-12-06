@@ -225,6 +225,7 @@ def main():
 
     validate_lead_times()
     validate_id_rules()
+    validate_update_checks()
     check_versions()
     return finish(
         len(patterns),
@@ -315,6 +316,44 @@ def validate_id_rules():
                 errors.append(f"id rule '{did}' has verified_on {day} in the future")
             elif (today - day).days > SOURCE_STALE_DAYS:
                 warnings.append(f"id rule '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
+UPDATE_CHECKS = os.environ.get("UPDATE_CHECKS_FILE", os.path.join(ROOT, "data", "update-checks.json"))
+
+
+def validate_update_checks():
+    """Update checks. a store claim names its page and the day it was read, or states neither."""
+    try:
+        with open(UPDATE_CHECKS, encoding="utf-8") as f:
+            entries = json.load(f)["checks"]
+    except Exception as e:
+        errors.append(f"Failed to parse update-checks.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen:
+            errors.append(f"update check '{did}' is listed twice")
+        seen.add(did)
+        for key in ("id", "who", "title", "how"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"update check '{did}' is missing {key}")
+        if d.get("who") not in ("browser", "device", "source", "person"):
+            errors.append(f"update check '{did}' has who '{d.get('who')}'")
+        platforms = d.get("platforms")
+        if not platforms or set(platforms) - {"ios", "android", "macos"}:
+            errors.append(f"update check '{did}' needs platforms from ios, android, macos")
+        if ("source_url" in d) != ("verified_on" in d):
+            errors.append(f"update check '{did}' needs both source_url and verified_on, or neither")
+        elif "source_url" in d:
+            day = parse_day(d["verified_on"])
+            if not str(d["source_url"]).startswith("https://"):
+                errors.append(f"update check '{did}' has a source_url that is not an https address")
+            if not day or day > today:
+                errors.append(f"update check '{did}' needs a past verified_on as YYYY-MM-DD")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"update check '{did}' source was last read {(today - day).days} days ago. Re-read {d['source_url']}")
 
 
 def check_versions():

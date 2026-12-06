@@ -14,6 +14,10 @@ This skill runs a full pre submission compliance audit against the Apple App Sto
 - After a rejection, to build the exact fix and appeal plan.
 - During a release review, as a release blocker gate.
 
+## Updating a published app
+
+When the app is already on a store and a new version is being prepared, start with `python3 delivery/storegate.py update` (see "Update a published app" in the repository `AGENTS.md`) and work from `update-status <ID>`. Run it before building or editing the store listing.
+
 ## How to run it
 
 ### Step 1. Locate the project and the reference
