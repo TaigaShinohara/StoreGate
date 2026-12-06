@@ -10,6 +10,7 @@ import subprocess
 from idrules import bundle_problem, id_rules
 from intake import PENDING, question
 from leadtimes import lead_times
+import pages
 from preflight import tool_checks
 
 DRAFT_ID = "start:draft"
@@ -18,7 +19,6 @@ SECRET_LIKE = re.compile(r"[@]|https?:|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}")
 YES_NO = (("yes", "はい"), ("no", "いいえ"))
 METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS）"), ("gradle", "Gradle（ネイティブAndroid）"),
            ("ci", "CIが署名済み成果物を作る"))
-PLACES = (("github_pages", "GitHub Pages（公開リポジトリが必要）"), ("own_domain", "自分のドメイン"), ("other", "その他"))
 IRREVERSIBLE = ("Bundle ID / パッケージ名は、ストアにアプリを作った後は変更できない前提で決めてください。"
                 "Google Playのパッケージ名は公式に永続・再利用不可です。Appleは未確認です。")
 FREE_PAID = ("Google Playは、一度でも無料で提供したアプリを有料に変更できません（有料から無料へは変更できます）。"
@@ -53,6 +53,12 @@ ROUNDS = (
                  "アプリ名・パッケージ名・既定の言語・アプリ/ゲーム・無料/有料の表を見て、はいを選びます。" + IRREVERSIBLE, YES_NO),
         question("framework", "題材・フレームワーク", "ビルド方式を選びます", METHODS),
         question("repo", "アプリのフォルダ", "この端末にあるアプリのソースの場所（絶対パス）", group="start"))),
+    ("pages", "プライバシーポリシーとサポートページの置き場所", (
+        question("pages_place", "ポリシーとサポートページの置き場所",
+                 "Play ConsoleとApp Store Connectの掲載情報、Data safety・App Privacy、アプリ内のリンクに必要です。"
+                 "URLとメールはここでは入力しません。" + pages.WHEN, pages.PLACES, group="start"),
+        {**question("pages_status", "もう公開していますか", "公開済みなら、その状態で進めます。URLが開くかは `pages-check` で確認できます",
+                    pages.STATUS), "when": {"key": "pages_place", "not": "later"}})),
     ("release", "最初の版", (
         question("version", "最初の版", "例　1.0.0", group="start"),
         question("build", "ビルド番号", "例　1", group="start"))),
@@ -63,11 +69,6 @@ ROUNDS = (
                       (("personal", "個人"), ("organization", "組織"), ("none", "未作成"), ("na", "Androidは対象外"))), ANDROID),
         only(question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
                       (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))), APPLE))),
-    ("public", "公開ページ", (
-        question("support_place", "サポートページの置き場所", "URLとメールはここでは入力せず、掲載原稿に書きます", PLACES),
-        question("policy_place", "プライバシーポリシーの置き場所", "アプリ内からもリンクが必要です", PLACES),
-        question("public_ready", "サポートページとポリシーは公開済みですか", "公開していなければ「いいえ」で進めます",
-                 YES_NO))),
 )
 FIELDS = {item["key"]: item for _, _, items in ROUNDS for item in items}
 REQUIRED = ("platforms", "name", "framework", "repo", "bundle", "bundle_confirm", "version", "build")
@@ -79,6 +80,9 @@ def applies(item, values):
     """Whether this question is asked: it has no platform limit, no store is chosen yet, or a chosen store matches."""
     limit = item.get("only")
     chosen = platforms_of(values)
+    when = item.get("when")
+    if when and values.get(when["key"], PENDING) in (when["not"], PENDING):
+        return False
     return not limit or not chosen or bool(set(limit) & set(chosen))
 
 
@@ -250,8 +254,11 @@ def procedures(values):
             steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
     steps.append((BROWSER, "審査に必要な残りの入力（App Privacy、Data safety、年齢、価格・地域、掲載内容など）は、`resume` が示す項目ごとにブラウザ操作で入力する", ""))
     steps.append((PERSON, "審査への提出と公開は、版ごとの承認（`approval-packet`）のあと、本人の承認で実行する", ""))
-    if values.get("public_ready") != "yes":
-        steps.append((PERSON, "サポートページとプライバシーポリシーを公開する（URLは掲載原稿に書く。ここには入力しない）", ""))
+    chosen = pages.decision(values)
+    if chosen["place"] == "later":
+        steps.append((PERSON, "プライバシーポリシーとサポートページの置き場所を決める。" + pages.WHEN, ""))
+    elif chosen["status"] != "live":
+        steps.append((PERSON, "サポートページとプライバシーポリシーを公開する（URLは掲載原稿に書く。ここには入力しない）。" + pages.WHEN, ""))
     return [{"who": who, "text": text, "official_page": page} for who, text, page in steps]
 
 
@@ -318,9 +325,19 @@ def notes(values, number):
     if values.get("framework") == "flutter" and values.get("repo") not in (None, PENDING):
         result.append("ガードで指摘されやすい点（暗号化の申告、R8、アプリ内のポリシーリンク、署名鍵の除外）は "
                       "`fix-plan --repo <フォルダ>` で、ファイルを変えずに修正案を確認できます。")
-    if "github_pages" in (values.get("support_place"), values.get("policy_place")):
+    if values.get("pages_place") in ("later", PENDING):
+        result.append(pages.summary(values)["message"])
+    if values.get("pages_place") == "github_pages":
         result.append("GitHub Pagesの公開には公開リポジトリが必要です。アプリ本体は非公開のまま、ページ専用の公開リポジトリを別に作る構成を勧めます。")
     return result
+
+
+def recommended_pages(item, values):
+    """The place question, with the option that fits this app's folder marked. Read-only, no network."""
+    repo = values.get("repo")
+    if item["key"] != "pages_place" or repo in (None, PENDING):
+        return item
+    return pages.labelled_options(item, pages.recommend(repo)["place"])
 
 
 def report(draft):
@@ -329,6 +346,8 @@ def report(draft):
     repo = values.get("repo")
     result = {"answers": values, "waits": waits(values), "id_rules": id_rules(platforms_of(values)),
               "procedures": procedures(values),
+              "pages": pages.summary(values, repo if repo not in (None, PENDING) else None)
+              if "pages_place" in values or repo not in (None, PENDING) else None,
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
     if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
@@ -344,7 +363,8 @@ def report(draft):
         key, title, items = ROUNDS[number]
         result.update(state="in_progress", blockers=[], notes=notes(values, number),
                       round={"number": number + 1, "of": len(ROUNDS), "key": key, "title": title,
-                             "questions": [item for item in items if item["key"] not in values and applies(item, values)]},
+                             "questions": [recommended_pages(item, values) for item in items
+                                           if item["key"] not in values and applies(item, values)]},
                       next="`start --answers-json '{...}'` で、この回の質問に答えてください。「未定」でも進めます。")
     if "mac" in values or {"ios", "macos"} & set(platforms_of(values)):
         result["environment"] = tool_checks(platforms_of(values))
@@ -377,6 +397,10 @@ def files(values):
             if values.get(key, PENDING) != PENDING and (platform == "android" or key == "default_language"):
                 target[key] = values[key]
         targets[platform] = target
+    chosen = pages.decision(values)
+    for target in targets.values():
+        target["public_pages"] = chosen["place"]
+        target["public_pages_status"] = chosen["status"]
     profile = {"id": app, "name": values["name"], "repo": values["repo"], "targets": targets}
     releases = {}
     for platform in targets:

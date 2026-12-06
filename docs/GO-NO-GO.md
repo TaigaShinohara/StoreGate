@@ -45,7 +45,7 @@ All gates must pass for the same build and version you intend to submit. A resul
 | # | Gate | Pass when |
 |---|---|---|
 | B1 | Two start checks | A demo account works today against the live backend, and the privacy declaration matches what the app and every SDK collect at runtime. |
-| B2 | Privacy policy | A privacy policy URL is published, reachable, and opens from inside the app. B1 and B2 can never be marked N/A. |
+| B2 | Privacy policy | A privacy policy URL is published, reachable, and opens from inside the app. B1 and B2 can never be marked N/A. The place was decided at `start`; a production release stays NO-GO while `resume` still shows `public_pages`. |
 | B3 | Every other item | Each box in [the checklist](PRE-SUBMISSION-CHECKLIST.md) for your platforms is checked, or N/A with a one-line reason. Sections headed "if" that do not match the app are skipped. |
 | B4 | Items no script can see | Review-notes screen recording from a physical device, screenshots showing real use, and consent and AI notices as users see them, are confirmed by a person. |
 
