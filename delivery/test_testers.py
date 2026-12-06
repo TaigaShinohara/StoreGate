@@ -37,7 +37,7 @@ class TesterTests(unittest.TestCase):
         values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
                   "version": "1.0.0", "build": "1", "default_language": "ja", "app_type": "app", "price_type": "free",
-                  "apple_account": "have", "play_account": "personal", "mac": "no", "pages_place": "later"}
+                  "apple_account": "have", "play_account": "personal", "mac": "no", "pages_place": "later", "contact_public": "pending"}
         return self.start({**values, **extra})
 
     def test_the_testers_are_asked_before_the_first_version_with_the_count_only_for_plan_b(self):

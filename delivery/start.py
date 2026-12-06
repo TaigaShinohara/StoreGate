@@ -13,6 +13,7 @@ import subprocess
 from idrules import bundle_problem, id_rules
 from intake import PENDING, question
 from leadtimes import lead_times
+import contacts
 import pages
 import testers
 from preflight import tool_checks
@@ -71,6 +72,12 @@ ROUNDS = (
          "when": {"key": "pages_place", "is": "github_pages"}},
         {**question("pages_status", "もう公開していますか", "公開済みなら、その状態で進めます。URLが開くかは `pages-check` で確認できます",
                     pages.STATUS), "when": {"key": "pages_place", "not": "later"}})),
+    ("contacts", "ストアの連絡先メール", (
+        question("contact_public", "ストアに表示される連絡先のアドレス", contacts.PUBLIC_HINT + contacts.HINT, contacts.POLICIES, group="start"),
+        {**question("contact_private", "審査機関・ストアにだけ渡る連絡先のアドレス", contacts.PRIVATE_HINT + contacts.HINT,
+                    contacts.PRIVATE_POLICIES, group="start"), "when": {"key": "contact_public", "in": ["app", "shared", "personal"]}},
+        {**question("contact_ready", "そのアドレスは作成済みですか", "受信できる状態かだけを答えます。" + contacts.WHEN_CREATE, contacts.READY),
+         "when": {"key": "contact_public", "in": ["app", "shared", "personal"]}})),
     ("testers", "テストに入れる人", (
         question("tester_plan", "テストの人数方針", "内部テストなどに入れる人の範囲です。" + TESTER_HINT, TESTER_PLANS, group="start"),
         {**question("tester_count", "テスターの人数（自分を含む）", "目安の人数を数字で。クローズドテストの最低人数は下の待機表示を参照",
@@ -99,7 +106,10 @@ def applies(item, values):
     limit = item.get("only")
     chosen = platforms_of(values)
     when = item.get("when")
-    if when and "is" in when:
+    if when and "in" in when:
+        if values.get(when["key"]) not in when["in"]:
+            return False
+    elif when and "is" in when:
         if values.get(when["key"]) != when["is"]:
             return False
     elif when and values.get(when["key"], PENDING) in (when["not"], PENDING):
@@ -123,6 +133,8 @@ def clean(key, value, values=None):
     if not isinstance(value, str) or len(value) > 300 or any(not c.isprintable() for c in value):
         raise ValueError("回答の形式を確認してください。")
     value = value.strip()
+    if key.startswith("contact_") and contacts.check_text(value):
+        raise ValueError(contacts.ADDRESS_ERROR)
     if value in ("", PENDING):
         return PENDING
     options = {option["value"] for option in FIELDS[key]["options"]}
@@ -255,6 +267,9 @@ APPLE_CREATE = "https://developer.apple.com/help/app-store-connect/create-an-app
 APPLE_APP_ID = "https://developer.apple.com/help/account/identifiers/register-an-app-id"
 PLAY_CREATE = "https://support.google.com/googleplay/android-developer/answer/9859152"
 PLAY_TESTING = "https://support.google.com/googleplay/android-developer/answer/14151465"
+PLAY_SUPPORT = "https://support.google.com/googleplay/android-developer/answer/113477"
+PLAY_RATING = "https://support.google.com/googleplay/android-developer/answer/9859655"
+APPLE_REVIEW = "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information"
 
 
 def procedures(values):
@@ -285,6 +300,22 @@ def procedures(values):
             steps.append((BROWSER, "Play Console のテスト画面で、テスター用のメーリング リストを作る（名前は "
                           f"`{testers.list_name(slug(values.get('name', '')) or 'app')}` を使う）。受け取ったアドレスだけを入力し、"
                           "保存後に件数を読み戻す（アドレス自体は記録しない）", PLAY_TESTING))
+    chosen_contacts = contacts.decision(values)
+    if chosen_contacts["public"] == "pending" or chosen_contacts["private"] == "pending":
+        steps.append((PERSON, "ストアの連絡先メールの方針を決める（最も早いのはPlay開発者アカウントの作成時、遅くともレーティング質問票・"
+                      "ストア掲載・サポートページ・審査提出の前）。アドレス自体はここに入力しない", PLAY_SUPPORT))
+    else:
+        if chosen_contacts["ready"] != "ready":
+            for item in contacts.create_steps(chosen_contacts):
+                steps.append((PERSON, item["text"], ""))
+        steps.append((PERSON, "連絡先メールのアドレスを、ストア画面に入力する直前に、あなたから受け取る。"
+                      "アドレスはファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+        if "android" in platforms:
+            steps.append((BROWSER, "Play Console のコンテンツのレーティング質問票に、受け取った連絡先を入力する（IARCとの連絡に使われる）。"
+                          "入力後は、アドレスを記録せず、保存できたことだけを読み戻す", PLAY_RATING))
+            steps.append((BROWSER, "Play Console の Store settings > Store listing contact details に、サポートメールを入力する（ストアに表示される）", PLAY_SUPPORT))
+        if {"ios", "macos"} & set(platforms):
+            steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前", APPLE_REVIEW))
     steps.append((BROWSER, "審査に必要な残りの入力（App Privacy、Data safety、年齢、価格・地域、掲載内容など）は、`resume` が示す項目ごとにブラウザ操作で入力する", ""))
     steps.append((PERSON, "審査への提出と公開は、版ごとの承認（`approval-packet`）のあと、本人の承認で実行する", ""))
     chosen = pages.decision(values)
@@ -367,6 +398,8 @@ def notes(values, number):
     result += testers.notes(values, waits(values))
     if values.get("tester_plan") == PENDING or number == 99 and values.get("tester_plan") is None:
         result.append("テスターが未定です。" + TESTER_HINT)
+    if "contact_public" in values or number == 99:
+        result += contacts.notes(values, slug(values.get("name", "")) if values.get("name") != PENDING else "")
     if values.get("pages_place") in ("later", PENDING):
         result.append(pages.summary(values)["message"])
     if values.get("pages_place") == "github_pages":
@@ -412,6 +445,8 @@ def report(draft):
               "pages": pages.summary(values, repo if repo not in (None, PENDING) else None)
               if "pages_place" in values or repo not in (None, PENDING) else None,
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
+              "contacts": contacts.summary(values, slug(values.get("name", "")) if values.get("name") not in (None, PENDING) else "")
+              if "contact_public" in values else None,
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
     if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
         rows = confirmation(values)
@@ -462,6 +497,10 @@ def files(values):
         targets[platform] = target
     for target in targets.values():
         for key in ("tester_plan", "tester_count", "tester_emails"):
+            if values.get(key) not in (None,):
+                target[key] = values[key]
+    for target in targets.values():
+        for key in ("contact_public", "contact_private", "contact_ready"):
             if values.get(key) not in (None,):
                 target[key] = values[key]
     chosen = pages.decision(values)

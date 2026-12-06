@@ -1,0 +1,101 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-06",
+  "description": "Facts about which contact email address each store screen asks for, who can see it, and when it is needed. Each fact is tied to the store operator's own page and the day it was read. An entry with status unverified states no fact: StoreGate shows it as unconfirmed with the page to check. No address is stored here or anywhere else.",
+  "contact_facts": [
+    {
+      "id": "GOOGLE-PLAY-CONTENT-RATING-EMAIL",
+      "store": "android",
+      "contact": "play_content_rating",
+      "audience": "review",
+      "status": "verified",
+      "title": "Content rating questionnaire asks for an email address",
+      "fact": "To get a content rating, the questionnaire in Play Console asks you to review the information and enter your email address. The address is used for correspondence with the International Age Rating Coalition (IARC). The rating authorities' certificate email, and any appeal link, go to it.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859655",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from Play Console Help, the operator's own page. The page does not say whether this address is shown to users, so StoreGate does not claim either way."
+    },
+    {
+      "id": "GOOGLE-PLAY-STORE-SUPPORT-EMAIL",
+      "store": "android",
+      "contact": "play_support",
+      "audience": "public",
+      "status": "verified",
+      "title": "Support email address on the store listing",
+      "fact": "For each app you must provide a valid email address where users can reach you; it is required to publish on Google Play. The email address, website and phone number you give for an app are available to users on the app's store listing. It is entered under Store settings, Store listing contact details, and can differ per app.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/113477",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from Play Console Help, the operator's own page. The line that a contact email is required when creating the app comes from the 'Create and set up your app' page (answer 9859152), seen only as a search excerpt, so the timing at Create app is not claimed here."
+    },
+    {
+      "id": "GOOGLE-PLAY-DEVELOPER-ACCOUNT-CONTACT",
+      "store": "android",
+      "contact": "play_developer_account",
+      "audience": "store",
+      "status": "verified",
+      "title": "Developer account contact email (for Google)",
+      "fact": "Your contact email address and phone number are used by Google to contact you about your developer account. Google may also send important mandatory messages about account or app status to the verified address. For an organization, any address within the organization can be used, but it should be monitored by an appropriate point of contact.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/13634888",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from Play Console Help, the operator's own page."
+    },
+    {
+      "id": "GOOGLE-PLAY-DEVELOPER-PUBLIC-PROFILE",
+      "store": "android",
+      "contact": "play_developer_public",
+      "audience": "public",
+      "status": "verified",
+      "title": "Developer profile email shown on Google Play",
+      "fact": "Organization accounts must provide a verified phone number and email address that are shown on Google Play as part of the public developer profile. For personal accounts, only the email address is shown. All developers can give a separate email address and phone number for app support queries, per app, on the Store settings page.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/13634888",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from the FAQ on Play Console Help, the operator's own page. Whether the shown address is the account contact email or a separate developer email is not settled by the page, so the screen must be read when it is filled in."
+    },
+    {
+      "id": "APPLE-SUPPORT-URL-CONTACT",
+      "store": "apple",
+      "contact": "apple_support",
+      "audience": "public",
+      "status": "verified",
+      "title": "Support URL must lead to real contact information",
+      "fact": "The Support URL is required and is displayed on the App Store. It must lead to actual contact information (legal address, email address, telephone number), as may be required by local law, so that users can reach you. So the email address is not typed into App Store Connect for this field: it is written on the support page.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from App Store Connect Help, the operator's own page."
+    },
+    {
+      "id": "APPLE-APP-REVIEW-CONTACT",
+      "store": "apple",
+      "contact": "apple_review",
+      "audience": "review",
+      "status": "verified",
+      "title": "App Review contact: name, email, phone",
+      "fact": "App Review information includes a contact person's name, email and phone number, for when the App Review team needs more information. It is not visible to customers and can be edited at any time. The phone number must be in international format with a plus sign and country code. The page does not mark the contact fields as required.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information",
+      "verified_on": "2026-12-06",
+      "source_note": "Read directly from App Store Connect Help, the operator's own page."
+    },
+    {
+      "id": "APPLE-DEVELOPER-ACCOUNT-CONTACT",
+      "store": "apple",
+      "contact": "apple_account",
+      "audience": "store",
+      "status": "unverified",
+      "title": "Apple Developer account contact email",
+      "fact": "Not confirmed. Which email the Apple Developer account and App Store Connect use for account notices, and whether it can be an alias, has not been read from an official page.",
+      "source_url": "https://developer.apple.com/help/account/",
+      "source_note": "Entry point only. Read the account pages before stating anything."
+    },
+    {
+      "id": "GOOGLE-WORKSPACE-ALIAS-STEPS",
+      "store": "any",
+      "contact": "create_address",
+      "audience": "store",
+      "status": "unverified",
+      "title": "Adding an email alias in Google Workspace",
+      "fact": "Not confirmed. The Admin console menu path and any limit on aliases have not been read from an official Admin Help page. Only community threads were seen, which StoreGate does not treat as a source.",
+      "source_url": "https://support.google.com/a/",
+      "source_note": "Entry point only. Read the Admin Help page for adding a user alias before stating menu names."
+    }
+  ]
+}
