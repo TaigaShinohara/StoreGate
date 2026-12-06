@@ -224,6 +224,7 @@ def main():
             errors.append(f"Failed to parse regulatory-deadlines.json: {e}")
 
     validate_lead_times()
+    validate_pages_hosting()
     validate_id_rules()
     validate_update_checks()
     check_versions()
@@ -274,6 +275,46 @@ def validate_lead_times():
                 errors.append(f"lead time '{did}' has verified_on {day} in the future")
             elif (today - day).days > SOURCE_STALE_DAYS:
                 warnings.append(f"lead time '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
+PAGES_HOSTING = os.environ.get("PAGES_HOSTING_FILE", os.path.join(ROOT, "data", "pages-hosting.json"))
+
+
+def validate_pages_hosting():
+    """Each hosting fact names the operator's page. A verified one carries the day it was read; an unverified one states no fact."""
+    try:
+        with open(PAGES_HOSTING, encoding="utf-8") as f:
+            entries = json.load(f)["hosting_facts"]
+    except Exception as e:
+        errors.append(f"Failed to parse pages-hosting.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"hosting fact '{did}' is listed twice")
+        seen_ids.add(did)
+        for key in ("id", "host", "status", "title", "fact", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"hosting fact '{did}' is missing {key}")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"hosting fact '{did}' has a source_url that is not an https address")
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"hosting fact '{did}' has status '{status}', must be verified or unverified")
+        elif status == "unverified" and "verified_on" in d:
+            errors.append(f"hosting fact '{did}' is unverified but states a read date")
+        elif status == "verified":
+            if not str(d.get("source_note") or "").strip():
+                errors.append(f"hosting fact '{did}' needs a source_note saying what was read")
+            day = parse_day(d.get("verified_on"))
+            if not day:
+                errors.append(f"hosting fact '{did}' needs verified_on as YYYY-MM-DD")
+            elif day > today:
+                errors.append(f"hosting fact '{did}' has verified_on {day} in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"hosting fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
 ID_RULES = os.environ.get("ID_RULES_FILE", os.path.join(ROOT, "data", "store-id-rules.json"))
@@ -365,7 +406,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

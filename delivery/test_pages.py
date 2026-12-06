@@ -53,19 +53,160 @@ class PagesTests(unittest.TestCase):
         self.assertTrue(pages.inspect(self.repo)["github_remote"])
         (self.repo / "docs").mkdir()
         (self.repo / "docs" / "privacy-policy.md").write_text("x")
+        # A draft of the policy is not a published site: GitHub Pages stays the recommendation.
+        self.assertEqual("github_pages", pages.recommend(self.repo)["place"])
+        (self.repo / "CNAME").write_text("pages.example.com\n")
         self.assertEqual("existing", pages.recommend(self.repo)["place"])
+        self.assertEqual("github_pages", pages.recommend(self.repo)["default"])
         report = self.early()
-        labels = {o["value"]: o["label"] for o in report["round"]["questions"][0]["options"]}
+        question = report["round"]["questions"][0]
+        labels = {o["value"]: o["label"] for o in question["options"]}
         self.assertTrue(labels["existing"].endswith("（おすすめ）"))
-        self.assertFalse(labels["github_pages"].endswith("（おすすめ）"))
+        self.assertTrue(labels["github_pages"].endswith("（既定）"))
+        self.assertEqual("github_pages", question["default"])
         self.assertEqual("existing", report["pages"]["recommended"]["place"])
         self.assertNotIn("example/app", json.dumps(report, ensure_ascii=False))
 
     def test_a_decided_place_asks_whether_it_is_live_and_later_does_not(self):
         self.early()
         report = self.start({"pages_place": "github_pages"})
+        self.assertEqual(["pages_connect", "pages_status"], [q["key"] for q in report["round"]["questions"]])
+        self.assertEqual(["gh_login", "browser", "existing_auth", "later", "pending"],
+                         [o["value"] for o in report["round"]["questions"][0]["options"]])
+        report = self.start({"pages_connect": "later"})
         self.assertEqual(["pages_status"], [q["key"] for q in report["round"]["questions"]])
         self.assertEqual("testers", self.start({"pages_status": "planned"})["round"]["key"])
+
+    def test_the_connection_question_is_not_asked_for_other_places(self):
+        self.early()
+        report = self.start({"pages_place": "own_site"})
+        self.assertEqual(["pages_status"], [q["key"] for q in report["round"]["questions"]])
+
+    def test_accepting_the_defaults_takes_github_pages_and_keeps_the_choice_open(self):
+        report = self.early()
+        self.assertEqual("pages", report["round"]["key"])
+        report = self.start(accept_defaults=True)
+        self.assertEqual("github_pages", report["answers"]["pages_place"])
+        self.assertEqual(["pages_connect", "pages_status"], [q["key"] for q in report["round"]["questions"]])
+        # The connection is never defaulted: the person chooses how to connect.
+        again = self.start(accept_defaults=True)
+        self.assertNotIn("pages_connect", again["answers"])
+        self.assertEqual(["pages_connect", "pages_status"], [q["key"] for q in again["round"]["questions"]])
+        self.assertEqual("browser", self.start({"pages_connect": "browser"}, accept_defaults=True)["answers"]["pages_connect"])
+
+    def test_an_explicit_answer_beats_the_default(self):
+        self.early()
+        report = self.start({"pages_place": "own_site"}, accept_defaults=True)
+        self.assertEqual("own_site", report["answers"]["pages_place"])
+
+    def test_the_plan_fact_comes_from_the_dated_data_file_and_unread_facts_stay_unverified(self):
+        fact = pages.plan_fact()
+        self.assertEqual("verified", fact["state"])
+        self.assertTrue(fact["source_url"].startswith("https://docs.github.com/"))
+        self.assertIn("公開リポジトリ", fact["message"])
+        gone = pages.plan_fact({})
+        self.assertEqual("unverified", gone["state"])
+        self.assertNotIn("Pro", gone["message"])
+        entries = pages.hosting_facts()
+        self.assertEqual("unverified", entries["GITHUB-CLI-AUTH-LOGIN"]["status"])
+        self.assertNotIn("verified_on", entries["GITHUB-CLI-AUTH-LOGIN"])
+
+    def test_the_connection_is_explained_per_choice_and_asks_for_no_secret(self):
+        for method in ("gh_login", "browser", "existing_auth", "later"):
+            report = self.early(pages_place="github_pages", pages_connect=method)
+            connection = report["pages"]["connection"]
+            self.assertEqual(method, connection["method"])
+            self.assertTrue(connection["steps"])
+            text = json.dumps(connection, ensure_ascii=False)
+            self.assertIn("あなた", text)
+            for secret in ("ghp_", "password=", "token="):
+                self.assertNotIn(secret, text)
+            self.assertTrue(any(step["approval"] for step in connection["publish_steps"]))
+            self.start(pages_connect=method)
+            self.folder = self.root / "workspace"
+            with database(self.folder) as db:
+                db.execute("DELETE FROM settings WHERE id = ?", (guide.DRAFT_ID,))
+                db.commit()
+
+    def test_a_missing_remote_gh_and_sign_in_are_noticed_without_the_network(self):
+        called = []
+        original = pages.probe
+        pages.probe = lambda *a, **k: called.append(a)
+        self.addCleanup(setattr, pages, "probe", original)
+        empty = self.root / "emptyhome"
+        empty.mkdir()
+        old = {k: pages.os.environ.get(k) for k in ("GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN")}
+        pages.os.environ["GH_CONFIG_DIR"] = str(empty)
+        pages.os.environ.pop("GH_TOKEN", None)
+        pages.os.environ.pop("GITHUB_TOKEN", None)
+        self.addCleanup(lambda: [pages.os.environ.__setitem__(k, v) if v else pages.os.environ.pop(k, None) for k, v in old.items()])
+        signals = pages.connection_signals(self.repo)
+        self.assertFalse(signals["github_remote"])
+        self.assertFalse(signals["gh_sign_in_hint"])
+        codes = [item["code"] for item in pages.connection_problems("gh_login", {**signals, "gh_installed": False})]
+        self.assertEqual(["no_remote", "gh_missing", "push_and_pages_unverified"], codes)
+        codes = [item["code"] for item in pages.connection_problems("gh_login", {**signals, "gh_installed": True})]
+        self.assertIn("gh_not_signed_in", codes)
+        (empty / "hosts.yml").write_text("github.com:\n    user: example\n")
+        self.assertTrue(pages.connection_signals(self.repo)["gh_sign_in_hint"])
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        git(self.repo, "remote", "add", "origin", "https://github.com/example/app.git")
+        https = pages.connection_signals(self.repo)
+        self.assertEqual("https", https["remote_protocol"])
+        self.assertIn("https_remote", [item["code"] for item in pages.connection_problems("existing_auth", https)])
+        self.assertEqual([], called)
+
+    def test_the_connection_check_reads_only_and_reports_states_not_values(self):
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        git(self.repo, "remote", "add", "origin", "git@github.com:example/app.git")
+        seen = []
+
+        def runner(argv):
+            seen.append(argv)
+            if argv[:3] == ["gh", "auth", "status"]:
+                return 0, "Logged in as someone-secret token ghp_FAKE", ""
+            if argv[:3] == ["gh", "repo", "view"]:
+                return 0, json.dumps({"visibility": "PRIVATE", "viewerPermission": "READ"}), ""
+            if argv[:2] == ["gh", "api"]:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            return 0, "abc refs/heads/main", ""
+        original = pages.shutil.which
+        pages.shutil.which = lambda name: "/usr/bin/gh"
+        self.addCleanup(setattr, pages.shutil, "which", original)
+        result = pages.connection_check(self.repo, runner)
+        self.assertEqual(("signed_in", "denied", "not_enabled", "reachable"),
+                         (result["gh"], result["push"], result["pages"], result["remote"]))
+        self.assertEqual("private", result["repository"]["visibility"])
+        shown = json.dumps(result, ensure_ascii=False)
+        for leaked in ("someone-secret", "ghp_FAKE", "example/app", "refs/heads"):
+            self.assertNotIn(leaked, shown)
+        for argv in seen:
+            self.assertTrue(argv[0] in ("gh", "git"))
+            self.assertFalse({"push", "create", "edit", "login", "--method", "POST", "PUT", "PATCH", "DELETE"} & set(argv), argv)
+        self.assertTrue(any("push" in step or "権限" in step for step in result["next"]))
+
+    def test_the_connection_check_without_gh_or_remote_says_what_to_do(self):
+        original = pages.shutil.which
+        pages.shutil.which = lambda name: None
+        self.addCleanup(setattr, pages.shutil, "which", original)
+        result = pages.connection_check(self.repo, lambda argv: (None, "", ""))
+        self.assertEqual(("gh_missing", "no_remote", "unknown"), (result["gh"], result["remote"], result["pages"]))
+        self.assertTrue(any("リモート" in step for step in result["next"]))
+
+    def test_the_pages_connect_command_needs_a_folder_for_the_check_and_prints_choices_without_a_method(self):
+        with database(self.folder) as db:
+            shown = execute(self.folder, db, argparse.Namespace(command="pages-connect", repo=None, method=None, check=False))["pages_connect"]
+            self.assertEqual(4, len(shown["choices"]))
+            with self.assertRaises(ValueError):
+                execute(self.folder, db, argparse.Namespace(command="pages-connect", repo=None, method="gh_login", check=True))
+
+    def test_publishing_steps_are_in_the_procedures_and_marked_for_approval(self):
+        self.early(pages_place="github_pages", pages_connect="gh_login", pages_status="planned")
+        tasks = "\n".join(self.start()["your_tasks"])
+        self.assertIn("gh auth login", tasks)
+        self.assertIn("承認", tasks)
+        self.assertIn("Settings > Pages", tasks)
+        self.assertIn("pages-check", tasks)
 
     def test_later_skips_the_status_and_is_called_out_with_its_deadline(self):
         self.early()
@@ -82,12 +223,13 @@ class PagesTests(unittest.TestCase):
                 self.start({"pages_place": bad})
 
     def test_the_policy_is_written_to_the_profile_and_survives_registration(self):
-        self.early(pages_place="github_pages", pages_status="planned")
+        self.early(pages_place="github_pages", pages_connect="browser", pages_status="planned")
         self.start({"version": "1.0.0", "build": "1", "play_account": "personal"})
         self.start(finish=True)
         written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
         target = written["targets"]["android"]
-        self.assertEqual(("github_pages", "planned"), (target["public_pages"], target["public_pages_status"]))
+        self.assertEqual(("github_pages", "planned", "browser"),
+                         (target["public_pages"], target["public_pages_status"], target["public_pages_connect"]))
         self.assertNotIn("http", json.dumps(written))
         self.assertEqual("registered", self.start(register=True)["state"])
 
@@ -111,7 +253,7 @@ class PagesTests(unittest.TestCase):
         original = pages.probe
         pages.probe = lambda *a, **k: called.append(a)
         self.addCleanup(setattr, pages, "probe", original)
-        self.early(pages_place="own_site", pages_status="live")
+        self.early(pages_place="github_pages", pages_connect="gh_login", pages_status="live")
         self.start()
         self.assertEqual([], called)
 

@@ -12,6 +12,13 @@ struct StartGuideReport: Decodable, Sendable {
         let title: String
         let hint: String
         let options: [Option]
+        /// The option taken when the person goes on without choosing (GitHub Pages for the policy place).
+        let defaultValue: String?
+
+        enum CodingKeys: String, CodingKey {
+            case key, title, hint, options
+            case defaultValue = "default"
+        }
     }
 
     struct Round: Decodable, Sendable {
@@ -198,7 +205,7 @@ struct StartGuidePane: View {
         switch report.state {
         case "in_progress":
             Button("保存して次へ") { run(["--answers-json", encodedAnswers()]) }
-                .buttonStyle(.borderedProminent).disabled(busy || answers.values.allSatisfy { $0.isEmpty })
+                .buttonStyle(.borderedProminent).disabled(busy || encodedAnswers() == "{}")
         case "ready":
             Button("登録用ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).disabled(busy)
         case "files_ready":
@@ -209,7 +216,7 @@ struct StartGuidePane: View {
     }
 
     private func entry(_ question: StartGuideReport.Question) -> some View {
-        let answer = Binding(get: { answers[question.key] ?? "" }, set: { answers[question.key] = $0 })
+        let answer = Binding(get: { answers[question.key] ?? question.defaultValue ?? "" }, set: { answers[question.key] = $0 })
         return VStack(alignment: .leading, spacing: 4) {
             Text(question.title)
             if question.options.isEmpty {
@@ -227,7 +234,11 @@ struct StartGuidePane: View {
     }
 
     private func encodedAnswers() -> String {
-        let given = answers.filter { !$0.value.isEmpty }
+        // A question with a default is saved with it when the person goes on without touching it, as `start --accept-defaults` does.
+        var given = answers.filter { !$0.value.isEmpty }
+        for question in report?.round?.questions ?? [] where given[question.key] == nil {
+            if let fallback = question.defaultValue { given[question.key] = fallback }
+        }
         guard let data = try? JSONEncoder().encode(given) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }
