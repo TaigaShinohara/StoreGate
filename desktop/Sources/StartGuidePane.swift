@@ -94,7 +94,7 @@ struct StartGuidePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("アプリを追加").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません。")
+            Text("質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません（テスターのメールアドレスも保存せず、ストア画面に入力する時に受け取ります）。")
                 .font(.callout).foregroundStyle(.secondary)
             if let error {
                 Text(error).foregroundStyle(.red).font(.callout.bold()).textSelection(.enabled)

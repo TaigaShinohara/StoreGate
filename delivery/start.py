@@ -1,6 +1,9 @@
 """First-run guide: the questions asked before an app is registered, kept as a resumable draft.
 
-The draft holds only choices and local names. URLs, contact addresses and credentials are never asked for or kept here."""
+The draft holds only choices and local names. URLs, contact addresses and credentials are never asked for or kept here.
+The one exception to asking is the testers: the plan (A or B), a head count and whether the list is ready are kept, but the
+tester addresses themselves are not. They are checked by `tester-check` from stdin (counts only) and typed into the store
+screen when that step runs."""
 import json
 import os
 from pathlib import Path
@@ -11,6 +14,7 @@ from idrules import bundle_problem, id_rules
 from intake import PENDING, question
 from leadtimes import lead_times
 import pages
+import testers
 from preflight import tool_checks
 
 DRAFT_ID = "start:draft"
@@ -26,6 +30,12 @@ FREE_PAID = ("Google Playは、一度でも無料で提供したアプリを有�
 PLAY_PRICES = "https://support.google.com/googleplay/android-developer/answer/6334373"
 ANDROID = ("android",)
 APPLE = ("ios", "macos")
+TESTER_PLANS = (("self", "A. 自分のアカウントだけ"),
+                ("others", "B. 知人・協力者も加える（クローズドテスト用に12人以上を集める場合を含む）"))
+TESTER_EMAILS = (("ready", "準備できている（アドレスはストア画面に入力する時に渡す）"), ("later", "後で集める"))
+TESTER_HINT = ("テスターのメールアドレスはここに入力しません（保存もしません）。人数の方針と、準備できているかだけを記録します。"
+               "アドレスは、ストア画面（Play Consoleのテスター メーリング リストなど）に入力する時に、あなたから受け取ります。")
+TESTER_COUNT = re.compile(r"[0-9]{1,3}\Z")
 LANGUAGES = (("ja", "日本語"), ("en-US", "英語（米国）"), ("other", "その他（ストアの一覧から選ぶ）"))
 
 
@@ -59,6 +69,12 @@ ROUNDS = (
                  "URLとメールはここでは入力しません。" + pages.WHEN, pages.PLACES, group="start"),
         {**question("pages_status", "もう公開していますか", "公開済みなら、その状態で進めます。URLが開くかは `pages-check` で確認できます",
                     pages.STATUS), "when": {"key": "pages_place", "not": "later"}})),
+    ("testers", "テストに入れる人", (
+        question("tester_plan", "テストの人数方針", "内部テストなどに入れる人の範囲です。" + TESTER_HINT, TESTER_PLANS, group="start"),
+        {**question("tester_count", "テスターの人数（自分を含む）", "目安の人数を数字で。クローズドテストの最低人数は下の待機表示を参照",
+                    group="start"), "when": {"key": "tester_plan", "not": "self"}},
+        {**question("tester_emails", "テスターのメールアドレスの準備", TESTER_HINT, TESTER_EMAILS),
+         "when": {"key": "tester_plan", "not": PENDING}})),
     ("release", "最初の版", (
         question("version", "最初の版", "例　1.0.0", group="start"),
         question("build", "ビルド番号", "例　1", group="start"))),
@@ -126,6 +142,9 @@ def clean(key, value, values=None):
     elif key == "build":
         if not re.fullmatch(r"[0-9]{1,9}", value):
             raise ValueError("ビルド番号は数字で入力してください。")
+    elif key == "tester_count":
+        if not TESTER_COUNT.match(value) or not int(value):
+            raise ValueError("テスターの人数は1から999の数字で入力してください（メールアドレスは入力しないでください）。")
     elif key == "repo":
         path = Path(value).expanduser()
         if not path.is_absolute() or not path.is_dir():
@@ -252,6 +271,15 @@ def procedures(values):
         steps.append((PERSON, "Create app の宣言（デベロッパープログラムポリシー・米国輸出法・Play App Signing の利用規約）に同意し、サポート用メールを決める", PLAY_CREATE))
         if values.get("play_account") in ("personal", None, PENDING):
             steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
+    plan = values.get("tester_plan")
+    if plan in (testers.PLAN_SELF, testers.PLAN_OTHERS) and {"android", "ios"} & set(platforms):
+        who = "自分のアカウントだけ" if plan == testers.PLAN_SELF else "自分と知人・協力者"
+        steps.append((PERSON, f"テスター（{who}）のメールアドレスを、ストア画面に入力する直前に、あなたから受け取る。"
+                      "アドレスはファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+        if "android" in platforms:
+            steps.append((BROWSER, "Play Console のテスト画面で、テスター用のメーリング リストを作る（名前は "
+                          f"`{testers.list_name(slug(values.get('name', '')) or 'app')}` を使う）。受け取ったアドレスだけを入力し、"
+                          "保存後に件数を読み戻す（アドレス自体は記録しない）", PLAY_TESTING))
     steps.append((BROWSER, "審査に必要な残りの入力（App Privacy、Data safety、年齢、価格・地域、掲載内容など）は、`resume` が示す項目ごとにブラウザ操作で入力する", ""))
     steps.append((PERSON, "審査への提出と公開は、版ごとの承認（`approval-packet`）のあと、本人の承認で実行する", ""))
     chosen = pages.decision(values)
@@ -325,6 +353,9 @@ def notes(values, number):
     if values.get("framework") == "flutter" and values.get("repo") not in (None, PENDING):
         result.append("ガードで指摘されやすい点（暗号化の申告、R8、アプリ内のポリシーリンク、署名鍵の除外）は "
                       "`fix-plan --repo <フォルダ>` で、ファイルを変えずに修正案を確認できます。")
+    result += testers.notes(values, waits(values))
+    if values.get("tester_plan") == PENDING or number == 99 and values.get("tester_plan") is None:
+        result.append("テスターが未定です。" + TESTER_HINT)
     if values.get("pages_place") in ("later", PENDING):
         result.append(pages.summary(values)["message"])
     if values.get("pages_place") == "github_pages":
@@ -397,6 +428,10 @@ def files(values):
             if values.get(key, PENDING) != PENDING and (platform == "android" or key == "default_language"):
                 target[key] = values[key]
         targets[platform] = target
+    for target in targets.values():
+        for key in ("tester_plan", "tester_count", "tester_emails"):
+            if values.get(key) not in (None,):
+                target[key] = values[key]
     chosen = pages.decision(values)
     for target in targets.values():
         target["public_pages"] = chosen["place"]

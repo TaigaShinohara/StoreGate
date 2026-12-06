@@ -65,12 +65,12 @@ class PagesTests(unittest.TestCase):
         self.early()
         report = self.start({"pages_place": "github_pages"})
         self.assertEqual(["pages_status"], [q["key"] for q in report["round"]["questions"]])
-        self.assertEqual("release", self.start({"pages_status": "planned"})["round"]["key"])
+        self.assertEqual("testers", self.start({"pages_status": "planned"})["round"]["key"])
 
     def test_later_skips_the_status_and_is_called_out_with_its_deadline(self):
         self.early()
         report = self.start({"pages_place": "later"})
-        self.assertEqual("release", report["round"]["key"])
+        self.assertEqual("testers", report["round"]["key"])
         self.assertTrue(report["pages"]["undecided"])
         self.assertTrue(any("置き場所が未定" in note and "リリースビルドを作る前" in note for note in report["notes"]))
         self.assertTrue(any("置き場所を決める" in task for task in report["your_tasks"]))
