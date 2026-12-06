@@ -75,7 +75,7 @@ class PagesTests(unittest.TestCase):
                          [o["value"] for o in report["round"]["questions"][0]["options"]])
         report = self.start({"pages_connect": "later"})
         self.assertEqual(["pages_status"], [q["key"] for q in report["round"]["questions"]])
-        self.assertEqual("testers", self.start({"pages_status": "planned"})["round"]["key"])
+        self.assertEqual("contacts", self.start({"pages_status": "planned"})["round"]["key"])
 
     def test_the_connection_question_is_not_asked_for_other_places(self):
         self.early()
@@ -211,7 +211,7 @@ class PagesTests(unittest.TestCase):
     def test_later_skips_the_status_and_is_called_out_with_its_deadline(self):
         self.early()
         report = self.start({"pages_place": "later"})
-        self.assertEqual("testers", report["round"]["key"])
+        self.assertEqual("contacts", report["round"]["key"])
         self.assertTrue(report["pages"]["undecided"])
         self.assertTrue(any("置き場所が未定" in note and "リリースビルドを作る前" in note for note in report["notes"]))
         self.assertTrue(any("置き場所を決める" in task for task in report["your_tasks"]))

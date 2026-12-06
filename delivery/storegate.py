@@ -31,6 +31,7 @@ from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks
                        local_checks, probe_store, signing_inputs, tool_checks)
 import pages
 import start as guide
+import contacts
 import testers
 import uploads
 import update as updating
@@ -119,7 +120,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -136,6 +137,10 @@ def profile_from(source):
                               ("public_pages_connect", pages.CONNECT_KEYS)):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
+        for name, allowed in (("contact_public", contacts.POLICY_KEYS), ("contact_private", contacts.PRIVATE_KEYS),
+                              ("contact_ready", contacts.READY_KEYS)):
+            if name in target and target[name] not in allowed:
+                raise ValueError(f"{name} の値を確認してください（メールアドレスは登録できません）。")
         for name, allowed in (("tester_plan", {"self", "others", "pending"}), ("tester_emails", {"ready", "later", "pending"})):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
@@ -646,6 +651,19 @@ def attach_workflow(db, target, release, state, keys=None):
                 "testers", "blocked" if plan == "pending" else "pending",
                 "テスターが未定です（方針: " + {"self": "A 自分のアカウントだけ", "others": "B 知人・協力者も加える"}.get(plan, "未定") + "）。"
                 if plan == "pending" else "テスターのメールアドレスがまだ集まっていません。ストア画面に入力する直前に本人から受け取ります（保存しません）。"))
+    if release["track"] == "production" and "contact_public" in target:
+        chosen = contacts.decision(target)
+        if chosen["public"] == "pending" or chosen["private"] == "pending":
+            stops = [f"{row['title']}（{row['needed_before']}）" for row in contacts.summary(target)["kinds"]
+                     if row["policy"] == "pending" and (row["key"].startswith("play_") and release["platform"] == "android"
+                                                      or row["key"].startswith("apple_") and release["platform"] != "android")]
+            state["checks"].append(finding(
+                "contacts", "blocked", "連絡先メールが未定です。次の画面で止まります: " + "、".join(stops) + "。"
+                "使うアドレスの種類を決めてください（アドレス自体は保存しません）。"))
+        elif chosen["ready"] != "ready":
+            state["checks"].append(finding(
+                "contacts", "pending", "連絡先メールのアドレスがまだ作成済みではありません。" + contacts.WHEN_CREATE
+                + "ストア画面に入力する直前に、アドレスをあなたから受け取ります（保存しません）。"))
     if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
         undecided = target.get("public_pages", "later") == "later"
         state["checks"].append(finding(

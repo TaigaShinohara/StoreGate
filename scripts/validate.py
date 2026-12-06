@@ -225,6 +225,7 @@ def main():
 
     validate_lead_times()
     validate_pages_hosting()
+    validate_store_contacts()
     validate_id_rules()
     validate_update_checks()
     check_versions()
@@ -317,6 +318,53 @@ def validate_pages_hosting():
                 warnings.append(f"hosting fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+STORE_CONTACTS = os.environ.get("STORE_CONTACTS_FILE", os.path.join(ROOT, "data", "store-contacts.json"))
+EMAIL_LIKE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def validate_store_contacts():
+    """Each contact fact names the operator's page; a verified one carries the day it was read, an unverified one states
+    no fact. No real address may appear in the file."""
+    try:
+        with open(STORE_CONTACTS, encoding="utf-8") as f:
+            text = f.read()
+        entries = json.loads(text)["contact_facts"]
+    except Exception as e:
+        errors.append(f"Failed to parse store-contacts.json: {e}")
+        return
+    if EMAIL_LIKE.search(text):
+        errors.append("store-contacts.json must not contain an email address")
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"contact fact '{did}' is listed twice")
+        seen_ids.add(did)
+        for key in ("id", "store", "contact", "audience", "status", "title", "fact", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"contact fact '{did}' is missing {key}")
+        if d.get("audience") not in ("public", "review", "store"):
+            errors.append(f"contact fact '{did}' has audience '{d.get('audience')}', must be public, review or store")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"contact fact '{did}' has a source_url that is not an https address")
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"contact fact '{did}' has status '{status}', must be verified or unverified")
+        elif status == "unverified" and "verified_on" in d:
+            errors.append(f"contact fact '{did}' is unverified but states a read date")
+        elif status == "verified":
+            if not str(d.get("source_note") or "").strip():
+                errors.append(f"contact fact '{did}' needs a source_note saying what was read")
+            day = parse_day(d.get("verified_on"))
+            if not day:
+                errors.append(f"contact fact '{did}' needs verified_on as YYYY-MM-DD")
+            elif day > today:
+                errors.append(f"contact fact '{did}' has verified_on {day} in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"contact fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
 ID_RULES = os.environ.get("ID_RULES_FILE", os.path.join(ROOT, "data", "store-id-rules.json"))
 
 
@@ -406,7 +454,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

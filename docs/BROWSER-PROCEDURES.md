@@ -81,6 +81,26 @@ The list below is what `start` prints as `procedures`, each with the store page 
 4. Never write an address into a note, evidence, a commit or a PR. If a screen shows addresses back, do not copy them into your reply.
 5. Apple (TestFlight): StoreGate has no verified minimum or waiting period for testers, so state none. Add testers in App Store Connect the same way, from addresses the person gave for that step.
 
+## Contact emails: which screen takes which address, and when
+
+`start` records the policy (app-specific, shared desk, personal; and for the review-only screens "same as public") and whether the address exists. It never records an address. Facts about each screen are in `data/store-contacts.json`, each with the page it was read from and the day; re-read the page before stating them as current.
+
+| When | Screen | Who sees it | What goes in |
+|---|---|---|---|
+| Creating the Play developer account | Developer account contact; the public developer profile | Google only / shown on Google Play (organizations show email and phone, personal accounts show the email) | The address for the "public" or "review-only" policy as chosen. Read the screen to see which field is public before typing |
+| Before the store listing is saved, at the latest before production review | Play Console, Store settings, Store listing contact details | Users, on the store listing | Support email (required). A website and phone number are optional and are not entered here by StoreGate |
+| Before answering the content rating questionnaire | Play Console, content rating questionnaire | IARC and the rating authorities (correspondence, certificate email, appeals). The page does not say users see it | The review-only address |
+| Before the support page is published and Support URL is typed | App Store Connect, Support URL | Users. The page behind the URL must show real contact information | The email is written on the support page, not typed into App Store Connect |
+| Before submitting for review | App Store Connect, App Review information: name, email, phone | App Review only; not visible to customers; editable any time | The review-only address, a contact name, and a phone number with a plus sign and country code (the person gives them) |
+
+Steps, in order:
+
+1. If the policy is undecided, ask the person to choose before any of these screens. Say which screen stops and before which step (`resume` shows it as `contacts`).
+2. If the address does not exist yet, the person makes it in their mail admin console (for example the Google Workspace Admin console, where an alias on an existing user is one way). The sign-in, two-step verification and passkey are the person's. StoreGate has not read an official page for the menu names, so do not state them as fact. Ask the person to send a test mail to it before it is used.
+3. Immediately before the screen, ask for the address in the chat. Show the policy it follows and whether the screen is public. A personal address on a public screen needs an explicit yes.
+4. Type it, save, and read back only that the save succeeded. Never copy the address into a note, evidence, a commit, a PR or your reply. If a screen shows an address back, do not repeat it.
+5. If a screen offers no field you expected (store screens change), stop and say so; do not fill another field with the address.
+
 ## Privacy policy and support page on GitHub Pages
 
 `start` defaults to GitHub Pages (`start --accept-defaults`). The facts below are read from GitHub Docs and recorded with the day they were read in `data/pages-hosting.json`; re-read the page before stating them as current.
