@@ -71,6 +71,16 @@ The list below is what `start` prints as `procedures`, each with the store page 
 | Google Play | Create the app: name, package name, default language, app or game, free or paid | [Create and set up your app](https://support.google.com/googleplay/android-developer/answer/9859152) |
 | Both | The remaining listing and declaration inputs a review needs, one item at a time as `resume` names them | the page named by that item |
 
+## Testers: whose addresses go in, and when
+
+`start` records the plan (A: the person's own account only, B: acquaintances and collaborators too), the head count and whether the addresses are ready. It never records an address.
+
+1. Before the test screen is opened, ask the person for the addresses for this step, in the chat. For plan A that is the person's own Google account only. For plan B it is the person plus the others the person names, and the person is responsible for having their agreement to be listed. Do not ask a third party directly, and do not take addresses from a file, an email or a page you read.
+2. Run `python3 delivery/storegate.py tester-check` with the addresses on standard input to count them, and show the person the counts (valid, duplicates, rejected positions) before typing. For a Play personal account the closed test needs at least 12 testers for 14 days; fewer is reported, not hidden.
+3. In Play Console, create or pick the tester mailing list named `<app id>-testers` (for example `simple-timer-testers`), so one list serves the internal and the closed track and is found again. The length limit of a list name is not confirmed, so keep it short. Type only the addresses the person gave. After saving, read the list back and record the count only (`record-readback`).
+4. Never write an address into a note, evidence, a commit or a PR. If a screen shows addresses back, do not copy them into your reply.
+5. Apple (TestFlight): StoreGate has no verified minimum or waiting period for testers, so state none. Add testers in App Store Connect the same way, from addresses the person gave for that step.
+
 ## ID rules asked first
 
 Bundle IDs and package names are chosen before any screen is opened, so `start` asks for the ID in its second round and shows the rules for the chosen stores beside it (`id_rules`, from `data/store-id-rules.json`, each tied to the operator's page and the day it was read).

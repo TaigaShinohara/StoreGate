@@ -46,6 +46,7 @@ All gates must pass for the same build and version you intend to submit. A resul
 |---|---|---|
 | B1 | Two start checks | A demo account works today against the live backend, and the privacy declaration matches what the app and every SDK collect at runtime. |
 | B2 | Privacy policy | A privacy policy URL is published, reachable, and opens from inside the app. B1 and B2 can never be marked N/A. The place was decided at `start`; a production release stays NO-GO while `resume` still shows `public_pages`. |
+| B2a | Testers | The test plan is decided (A: own account only, B: others too) and, for a Play personal account that goes to production, 12 or more testers are opted in for 14 days. The plan was asked at `start`; `resume` shows `testers` as an owner step until it is decided and the addresses are ready. Addresses are never stored by StoreGate; they are given at the store step. |
 | B3 | Every other item | Each box in [the checklist](PRE-SUBMISSION-CHECKLIST.md) for your platforms is checked, or N/A with a one-line reason. Sections headed "if" that do not match the app are skipped. |
 | B4 | Items no script can see | Review-notes screen recording from a physical device, screenshots showing real use, and consent and AI notices as users see them, are confirmed by a person. |
 
