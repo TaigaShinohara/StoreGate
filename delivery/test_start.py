@@ -39,7 +39,7 @@ class StartTests(unittest.TestCase):
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
                   "version": "1.0.0", "build": "1", "default_language": "ja", "app_type": "app",
                   "price_type": "free", "apple_account": "have", "play_account": "personal", "mac": "no",
-                  "support_place": "github_pages", "policy_place": "github_pages", "public_ready": "no"}
+                  "pages_place": "github_pages", "pages_status": "planned"}
         return self.start({**values, **extra})
 
     def basics_draft(self, platforms):
@@ -59,12 +59,12 @@ class StartTests(unittest.TestCase):
         report = self.basics_draft("ios")
         self.assertEqual(["default_language"], [q["key"] for q in report["round"]["questions"]])
         self.start({"default_language": "ja", "bundle_confirm": "yes", "framework": "xcode", "repo": str(self.repo),
-                    "version": "1.0.0", "build": "1"})
+                    "pages_place": "later", "version": "1.0.0", "build": "1"})
         report = self.start()
         self.assertEqual(["apple_account", "mac"], [q["key"] for q in report["round"]["questions"]])
         self.basics_draft_reset("android")
         self.start({"default_language": "ja", "app_type": "app", "price_type": "free", "bundle_confirm": "yes",
-                    "framework": "gradle", "repo": str(self.repo), "version": "1.0.0", "build": "1"})
+                    "framework": "gradle", "repo": str(self.repo), "pages_place": "later", "version": "1.0.0", "build": "1"})
         self.assertEqual(["play_account"], [q["key"] for q in self.start()["round"]["questions"]])
 
     def basics_draft_reset(self, platforms):
@@ -100,7 +100,7 @@ class StartTests(unittest.TestCase):
         self.start(finish=True)
         written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
         self.assertEqual(("en-US", "game", "paid"), tuple(written["targets"]["android"][k] for k in ("default_language", "app_type", "price_type")))
-        self.assertEqual({"bundle", "build_method", "build_command", "default_language"}, set(written["targets"]["ios"]))
+        self.assertEqual({"bundle", "build_method", "build_command", "default_language"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status"})
         self.assertEqual("registered", self.start(register=True)["state"])
 
     def test_a_basics_answer_outside_the_choices_is_refused(self):
@@ -199,7 +199,7 @@ class StartTests(unittest.TestCase):
             self.start(finish=True)
 
     def test_every_console_step_names_who_does_it_and_the_agent_uses_the_browser(self):
-        report = self.answer_all(public_ready="no")
+        report = self.answer_all(pages_status="planned")
         who = {step["who"] for step in report["procedures"]}
         self.assertEqual({"browser", "person"}, who)
         browser = [step for step in report["procedures"] if step["who"] == "browser"]
