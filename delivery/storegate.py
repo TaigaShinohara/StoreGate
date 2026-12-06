@@ -31,6 +31,7 @@ from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks
                        local_checks, probe_store, signing_inputs, tool_checks)
 import pages
 import start as guide
+import uploads
 import update as updating
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
@@ -1372,6 +1373,22 @@ def approval_packet(db, profile, release, action, save_baseline):
                                 "changes": changes_since(previous.get("sections"), sections)}}
 
 
+UPLOAD_DESTINATION = {"android": "Play Consoleの対象トラックのリリース画面（App bundleのアップロード欄）"}
+
+
+def upload_plan(release, files=None, readable_roots=None, stage_dir=None):
+    """Read-only: size and place of what must go through a store screen, and the planned manual step if a browser tool cannot carry it."""
+    paths = list(files or ([release["artifact"]] if release.get("artifact") else []))
+    if not paths:
+        return {"route": "none", "summary": "アップロードする成果物が未登録です。署名済み成果物を登録してください。"}
+    destination = UPLOAD_DESTINATION.get(release["platform"], "ストアのアップロード画面")
+    result = uploads.plan(paths, destination, readable_roots or None)
+    if stage_dir:
+        result["staged"] = uploads.stage(paths, stage_dir)
+        result["staged"]["note"] = "コピーで解決するのは読める範囲の問題だけです。10MB以上は手動のドラッグ＆ドロップが必要です。鍵・認証情報はコピーしません。"
+    return result
+
+
 def resume_release(db, profile, release, args, folder=None, *, inspect_devices=True):
     target = profile["targets"][release["platform"]]
     platform = target["platform"]
@@ -1518,7 +1535,9 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "progress": progress, "workflow": workflow, "readbacks": state["readbacks"],
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
-                       "operations": operation_statuses(db, release), **({"testing": state["testing"]} if "testing" in state else {})}}
+                       "operations": operation_statuses(db, release),
+                       **({"upload_plan": upload_plan(release)} if release.get("artifact") and platform == "android" else {}),
+                       **({"testing": state["testing"]} if "testing" in state else {})}}
 
 
 def update_report(db, profile, release, audits=()):
@@ -1710,6 +1729,11 @@ def parse():
     precheck = commands.add_parser("preflight", help="配布設定を診断し、初回に必要な確認を表示する")
     precheck.add_argument("id")
     precheck.add_argument("--store", action="store_true", help="対象ストアを読み取り照会する")
+    plan_upload = commands.add_parser("upload-plan", help="ストア画面へ渡すファイルの大きさと場所を点検し、ブラウザで渡せないときの手動手順を表示する（読み取りだけ）")
+    plan_upload.add_argument("id")
+    plan_upload.add_argument("--file", action="append", help="点検するファイル（複数可）。省略すると登録済みの成果物")
+    plan_upload.add_argument("--readable-root", action="append", help="ブラウザ操作が読める作業フォルダ（複数可）。省略すると未確認として扱う")
+    plan_upload.add_argument("--stage-dir", help="鍵以外のファイルを読めるフォルダへコピーする（10MB以上の問題は解決しない）")
     resume = commands.add_parser("resume", help="進捗を照合して、続けられる作業と待機条件を表示する")
     resume.add_argument("id", nargs="?")
     resume.add_argument("--phase", choices=("test", "production"))
@@ -2016,6 +2040,8 @@ def execute(folder, db, args, *, already_locked=False):
         return result
     if command == "status":
         return snapshot(db, profile, release)[0]
+    if command == "upload-plan":
+        return {"upload_plan": upload_plan(release, args.file, args.readable_root, args.stage_dir)}
     if command == "update-status":
         if not release.get("update"):
             raise ValueError("公開中アプリの更新として登録した版を指定してください（`update`）。")

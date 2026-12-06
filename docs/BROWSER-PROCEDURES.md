@@ -19,6 +19,28 @@ Steps a release needs on a store's own screens are done by the agent through bro
 
 `update-status <ID>` lists the `browser` items. Read them in one pass before preparing anything, because values from the previous version stay in place and declarations added after the last release can stop "Add for Review" late. See `data/update-checks.json`.
 
+## Handing a file to a store screen (AAB, screenshots)
+
+A browser tool cannot always carry a file into a store's upload field. Measured with Claude in Chrome `file_upload` on a signed AAB of about 11.6 MB, which failed for two independent reasons, and either one alone is enough:
+
+1. **Scope.** The tool reads only paths the session may read (attachments, the session's working, outputs or uploads folders, folders the user connected). A build output folder of the app is usually outside it.
+2. **Size.** The combined size of one call must stay under 10 MB (stated in the tool's own description). A signed release AAB of a small app is often already above that; screenshots are usually far below it.
+
+Not verified: the Play Console's own maximum upload size. Read it from Play Console Help before quoting a number; do not guess.
+
+Run `python3 delivery/storegate.py upload-plan <ID> [--file <path>] [--readable-root <folder>]` before the step (`resume` shows the same `upload_plan` for an Android release with an artifact). It reads sizes and paths only and says one of:
+
+| `route` | Meaning | What to do |
+|---|---|---|
+| `browser_upload` | Under 10 MB and in scope (or scope unknown) | Use the browser tool, one file per call if the total is 10 MB or more. If it is refused, switch to the manual step below |
+| `manual_drag` | Over 10 MB or outside the readable folders | A **planned manual step**, not a failure. Do not try the browser upload first |
+| `blocked` | A key or credential name, or a missing file | Stop. Never upload or copy it. Fix the path |
+
+The planned manual step: the agent opens the upload screen, reveals the file in Finder (`open -R <path>`, given as `reveal_command`), the person drags it into the upload field and says it is done, and the agent reads the file name and version code back from the screen and records it with `record-readback`. Until it is read back the step is not done. Submission and publication still need the per-app, per-version approval.
+
+- `--stage-dir <folder>` copies non-secret files into a folder the session can read. It solves the scope reason only, never the 10 MB one. Keys, keystores, `signing.properties`, `key.properties`, `.p8`, `.pem`, `.env` and similar names are refused and never copied.
+- For an AAB over 10 MB, `upload-plan` also lists options to make it smaller (R8 shrinking, unused dependencies, large assets, image formats). They are proposals for the app owner. The manual step works without them.
+
 ## When the screen does not cooperate
 
 - A long text field can keep its old value after an automated fill. Type it with key input, save, reload and compare the saved text with the source.
