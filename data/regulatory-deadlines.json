@@ -1022,6 +1022,7 @@
       "priority": "high",
       "source_url": "https://digital-strategy.ec.europa.eu/en/news/ai-omnibus-enters-force",
       "verified_on": "2026-11-14",
+      "absorbed_into": "docs/EU-REGULATORY-2026.md sections 1.2 and 1.4",
       "source_note": "Commission notice of the AI omnibus amendment. The consolidated amended text was not read."
     },
     {
@@ -1471,7 +1472,8 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/18100766",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-14",
+      "absorbed_into": "docs/GOOGLE-PLAY.md Monetization and ads, Payments, Japan authorization"
     },
     {
       "id": "GOOGLE-SUBSCRIPTION-ELIGIBILITY-DISCOUNTS-2027",

@@ -3509,6 +3509,13 @@ printf 'let u="https://staging.other.net"\n' > "$D/.github/shipped.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && echo "$OUT" | grep -q 'APPLE-2.1-STAGING-BACKEND' && ok "R04 ordinary .github app source remains scanned" || bad "R04 ordinary .github app source remains scanned (rc=$RC)"
 rm -rf "$D"
+D="$(mk_ios_clean)"
+BASE="$(bash "$GUARD" "$D" 2>&1 | sed '/^Scan time\./d')"
+mkdir -p "$D/.claude/worktrees/copy-1"; cp -R "$D/App" "$D/.claude/worktrees/copy-1/App"
+printf 'let u="https://staging.other.net"\n' > "$D/.claude/worktrees/copy-1/stale.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1 | sed '/^Scan time\./d')"; RC=$?
+[ "$RC" -eq 0 ] && [ "$BASE" = "$OUT" ] && ok "R04 an agent worktree copy is neither an app root nor scanned source" || bad "R04 an agent worktree copy is neither an app root nor scanned source (rc=$RC)"
+rm -rf "$D"
 
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

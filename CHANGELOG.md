@@ -6,6 +6,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- The guard no longer treats an agent's git worktree under `.claude/worktrees` as another app root or as part of the scanned source. Such a folder is a copy of the same project, often stale, and on a real Flutter app it added two critical findings (missing privacy manifest) that the project itself did not have.
+- The two regulatory deadlines that passed on 1 and 2 December 2026 now name the doc section that carries the rule (`absorbed_into`): the EU AI Act marking retrofit and the NCII/CSAM prohibition in `docs/EU-REGULATORY-2026.md` sections 1.2 and 1.4, and the Google Play Japan payments authorization in `docs/GOOGLE-PLAY.md` under Monetization and ads.
 - The delivery engine now always answers with JSON, also for unexpected exceptions (type and location only, never the exception text). A broken, missing or non UTF-8 input file is named, with the line for a syntax error. A damaged, locked or full database has its own message. A store response cut off mid-transfer is treated as unconfirmed, so a write is read back before it is repeated.
 
 ### Changed

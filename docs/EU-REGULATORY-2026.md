@@ -18,7 +18,7 @@ Scope. Any app whose AI feature reaches EU users is in scope, wherever the devel
 | 2 Feb 2025 | Article 5 prohibited practices, Article 4 AI literacy | live now |
 | 2 Aug 2025 | GPAI-model obligations, governance, penalties (Articles 99 and 100) | live now |
 | 2 Aug 2026 | Article 50 transparency, and most remaining provisions | in force from this date |
-| 2 Dec 2026 | Article 111(4) retrofit of Article 50(2) AI-content marking onto generative systems already on the market before 2 August 2026, and the new Article 5 prohibition on AI systems producing non-consensual intimate imagery or CSAM (both via Regulation (EU) 2026/1744) | future |
+| 2 Dec 2026 | Article 111(4) retrofit of Article 50(2) AI-content marking onto generative systems already on the market before 2 August 2026, and the new Article 5 prohibition on AI systems producing non-consensual intimate imagery or CSAM (both via Regulation (EU) 2026/1744) | in force from this date, see 1.2 and 1.4 |
 | 2 Dec 2027 | Article 6(1) / Annex III High-risk AI systems (as deferred by the AI Omnibus, in force 27 July 2026) | future |
 | 2 Aug 2028 | Annex I High-risk AI embedded in physical products (as deferred by the AI Omnibus, in force 27 July 2026) | future |
 
@@ -30,6 +30,7 @@ An app with an AI feature reaching EU users MUST do all of the following.
 
 - AI-interaction disclosure, Article 50(1). If the app has a chatbot or assistant that interacts directly with a person, the person is told they are interacting with an AI system, unless it is obvious to a reasonably informed person. A plain in-app line such as "You are chatting with an AI assistant" satisfies this.
 - Synthetic-content marking, Article 50(2). If the app generates synthetic audio, image, video, or text, the output is marked in a machine-readable format and detectable as artificially generated or manipulated, using state-of-the-art techniques. C2PA content provenance is a common implementation choice, but the Act does not name C2PA. It requires machine-readable and state-of-the-art, not a specific vendor.
+- Systems already on the market, Article 111(4). A generative audio, image, video, or text system placed on the market before 2 August 2026 carries the Article 50(2) machine-readable marking from 2 December 2026 (Regulation (EU) 2026/1744). An existing app update does not escape the marking rule because the feature predates it. Source. [EU Commission AI Omnibus Enters into Force](https://digital-strategy.ec.europa.eu/en/news/ai-omnibus-enters-force).
 - Deepfake disclosure, Article 50(4). If the app produces a deepfake, the deployer discloses that the content has been artificially generated or manipulated, even without intent to deceive.
 - Timing and accessibility, Article 50(5). The information is given in a clear and distinguishable manner at the latest at the time of the first interaction or exposure, and it conforms to accessibility requirements (which ties this rule to the European Accessibility Act in section 4).
 
@@ -41,7 +42,7 @@ Every provider and deployer makes sure the people who build or operate the AI fe
 
 ### 1.4 Article 5 prohibited practices (HARD, live since 2 Feb 2025)
 
-Never ship an AI feature that does any of the following. subliminal, manipulative, or deceptive techniques causing serious harm. exploiting vulnerabilities of children, disabled, or socio-economically disadvantaged people. social scoring. purely profiling-based crime prediction. untargeted facial-image scraping. emotion inference in the workplace or education (outside medical or safety). biometric categorisation inferring sensitive traits such as race, religion, or sexual orientation. real-time remote biometric identification in public for law enforcement. Source. [Article 5](https://artificialintelligenceact.eu/article/5/).
+Never ship an AI feature that does any of the following. subliminal, manipulative, or deceptive techniques causing serious harm. exploiting vulnerabilities of children, disabled, or socio-economically disadvantaged people. social scoring. purely profiling-based crime prediction. untargeted facial-image scraping. emotion inference in the workplace or education (outside medical or safety). biometric categorisation inferring sensitive traits such as race, religion, or sexual orientation. real-time remote biometric identification in public for law enforcement. Since 2 December 2026 (Article 5(1)(ba) and (bb), added by Regulation (EU) 2026/1744), also never operate an AI system whose intended or reasonably foreseeable output is non-consensual intimate imagery or child sexual abuse material. Source. [Article 5](https://artificialintelligenceact.eu/article/5/).
 
 ### 1.5 Provider versus deployer (scope the obligation correctly)
 
