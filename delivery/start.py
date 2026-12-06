@@ -21,6 +21,18 @@ METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS�
 PLACES = (("github_pages", "GitHub Pages（公開リポジトリが必要）"), ("own_domain", "自分のドメイン"), ("other", "その他"))
 IRREVERSIBLE = ("Bundle ID / パッケージ名は、ストアにアプリを作った後は変更できない前提で決めてください。"
                 "Google Playのパッケージ名は公式に永続・再利用不可です。Appleは未確認です。")
+FREE_PAID = ("Google Playは、一度でも無料で提供したアプリを有料に変更できません（有料から無料へは変更できます）。"
+             "有料にする可能性があるなら、最初に「有料」を選んでください。")
+PLAY_PRICES = "https://support.google.com/googleplay/android-developer/answer/6334373"
+ANDROID = ("android",)
+APPLE = ("ios", "macos")
+LANGUAGES = (("ja", "日本語"), ("en-US", "英語（米国）"), ("other", "その他（ストアの一覧から選ぶ）"))
+
+
+def only(item, platforms):
+    """Mark a question as asked only when one of these platforms is chosen."""
+    return {**item, "only": list(platforms)}
+
 
 ROUNDS = (
     ("platforms", "対象とアプリ", (
@@ -30,20 +42,27 @@ ROUNDS = (
         question("name", "アプリ名", "例　Simple Timer（連絡先やURLは入力しない）", group="start"))),
     ("ids", "手続きのIDルールとID", (
         question("bundle", "Bundle ID / パッケージ名", "手続きで入力するID。下のIDルールを読んでから決めます。例　com.example.timer", group="start"),)),
-    ("identity", "IDの確認と題材", (
-        question("bundle_confirm", "上のBundle ID / パッケージ名で確定しますか", IRREVERSIBLE, YES_NO),
+    ("basics", "ストアにアプリを作るときの基本値", (
+        question("default_language", "既定の言語", "ストアでアプリを作るときに選ぶ言語です。変更できるかは公式ページで未確認のため、変更できない前提で選びます",
+                 LANGUAGES),
+        only(question("app_type", "アプリかゲームか", "Play Consoleでアプリを作るときに選びます。後から変更できます（公式）",
+                      (("app", "アプリ"), ("game", "ゲーム"))), ANDROID),
+        only(question("price_type", "無料か有料か", FREE_PAID, (("free", "無料"), ("paid", "有料"))), ANDROID))),
+    ("identity", "確認表の確定と題材", (
+        question("bundle_confirm", "下の確認表の値で確定しますか",
+                 "アプリ名・パッケージ名・既定の言語・アプリ/ゲーム・無料/有料の表を見て、はいを選びます。" + IRREVERSIBLE, YES_NO),
         question("framework", "題材・フレームワーク", "ビルド方式を選びます", METHODS),
         question("repo", "アプリのフォルダ", "この端末にあるアプリのソースの場所（絶対パス）", group="start"))),
     ("release", "最初の版", (
         question("version", "最初の版", "例　1.0.0", group="start"),
         question("build", "ビルド番号", "例　1", group="start"))),
     ("accounts", "アカウントと端末", (
-        question("apple_account", "Apple Developer Program", "加入済みか",
-                 (("have", "加入済み"), ("none", "未加入"), ("na", "iOS/macOSは対象外"))),
-        question("play_account", "Google Playの開発者アカウント", "個人か組織かで製品版までの待ち時間が変わる可能性があります",
-                 (("personal", "個人"), ("organization", "組織"), ("none", "未作成"), ("na", "Androidは対象外"))),
-        question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
-                 (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))))),
+        only(question("apple_account", "Apple Developer Program", "加入済みか",
+                      (("have", "加入済み"), ("none", "未加入"), ("na", "iOS/macOSは対象外"))), APPLE),
+        only(question("play_account", "Google Playの開発者アカウント", "個人か組織かで製品版までの待ち時間が変わる可能性があります",
+                      (("personal", "個人"), ("organization", "組織"), ("none", "未作成"), ("na", "Androidは対象外"))), ANDROID),
+        only(question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
+                      (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))), APPLE))),
     ("public", "公開ページ", (
         question("support_place", "サポートページの置き場所", "URLとメールはここでは入力せず、掲載原稿に書きます", PLACES),
         question("policy_place", "プライバシーポリシーの置き場所", "アプリ内からもリンクが必要です", PLACES),
@@ -52,6 +71,19 @@ ROUNDS = (
 )
 FIELDS = {item["key"]: item for _, _, items in ROUNDS for item in items}
 REQUIRED = ("platforms", "name", "framework", "repo", "bundle", "bundle_confirm", "version", "build")
+REQUIRED_ANDROID = ("app_type", "price_type")
+REQUIRED_ANY = ("default_language",)
+
+
+def applies(item, values):
+    """Whether this question is asked: it has no platform limit, no store is chosen yet, or a chosen store matches."""
+    limit = item.get("only")
+    chosen = platforms_of(values)
+    return not limit or not chosen or bool(set(limit) & set(chosen))
+
+
+def required(values):
+    return REQUIRED + REQUIRED_ANY + (REQUIRED_ANDROID if "android" in platforms_of(values) else ())
 
 
 def slug(name):
@@ -114,18 +146,66 @@ def platforms_of(values):
 
 def current_round(values):
     for number, (_, _, items) in enumerate(ROUNDS):
-        if any(item["key"] not in values for item in items):
+        if any(item["key"] not in values and applies(item, values) for item in items):
             return number
     return None
 
 
 def blockers(values):
-    missing = [FIELDS[key]["title"] for key in REQUIRED if values.get(key, PENDING) == PENDING
+    missing = [FIELDS[key]["title"] for key in required(values) if values.get(key, PENDING) == PENDING
                or key == "bundle_confirm" and values.get(key) != "yes"]
     bundle = values.get("bundle", PENDING)
     if bundle != PENDING and bundle_problem(bundle, platforms_of(values)):
         missing.append(FIELDS["bundle"]["title"] + "（選んだストアのIDルールに合いません）")
     return missing
+
+
+EARLY_ROUNDS = ("platforms", "ids", "basics")
+
+
+def label_of(key, value):
+    if value in (None, PENDING):
+        return "未定"
+    for option in FIELDS[key]["options"]:
+        if option["value"] == value:
+            return option["label"]
+    return value
+
+
+def confirmation(values):
+    """Values to show the person, as they are, before anything is typed into a store. 'change' says whether the store
+    lets the value change later: fixed, changeable, or unverified (decide as if it cannot change)."""
+    chosen = platforms_of(values)
+    play = "android" in chosen
+    apple = bool(set(APPLE) & set(chosen))
+    rows = [
+        {"key": "name", "title": "アプリ名", "value": values.get("name", PENDING) if values.get("name") != PENDING else "未定",
+         "change": "changeable" if play and not apple else "unverified",
+         "note": "Google Playでは後から変更できます。Apple側は変更できるか未確認です。" if apple else "Google Playでは後から変更できます。",
+         "source_url": PLAY_CREATE},
+        {"key": "bundle", "title": "パッケージ名 / Bundle ID", "value": values.get("bundle", "未定") if values.get("bundle") != PENDING else "未定",
+         "change": "fixed", "note": "作成後は変更できず、再利用もできません（Google Play公式）。Appleは未確認のため、変更できない前提で決めます。",
+         "source_url": PLAY_CREATE},
+        {"key": "default_language", "title": "既定の言語", "value": label_of("default_language", values.get("default_language")),
+         "change": "unverified", "note": "作成後に変更できるかは公式ページで未確認です。変更できない前提で選びます。",
+         "source_url": PLAY_CREATE},
+    ]
+    if play:
+        rows += [
+            {"key": "app_type", "title": "アプリ / ゲーム", "value": label_of("app_type", values.get("app_type")),
+             "change": "changeable", "note": "後から変更できます（Google Play公式）。", "source_url": PLAY_CREATE},
+            {"key": "price_type", "title": "無料 / 有料", "value": label_of("price_type", values.get("price_type")),
+             "change": "fixed", "note": "一度でも無料で提供すると有料には変更できません。有料から無料へは変更できます（Google Play公式）。",
+             "source_url": PLAY_PRICES},
+        ]
+    return rows
+
+
+def confirmation_table(rows):
+    marks = {"fixed": "変更できない", "changeable": "後から変更できる", "unverified": "未確認（変更できない前提）"}
+    lines = ["| 項目 | 値 | 作成後の変更 | 公式 |", "| --- | --- | --- | --- |"]
+    lines += [f"| {row['title']} | {row['value']} | {marks[row['change']]}。{row['note']} | {row['source_url']} |" for row in rows]
+    return "\n".join(lines)
 
 
 def waits(values):
@@ -159,12 +239,12 @@ def procedures(values):
             steps.append((PERSON, "Apple Developer Program に加入する（本人確認・支払い・規約は本人。審査や日数は未確認）", ""))
         steps.append((PERSON, "App Store Connect の最新の契約に、アカウントホルダーが同意する（同意するまでアプリを追加できません）", APPLE_CREATE))
         steps.append((BROWSER, "Certificates, Identifiers & Profiles で Explicit App ID を登録する（必要な場合。アカウントホルダーか管理者の権限）", APPLE_APP_ID))
-        steps.append((BROWSER, "App Store Connect で New App を作成する（プラットフォーム、名前、言語、Bundle ID、SKU）。入力する前に、決めたIDを本人に最終確認する", APPLE_CREATE))
+        steps.append((BROWSER, "App Store Connect で New App を作成する（プラットフォーム、名前、言語、Bundle ID、SKU）。入力する前に、確認表の値とSKUを本人に見せ、はいを得てから入力する", APPLE_CREATE))
         steps.append((PERSON, "APIキーを使う場合は、本人が発行してダウンロードする（.p8 は一度しか表示されません。チャットやリポジトリに貼らない）", ""))
     if "android" in platforms:
         if values.get("play_account") == "none":
             steps.append((PERSON, "Play Console の開発者アカウントを作成する（個人か組織かは作成時に決まる）", ""))
-        steps.append((BROWSER, "Play Console で Create app を実行する（名前、パッケージ名、既定の言語、アプリかゲームか、無料か有料か）。入力する前に、決めたIDを本人に最終確認する", PLAY_CREATE))
+        steps.append((BROWSER, "Play Console で Create app を実行する。入力する前に、確認表（アプリ名、パッケージ名、既定の言語、アプリかゲームか、無料か有料か）を本人に見せ、はいを得てから、表の値をそのまま入力する", PLAY_CREATE))
         steps.append((PERSON, "Create app の宣言（デベロッパープログラムポリシー・米国輸出法・Play App Signing の利用規約）に同意し、サポート用メールを決める", PLAY_CREATE))
         if values.get("play_account") in ("personal", None, PENDING):
             steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
@@ -231,6 +311,8 @@ def notes(values, number):
             result.append(SOURCE_MESSAGES[source["state"]].format(count=source["count"]))
     if number == 1 or values.get("bundle") not in (None, PENDING):
         result.append(IRREVERSIBLE)
+    if "android" in platforms_of(values) and values.get("price_type") in (None, PENDING, "free"):
+        result.append(FREE_PAID)
     if {"ios", "macos"} & set(platforms_of(values)) and values.get("mac") == "no":
         result.append("iOS/macOSのビルドにはMacが必要です。Claude CodeならMacを接続、またはMacで直接実行してください。")
     if values.get("framework") == "flutter" and values.get("repo") not in (None, PENDING):
@@ -249,6 +331,9 @@ def report(draft):
               "procedures": procedures(values),
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
+    if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
+        rows = confirmation(values)
+        result.update(confirmation=rows, confirmation_table=confirmation_table(rows))
     if number is None:
         missing = blockers(values)
         result.update(state="ready" if not missing else "incomplete", round=None, blockers=missing,
@@ -259,7 +344,7 @@ def report(draft):
         key, title, items = ROUNDS[number]
         result.update(state="in_progress", blockers=[], notes=notes(values, number),
                       round={"number": number + 1, "of": len(ROUNDS), "key": key, "title": title,
-                             "questions": [item for item in items if item["key"] not in values]},
+                             "questions": [item for item in items if item["key"] not in values and applies(item, values)]},
                       next="`start --answers-json '{...}'` で、この回の質問に答えてください。「未定」でも進めます。")
     if "mac" in values or {"ios", "macos"} & set(platforms_of(values)):
         result["environment"] = tool_checks(platforms_of(values))
@@ -288,6 +373,9 @@ def files(values):
             target["build_command"] = COMMANDS[platform][0]
         if platform == "android":
             target["store_id"] = values["bundle"]
+        for key in ("default_language", "app_type", "price_type"):
+            if values.get(key, PENDING) != PENDING and (platform == "android" or key == "default_language"):
+                target[key] = values[key]
         targets[platform] = target
     profile = {"id": app, "name": values["name"], "repo": values["repo"], "targets": targets}
     releases = {}

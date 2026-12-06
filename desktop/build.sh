@@ -67,7 +67,7 @@ case "${1:-}" in
       "$repo/scripts/deadline-checker.py" "$resources/scripts/"
     xcrun xcstringstool compile "$here/Resources/Audit.xcstrings" --output-directory "$bundle/Contents/Resources"
     cp "$repo/data/rejection-patterns.json" "$repo/data/ruling-register.json" \
-      "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/update-checks.json" "$resources/data/"
+      "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$resources/data/"
     cp "$repo/LICENSE" "$repo/NOTICE" "$resources/"
     /usr/bin/plutil -lint "$here/Info.plist"
     cp "$here/Info.plist" "$bundle/Contents/Info.plist"

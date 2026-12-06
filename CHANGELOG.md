@@ -4,6 +4,16 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `start` (and the Mac app's Add app screen) now asks the values the store fixes at creation right after the ID: default language, and for Android also app or game and free or paid. After the ID rules it shows a confirmation table (app name, package name, default language, app/game, free/paid) with whether each value can change later and the official page, and asks the person to confirm it before anything is typed into a store. Read from Play Console Help: a package name is permanent; an app that has been offered for free cannot become paid (paid to free is allowed); name and app/game can change later. Whether the default language can change, and the Apple equivalents, are recorded as unverified. The answers are saved in the draft and in the profile (`default_language`, `app_type`, `price_type`); profiles registered before keep loading.
+- Questions are asked only for the chosen stores: the Apple Developer Program and Mac/Xcode questions no longer appear for an Android-only app, and the Play account question no longer appears for an iOS-only app.
+
+### Fixed
+
+- The Mac app now bundles `store-id-rules.json`, so the ID rules show in the app instead of "could not be read".
+- The Add app screen shows an error at the top, above the questions, instead of below a long sheet.
+
 ### Fixed
 
 - The guard no longer treats an agent's git worktree under `.claude/worktrees` as another app root or as part of the scanned source. Such a folder is a copy of the same project, often stale, and on a real Flutter app it added two critical findings (missing privacy manifest) that the project itself did not have.

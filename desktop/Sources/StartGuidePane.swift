@@ -42,8 +42,27 @@ struct StartGuideReport: Decodable, Sendable {
         }
     }
 
+    struct Confirmation: Decodable, Identifiable, Sendable {
+        var id: String { key }
+        let key: String
+        let title: String
+        let value: String
+        let change: String
+        let note: String
+        let source_url: String
+
+        var changeLabel: String {
+            switch change {
+            case "fixed": "変更できない"
+            case "changeable": "後から変更できる"
+            default: "未確認（変更できない前提）"
+            }
+        }
+    }
+
     let state: String
     let round: Round?
+    let confirmation: [Confirmation]?
     let notes: [String]
     let waits: [Wait]
     let your_tasks: [String]
@@ -77,6 +96,10 @@ struct StartGuidePane: View {
             Text("アプリを追加").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません。")
                 .font(.callout).foregroundStyle(.secondary)
+            if let error {
+                Text(error).foregroundStyle(.red).font(.callout.bold()).textSelection(.enabled)
+                    .accessibilityLabel(error)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let report { content(report) } else if busy {
@@ -86,7 +109,6 @@ struct StartGuidePane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
             }
-            if let error { Text(error).foregroundStyle(.red).accessibilityLabel(error) }
             HStack {
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("処理中") }
                 Spacer()
@@ -100,6 +122,7 @@ struct StartGuidePane: View {
     }
 
     @ViewBuilder private func content(_ report: StartGuideReport) -> some View {
+        if let rows = report.confirmation, !rows.isEmpty { confirmation(rows) }
         if let round = report.round {
             Text("\(round.number) / \(round.total)　\(round.title)").font(.headline)
             ForEach(round.questions) { question in entry(question) }
@@ -141,6 +164,34 @@ struct StartGuidePane: View {
                 ForEach(report.your_tasks, id: \.self) { Text("・\($0)").font(.callout) }
             }
         }
+    }
+
+    /// The values the store fixes at creation. The same rows are shown to the person before any store screen is touched.
+    private func confirmation(_ rows: [StartGuideReport.Confirmation]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ストアに入力する値の確認表").font(.headline)
+            Text("ストアでアプリを作る前に、この表を見て確定します。変更できない値は、ここで決めたとおりに入力します。")
+                .font(.callout).foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(rows) { row in
+                    GridRow(alignment: .firstTextBaseline) {
+                        Text(row.title).font(.callout.bold())
+                        Text(row.value).font(.callout).textSelection(.enabled)
+                        Text(row.changeLabel).font(.caption).foregroundStyle(row.change == "fixed" ? .red : .secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(row.title)、\(row.value)、\(row.changeLabel)。\(row.note)")
+                    GridRow {
+                        Text(row.note).font(.caption).foregroundStyle(.secondary).gridCellColumns(3)
+                        if let link = URL(string: row.source_url), link.scheme == "https" {
+                            Link("公式", destination: link).font(.caption)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder private func primary(_ report: StartGuideReport) -> some View {
