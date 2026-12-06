@@ -58,7 +58,7 @@ struct SharedDeliveryUIChecks {
         window.setContentSize(NSSize(width: 1120, height: 1020))
     }
 
-    /// 現在地パネル。状態ごとに画面を作り直し、レール・次の一手・実行中表示を確かめる。
+    /// 現在地パネル。状態ごとに画面を作り直し、レールと実行中表示を確かめる。次の一手は中央にだけ出る。
     private static func checkJourney(_ window: NSWindow, workspace: URL) async throws {
         let manager = FileManager.default
         let live = workspace.appendingPathComponent("journey-fixture.json")
@@ -70,7 +70,7 @@ struct SharedDeliveryUIChecks {
         show(window, workspace: workspace)
         _ = try await anchor("release-detail-\(android)")
         _ = try await anchor("journey-empty")
-        guard DeliveryCheckAnchor.views["journey-next"] == nil else { throw Failure(description: "journey がないのに次の一手があります") }
+        guard DeliveryCheckAnchor.views["journey-next"] == nil else { throw Failure(description: "次の一手が現在地パネルに出ています") }
         try await capture(window, workspace: workspace, name: "none")
 
         for name in ["current", "waiting", "attention", "done"] {
@@ -83,7 +83,10 @@ struct SharedDeliveryUIChecks {
             show(window, workspace: workspace)
             _ = try await anchor("release-detail-\(android)")
             for stage in expected.stages { _ = try await anchor("journey-stage-\(stage.key)") }
-            _ = try await anchor(expected.next == nil ? "journey-no-next" : "journey-next")
+            // 次の一手はパネルに繰り返さない。中央の「次にすること」だけが示す。
+            guard DeliveryCheckAnchor.views["journey-next"] == nil, DeliveryCheckAnchor.views["journey-no-next"] == nil else {
+                throw Failure(description: "次の一手が現在地パネルに出ています \(name)")
+            }
             try await capture(window, workspace: workspace, name: name)
         }
 
@@ -112,7 +115,7 @@ struct SharedDeliveryUIChecks {
         try await click("journey-stage-setup", in: window)
         try await visible("section-registration")
 
-        // 次の一手は中央の「次にすること」と同じ作業で、押すとそこへ移る。
+        // 次の一手の正本は journey.next で、中央の「次にすること」がその作業を出す。
         let listed = try cli(workspace, ["list"])["releases"] as? [[String: Any]]
         let workflow = listed?.first { $0["id"] as? String == android }?["workflow"] as? [String: Any]
         guard let phase = workflow?["default_phase"] as? String,
@@ -125,8 +128,8 @@ struct SharedDeliveryUIChecks {
         _ = try await anchor("release-detail-\(android)")
         let device = steps.last?["device"] as? String ?? ""
         _ = try await anchor("next-title-\(code)/\(device)")
-        try await click("journey-next", in: window)
         try await visible("section-next")
+        guard DeliveryCheckAnchor.views["journey-next"] == nil else { throw Failure(description: "次の一手が現在地パネルに出ています") }
         try await capture(window, workspace: workspace, name: "next")
 
         // 実行中の表示と、終了後の1行。

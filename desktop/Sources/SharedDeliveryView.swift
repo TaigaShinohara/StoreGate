@@ -446,7 +446,7 @@ struct SharedDeliveryView: View {
             .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
         }
         .inspector(isPresented: $showJourney) {
-            JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage, openNext: openNext)
+            JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage)
                 .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
         }
         .task { perform(["list"]) }
@@ -677,9 +677,7 @@ struct SharedDeliveryView: View {
     private var journeySubject: JourneyRail.Subject? {
         selected.map { release in
             let phase = currentPhase(release)
-            return JourneyRail.Subject(app: release.app,
-                                       version: "\(release.platformTitle) · \(release.version)（ビルド \(release.build)）",
-                                       phase: phase, journey: phase.flatMap { release.workflow?.journey?[$0] })
+            return JourneyRail.Subject(phase: phase, journey: phase.flatMap { release.workflow?.journey?[$0] })
         }
     }
 
@@ -696,11 +694,6 @@ struct SharedDeliveryView: View {
                        "build": "section-build", "test": testing ? "section-test" : "section-tasks",
                        "review": "section-build", "publish": "section-store"][key] ?? "section-tasks"
         move(to: section)
-    }
-
-    /// 次の一手は中央の「次にすること」と同じ内容なので、そこへ移動する。
-    private func openNext(_ code: String) {
-        move(to: "section-next")
     }
 
     /// 次の一手の正本は `journey.next`。古い出力では工程一覧の先頭を使う。

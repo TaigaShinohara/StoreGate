@@ -146,7 +146,7 @@ python3 delivery/storegate.py approval-packet example/ios/1.0.0/1/production --a
 - `--store` は指定の工程・ビルドを読み取り照会します。端末照合は指定した端末で対象アプリの版とビルドを読み取り、確認元と時刻を保存します。参加・入手経路・操作結果の記録はテスト工程で確認します。端末IDは実行時の指定に使い、保存する履歴には端末名を使います。 [TestFlightのビルド状態](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate) · [Playのトラック配信API](https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases)
 - 本番の確認票には対象版、配信条件、ローカル原稿、掲載画像の順序とハッシュ、申告・QA、ストアの読み取り結果が表示されます。Google Playでは同じアプリ・版・ビルドのテストトラックの記録も表示します。「比較基準を保存」または `--baseline` で記録した内容と次回との差分を表示します。審査送信と本番公開は、対象版と操作内容を確認して個別に承認します。
 
-macOSでGUIの回帰確認を実行する場合は `bash desktop/check-delivery-ui.sh` を使います。合成案件で参加案内のコピー、入手不可からの再試行、QAの再記録、確認票の比較基準の保存を操作し、CLIで読み戻します。右の「現在地」パネルは `Tests/Fixtures/journey-*.json` の架空の段階を重ねて、段階の表示と移動、次の一手、実行中の表示、開閉を確かめます。ビルド先を別ボリュームにする場合は `STOREGATE_UI_BUILD_ROOT` にそのフォルダを指定できます。
+macOSでGUIの回帰確認を実行する場合は `bash desktop/check-delivery-ui.sh` を使います。合成案件で参加案内のコピー、入手不可からの再試行、QAの再記録、確認票の比較基準の保存を操作し、CLIで読み戻します。右の「現在地」パネルは `Tests/Fixtures/journey-*.json` の架空の段階を重ねて、段階の表示と移動、次の一手がパネルに出ないこと、実行中の表示、開閉を確かめます。ビルド先を別ボリュームにする場合は `STOREGATE_UI_BUILD_ROOT` にそのフォルダを指定できます。
 
 ### 配信条件・承認と判断の引継ぎ
 

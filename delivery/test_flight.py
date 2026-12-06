@@ -39,6 +39,14 @@ class FlightTest(unittest.TestCase):
         self.assertEqual((result["state"], statuses(result)["payload"]), ("hold", "blocked"))
         self.assertEqual(flight("production", [step("review_feedback", "blocked")], [], NON_GATING)["state"], "hold")
 
+    def test_hold_headline_does_not_name_a_task(self):
+        # 次にする作業は journey.next だけが示す。見出しに別の作業名が並ぶと「次」が2つに見える。
+        for phase, code in (("test", "distribution"), ("production", "metadata"), ("production", "review_feedback")):
+            result = flight(phase, [{**step(code, "blocked"), "title": "固有の作業名"}], [check("metadata", "blocked")], NON_GATING)
+            self.assertEqual(result["state"], "hold", (phase, code))
+            self.assertNotIn("固有の作業名", result["headline"], (phase, code))
+            self.assertIn("要対応", result["headline"], (phase, code))
+
     def test_store_wait_approval_and_publication_stay_distinct(self):
         for code, expected in (("review", "countdown"), ("approval", "go"), ("publication", "confirming"),
                                ("complete", "launched")):

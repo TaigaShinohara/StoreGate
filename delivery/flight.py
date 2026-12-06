@@ -47,7 +47,8 @@ def flight(phase, steps, checks, non_gating):
     elif code == "publication":
         state, label, headline = "confirming", "公開を確認中", "打ち上げを追跡中。予定地域での公開を確認します"
     elif code == "review_feedback" or first["state"] == "blocked" and (phase == "test" or code in failed):
-        state, label, headline = "hold", "ホールド", f"ホールド：{first['title']}"
+        # 作業名は言わない。次にする作業は journey.next だけが示し、止まっている事実だけをここで伝える。
+        state, label, headline = "hold", "ホールド", "ホールド：要対応あり"
     else:
         state, label = "preparing", "準備中"
         headline = f"打ち上げ準備中　{len(counted)}系統中{ready}系統が確認済み"

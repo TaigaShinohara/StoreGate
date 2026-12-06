@@ -30,7 +30,7 @@ struct Journey: Decodable, Sendable {
         }
     }
 
-    /// 次の一手。中央の「次にすること」と作業一覧の先頭も、これを正本にする。
+    /// 次の一手の正本。画面に出すのは中央の「次にすること」だけで、パネルには繰り返さない。
     struct Next: Decodable, Sendable {
         let code: String
         let title: String
@@ -111,9 +111,8 @@ struct JourneyActivity: Equatable {
 }
 
 struct JourneyRail: View {
+    /// 版の名前とビルドは中央の見出しが正本なので、ここには持たない。
     struct Subject {
-        let app: String
-        let version: String
         let phase: String?
         let journey: Journey?
     }
@@ -121,7 +120,6 @@ struct JourneyRail: View {
     let subject: Subject?
     let activity: JourneyActivity?
     let openStage: (String) -> Void
-    let openNext: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -129,12 +127,8 @@ struct JourneyRail: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("現在地").font(.headline).accessibilityAddTraits(.isHeader)
                 if let subject {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(subject.app).font(.title3.bold())
-                        Text(subject.version).font(.caption).foregroundStyle(.secondary)
-                        if let phase = subject.phase {
-                            Text(phase == "production" ? "本番配信" : "テスト配信").font(.callout)
-                        }
+                    if let phase = subject.phase {
+                        Text(phase == "production" ? "本番配信" : "テスト配信").font(.callout)
                     }
                     if let journey = subject.journey {
                         journeyBody(journey)
@@ -168,21 +162,6 @@ struct JourneyRail: View {
         let turn = Journey.ownerLabel(journey.turn)
         if !turn.isEmpty {
             Text("いまの番: \(turn)").font(.callout.bold()).storeGateCheckID("journey-turn")
-        }
-        Divider()
-        if let next = journey.next {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("次の一手").font(.caption).foregroundStyle(.secondary)
-                // 画面の主操作は中央の「次にすること」だけなので、ここは通常のボタン。
-                Button { openNext(next.code) } label: {
-                    Text(next.title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .controlSize(.large)
-                .accessibilityHint("中央の「次にすること」へ移動します")
-                .storeGateCheckID("journey-next")
-            }
-        } else {
-            Text("次の一手はありません。").foregroundStyle(.secondary).storeGateCheckID("journey-no-next")
         }
     }
 
