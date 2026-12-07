@@ -133,7 +133,7 @@ def profile_from(source):
                 token(target[name])
         for name, allowed in (("default_language", {"ja", "en-US", "other"}), ("app_type", {"app", "game"}),
                               ("price_type", {"free", "paid"})):
-            if name in target and (target[name] not in allowed or name != "default_language" and platform != "android"):
+            if name in target and (target[name] not in allowed or name == "app_type" and platform != "android"):
                 raise ValueError(f"{name} の値を確認してください。")
         if "declarations" in target:
             asked = declaration_questions()
