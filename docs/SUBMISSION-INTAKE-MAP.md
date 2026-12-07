@@ -53,8 +53,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
 |---|---|---|
 | 質問は `start`、`intake`、原稿フォルダ、環境変数、`store-ids` に分かれている | そのとおり。ただし `start` の質問は 15 問ではなく、10 回に分けた 27 問（条件で出ないものを含む） | `delivery/start.py` の `ROUNDS` |
 | `intake` の広告・データ・年齢・権利・審査アクセスはストアに反映されない | そのとおり。再確認の判定（指紋）と承認前の一覧にだけ使われる | `delivery/storegate.py` の `contexts`（`DECLARATIONS` を指紋に足すだけ） |
-| 年齢と暗号化は `apple_declarations.json` に二重入力 | そのとおり。`intake` の `age`・`encryption` とは別に、このファイルの `ageRating`・`usesNonExemptEncryption` を読む。雛形と説明はない | `delivery/stores.py` の `apple_declarations_from_pack` |
-| 申告の未回答は `intake` を一度保存するまで指摘されない | そのとおり。`saved_at` があるときだけ未回答を数える | `delivery/storegate.py` の `snapshot` |
+| 年齢と暗号化は `apple_declarations.json` に二重入力 | そのとおりだった（7 章の 2 で、当てはまる内容がない場合は申告の回答から作るようにした）。`intake` の `age`・`encryption` とは別に、このファイルの `ageRating`・`usesNonExemptEncryption` を読む。雛形と説明はない | `delivery/stores.py` の `apple_declarations_from_pack` |
+| 申告の未回答は `intake` を一度保存するまで指摘されない | そのとおりだった（7 章の 2 で、保存前でも指摘するようにした）。`saved_at` があるときだけ未回答を数える | `delivery/storegate.py` の `snapshot` |
 | `start` が作る版の設定に `metadata` と `pack` がない | そのとおりだった。7 章の 1 で対応済み | `delivery/start.py` の `files` |
 | `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおりだった。7 章の 1 で、設定しなかった項目と理由を `skipped` で返すようにした | `delivery/storegate.py` |
 | 審査用ログイン情報の保存先も反映処理もない | そのとおり。API には `demoAccountName` などがあるが、コードは使っていない | `delivery/stores.py`、出典 AA |
@@ -295,6 +295,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。`start --finish` が `listing/<platform>/<言語>/*.txt` と Apple の `review_information/notes.txt`、`pack/` を作り、版の設定がそれを指します。既にあるファイルは上書きしません。`draft` は設定しなかった項目と理由を `skipped` で返します。
    - 残り: 申告票（`apple_declarations.json`）の雛形は 2 で扱います。雛形の言語は既定の `ja` だけで、掲載する言語の質問は 4 で扱います。
 2. **申告票を 1 枚にまとめ、`start` で聞く。** 広告、データ、年齢、暗号化、権利、アカウント作成、ログインの要否、UGC、AI を D に集め、`apple_declarations.json` との二重入力をなくす。`intake` を保存する前でも未回答を指摘する。ソースから下書きを出し、本人は確認するだけにする。
+   - 対応済み（2026-12-07）。`start` が申告を 4 回（10 問）で聞き、プロファイルの `declarations` に保存します。版の確認リストには最初から入り、未回答は保存前でも `resume` が指摘します。Apple の年齢制限と暗号化は、当てはまる内容がない場合に申告の回答から作ります（属性の名前と型は出典 AA）。
+   - 残り: ソースからの下書きはまだありません。当てはまる内容がある場合、利用者の投稿がある場合、子ども向けの場合の Apple の年齢制限は、今も `apple_declarations.json` に手で書きます。保存先は 2 章の D（原稿フォルダの 1 枚）ではなく、既存の回答と同じプロファイルにしました。App Privacy と Play 側の申告（Data safety、レーティング、対象年齢、広告）への反映は 6 と 7 で扱います。データの種類と用途、SDK の質問もまだありません。
 3. **審査用ログイン情報の経路を作る。** 要否を D に、値を S（環境変数の名前か、パスワード管理の項目名）に置き、Apple は API、Play はブラウザで反映する。ログインが要るアプリでは、これがないと審査で止まります。審査連絡先も同じ経路にそろえ、`start` の連絡先の方針とつなぐ。
 4. **掲載言語、アプリ名、ID の制約を外す。** 掲載する言語を聞いて `locales` に入れる。ストアに出す名前（日本語可）と内部の ID を分ける。Bundle ID とパッケージ名をストアごとに指定できるようにする。SKU を聞く。既定の言語は、Apple ではいつでも変更できると案内を直す。
 5. **Apple の反映に、足りない項目を足す。** アプリ名、サブタイトル、プライバシーポリシー URL、カテゴリ、著作権表示、第三者コンテンツの申告。どれも API に項目があり、今は送っていません。

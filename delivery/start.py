@@ -11,7 +11,7 @@ import re
 import subprocess
 
 from idrules import bundle_problem, id_rules
-from intake import PENDING, question
+from intake import APP_DECLARATIONS, PENDING, declaration_questions, question
 from leadtimes import lead_times
 import contacts
 import listing_copy
@@ -45,6 +45,10 @@ def only(item, platforms):
     """Mark a question as asked only when one of these platforms is chosen."""
     return {**item, "only": list(platforms)}
 
+
+DECLARE = declaration_questions()
+DECLARE_HINT = ("ストアの申告（App Privacy・Data safety・年齢・広告・審査用ログインなど）に使います。"
+                "ここで答えると、版ごとの確認リストに最初から入ります。")
 
 ROUNDS = (
     ("platforms", "対象とアプリ", (
@@ -101,6 +105,10 @@ ROUNDS = (
                       (("personal", "個人"), ("organization", "組織"), ("none", "未作成"), ("na", "Androidは対象外"))), ANDROID),
         only(question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
                       (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))), APPLE))),
+    ("declare_data", "申告：データ・広告・対象年齢", (DECLARE["data"], DECLARE["ads"], DECLARE["age"])),
+    ("declare_content", "申告：内容", (DECLARE["sensitive_content"], DECLARE["ugc"], DECLARE["ai"])),
+    ("declare_access", "申告：アカウントと審査", (DECLARE["account_creation"], DECLARE["app_access"], DECLARE["rights"])),
+    ("declare_export", "申告：暗号化", (only(DECLARE["encryption"], APPLE),)),
 )
 FIELDS = {item["key"]: item for _, _, items in ROUNDS for item in items}
 REQUIRED = ("platforms", "name", "framework", "repo", "bundle", "bundle_confirm", "version", "build")
@@ -416,6 +424,8 @@ def notes(values, number):
         result += contacts.notes(values, slug(values.get("name", "")) if values.get("name") != PENDING else "")
     if "listing_copy" in values or number == 99:
         result += listing_copy.notes(values)
+    if "data" in values or number == 99:
+        result += declaration_notes(values)
     if values.get("pages_place") in ("later", PENDING):
         result.append(pages.summary(values)["message"])
     if values.get("pages_place") == "github_pages":
@@ -428,6 +438,22 @@ def notes(values, number):
         if method is not None and method != "later":
             problems = pages.connection_problems(method, pages.connection_signals(repo if repo not in (None, PENDING) else None))
             result += [item["message"] for item in problems if item["code"] != "push_and_pages_unverified"]
+    return result
+
+
+def declaration_notes(values):
+    asked = [key for key in APP_DECLARATIONS if applies(FIELDS[key], values)]
+    open_items = [FIELDS[key]["title"] for key in asked if values.get(key, PENDING) == PENDING]
+    result = []
+    if open_items:
+        result.append("申告が未定です: " + "、".join(open_items) + "。未定のままでも登録できますが、提出前の確認リストに残ります。")
+    if values.get("account_creation") == "yes":
+        result.append("アプリ内でアカウントを作れる場合、アプリ内の削除の導線と、削除を依頼できるWebページが両ストアで必要です。")
+    if values.get("app_access") == "required":
+        result.append("審査用のログイン情報は、ここにもファイルにも書きません。ストア画面に入力する直前に、あなたから受け取ります。")
+    if {"ios", "macos"} & set(platforms_of(values)) and (values.get("sensitive_content") == "some" or values.get("ugc") == "yes"
+                                                           or values.get("age") == "children"):
+        result.append("Appleの年齢制限の回答は自動では作れません。掲載原稿フォルダの apple_declarations.json に ageRating を書きます。")
     return result
 
 
@@ -524,6 +550,11 @@ def files(values):
         for key in ("contact_public", "contact_private", "contact_ready"):
             if values.get(key) not in (None,):
                 target[key] = values[key]
+    for platform, target in targets.items():
+        declared = {key: values[key] for key in APP_DECLARATIONS if values.get(key, PENDING) != PENDING
+                    and (key != "encryption" or platform != "android")}
+        if declared:
+            target["declarations"] = declared
     chosen = pages.decision(values)
     for target in targets.values():
         target["public_pages"] = chosen["place"]
@@ -557,7 +588,8 @@ LISTING_FIELDS = {
     "android": (("name", "アプリ名（30文字まで）"), ("short_description", "短い説明（80文字まで）"),
                 ("full_description", "詳しい説明（4000文字まで）"), ("privacy_url", "プライバシーポリシーの公開URL")),
 }
-NOT_COVERED = ("年齢・暗号化などの申告（`apple_declarations.json`）は、この雛形に含まれません。用意するまでストアへ反映されません。",
+NOT_COVERED = ("Appleの年齢制限と暗号化は、`start` の申告の回答から作ります（当てはまる内容がない場合）。当てはまる内容がある場合や、"
+               "基準の地域・著作権表示を指定する場合は、`apple_declarations.json` を各ストアの原稿フォルダに書きます。",
                f"掲載画像は `{PACK_DIR}/` に、素材パック（`02_images/` と `07_submission/image-manifest.json`）として置きます。")
 
 

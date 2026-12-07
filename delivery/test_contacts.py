@@ -34,7 +34,9 @@ class ContactTests(unittest.TestCase):
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
                   "version": "1.0.0", "build": "1", "default_language": "ja", "app_type": "app", "price_type": "free",
                   "apple_account": "have", "play_account": "personal", "mac": "no", "pages_place": "later",
-                  "tester_plan": "self", "tester_emails": "later", "listing_copy": "later"}
+                  "tester_plan": "self", "tester_emails": "later", "listing_copy": "later",
+                  "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
+                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt"}
         return self.start({**values, **extra})
 
     def test_the_contact_round_comes_after_the_pages_round_and_before_the_testers(self):
