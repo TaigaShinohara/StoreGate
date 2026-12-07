@@ -1152,6 +1152,47 @@ def sync_apple_pack(adapter, release, target=None):
     return {**done, **({"skipped": left} if left else {})}
 
 
+PLAY_SIGNIN_STEPS = (
+    "Play Console の App content > App access で、制限がある旨を選び、Sign-in details を追加する。",
+    "ユーザー名・パスワード・手順は、入力する直前に本人から受け取り、ブラウザで入力する。値はファイル・ログ・コミットに書かない。",
+    "手順は英語で書く。登録できるのは最大5組。2段階認証や位置の制限を審査で避けられるアカウントにする。",
+    "保存できたことだけを読み戻す。Playにはこの欄を書き込むAPIがないため、ここからは反映しません。",
+)
+PLAY_SIGNIN_SOURCE = "https://support.google.com/googleplay/android-developer/answer/15748846"
+
+
+def review_access(release, target):
+    """Whether review needs a sign-in, from the declaration asked in `start`: True, False, or None while undecided."""
+    answer = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}.get("app_access")
+    return {"required": True, "na": False}.get(answer)
+
+
+def sync_apple_review(adapter, release, target):
+    """Save the review contact and the review sign-in on the store draft, from the environment only.
+    A value that was not handed over is named in `skipped` with the variables to set; no value is returned or stored."""
+    from stores import REVIEW_CONTACT_ENV, REVIEW_SIGNIN_ENV, StoreError, review_contact_from_env, review_signin_from_env
+    done, left = {}, []
+    try:
+        contact = review_contact_from_env()
+    except StoreError as error:
+        left.append(skipped("review_contact", f"{error} 変数: {'、'.join(REVIEW_CONTACT_ENV.values())}"))
+    else:
+        done["review_contact"] = adapter.sync_review_contact(release, contact)["state"]
+    required = review_access(release, target)
+    if required is None:
+        left.append(skipped("review_signin", "審査にログインが要るか（申告の「審査での特別なアクセス」）が未定です。"))
+    elif not required:
+        done["review_signin"] = adapter.sync_review_signin(release, False)["state"]
+    else:
+        try:
+            signin = review_signin_from_env()
+        except StoreError as error:
+            left.append(skipped("review_signin", f"{error} 変数: {'、'.join(REVIEW_SIGNIN_ENV.values())}"))
+        else:
+            done["review_signin"] = adapter.sync_review_signin(release, True, signin)["state"]
+    return {**done, **({"skipped": left} if left else {})}
+
+
 def sync_apple_terms(adapter, release):
     """Set the release method, copyright and a free price on the store draft. Priced apps are never touched.
     Whatever is not set is named in `skipped` with the reason."""
@@ -1867,6 +1908,7 @@ def parse():
     packet.add_argument("--baseline", action="store_true", help="現在の確認票を差分比較用に保存する")
     commands.add_parser("test-status", help="対象版のテストの記録を表示する").add_argument("id")
     commands.add_parser("review-contact", help="審査連絡先を環境変数からAppleの下書きへ保存する").add_argument("id")
+    commands.add_parser("review-signin", help="審査用ログインの要否と審査用アカウントを環境変数からAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
@@ -2233,6 +2275,18 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("Appleの本番トラックの対象版を選んでください。")
             contact = review_contact_from_env()
             return Apple(target).sync_review_contact(release, contact)
+        if command == "review-signin":
+            from stores import Apple, review_signin_from_env
+            if release["track"] != "production":
+                raise ValueError("本番トラックの対象版を選んでください。")
+            required = review_access(release, target)
+            if required is None:
+                raise ValueError("審査にログインが要るかが未定です。申告の「審査での特別なアクセス」を intake で決めてください。")
+            if release["platform"] == "android":
+                return {"state": "browser" if required else "not_required", "source": PLAY_SIGNIN_SOURCE,
+                        "steps": list(PLAY_SIGNIN_STEPS) if required else
+                        ["Play Console の App content > App access で、すべての機能を制限なく使える旨を選ぶ。"]}
+            return Apple(target).sync_review_signin(release, required, review_signin_from_env() if required else None)
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
@@ -2398,8 +2452,9 @@ def execute(folder, db, args, *, already_locked=False):
                            "verified", {})
             if release["track"] == "production":
                 terms, pack = sync_apple_terms(adapter, release), sync_apple_pack(adapter, release, target)
-                left = [*terms.pop("skipped", []), *pack.pop("skipped", [])]
-                result = {**result, **terms, **pack, **({"skipped": left} if left else {})}
+                review = sync_apple_review(adapter, release, target)
+                left = [*terms.pop("skipped", []), *pack.pop("skipped", []), *review.pop("skipped", [])]
+                result = {**result, **terms, **pack, **review, **({"skipped": left} if left else {})}
             return result
         if command == "review-draft":
             if release["platform"] == "android":

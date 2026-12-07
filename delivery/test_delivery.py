@@ -20,9 +20,9 @@ from builds import android_identity, build_host, file_identity, lock, packaged_p
 from jdk import JDK, resolve_jdk
 from storegate import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        pack_digest, privacy_corrections, record, record_rejection, review_stage, review_watch,
-                       save_config, snapshot, sync_apple_pack, sync_apple_terms)
+                       save_config, snapshot, sync_apple_pack, sync_apple_review, sync_apple_terms)
 from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
-                    review_notes_from_pack)
+                    review_notes_from_pack, review_signin_from_env)
 
 
 def png(width=320, height=480, color=2):
@@ -1216,6 +1216,79 @@ class DeliveryTests(unittest.TestCase):
             self.assertNotIn("private-invalid-phone", str(failure.exception))
             os.environ["STOREGATE_REVIEW_CONTACT_PHONE"] = "+15005550006"
             self.assertEqual(review_contact_from_env()["contactPhone"], "+15005550006")
+
+    def test_review_signin_is_read_from_the_environment_and_never_echoed(self):
+        names = ("STOREGATE_REVIEW_SIGNIN_NAME", "STOREGATE_REVIEW_SIGNIN_PASSWORD")
+        for name, password in (("", "dummy-pass"), ("reviewer@example.com", ""), ("op://vault/item/name", "dummy-pass"),
+                               ("reviewer@example.com", "dummy\npass")):
+            with self.subTest(name=name), patch.dict(os.environ, dict(zip(names, (name, password))), clear=True):
+                with self.assertRaises(StoreError) as failure:
+                    review_signin_from_env()
+                for value in (name, password):
+                    if value:
+                        self.assertNotIn(value, str(failure.exception))
+        with patch.dict(os.environ, dict(zip(names, ("reviewer@example.com", "dummy-pass"))), clear=True):
+            self.assertEqual(review_signin_from_env(),
+                             {"demoAccountName": "reviewer@example.com", "demoAccountPassword": "dummy-pass"})
+
+    def test_apple_review_signin_reads_back_the_name_and_never_requests_the_password(self):
+        apple = Apple.__new__(Apple)
+        apple.client = Mock()
+        apple.status = Mock(return_value={
+            "state": "PREPARE_FOR_SUBMISSION", "build": "108", "build_state": "VALID", "version_id": "version",
+        })
+        release = {"version": "1.0.12", "build": "108"}
+        signin = {"demoAccountName": "reviewer@example.com", "demoAccountPassword": "dummy-pass"}
+        saved = {"id": "detail", "attributes": {"demoAccountRequired": True, "demoAccountName": signin["demoAccountName"]}}
+        apple.client.request.side_effect = [
+            {"data": {"id": "detail", "attributes": {"demoAccountRequired": False, "demoAccountName": None}}}, {},
+            {"data": saved}]
+        result = apple.sync_review_signin(release, True, signin)
+        self.assertEqual(result, {"state": "review_signin_saved", "password": "sent_not_read_back"})
+        self.assertNotIn("dummy-pass", json.dumps(result))
+        read, write, readback = apple.client.request.call_args_list
+        for call in (read, readback):
+            self.assertEqual(call.kwargs["params"], {"fields[appStoreReviewDetails]": "demoAccountRequired,demoAccountName"})
+        self.assertEqual(write.args[2]["data"]["attributes"], {"demoAccountRequired": True, **signin})
+
+        apple.client.request.reset_mock()
+        apple.client.request.side_effect = [{"data": saved}, {}, {"data": {"id": "detail", "attributes": {
+            "demoAccountRequired": False}}}]
+        self.assertEqual(apple.sync_review_signin(release, False), {"state": "review_signin_not_required"})
+        self.assertEqual(apple.client.request.call_args_list[1].args[2]["data"]["attributes"], {"demoAccountRequired": False})
+
+        apple.client.request.reset_mock()
+        apple.client.request.side_effect = [{"data": saved}, {}, {"data": {"id": "detail", "attributes": {
+            "demoAccountRequired": True, "demoAccountName": "someone-else@example.com"}}}]
+        with self.assertRaises(StoreError) as failure:
+            apple.sync_review_signin(release, True, signin)
+        self.assertNotIn("dummy-pass", str(failure.exception))
+
+    def test_draft_saves_review_contact_and_signin_from_the_environment_or_names_what_is_missing(self):
+        release, adapter = {"build": "108"}, Mock()
+        adapter.sync_review_contact.return_value = {"state": "review_contact_verified"}
+        adapter.sync_review_signin.side_effect = lambda release, required, signin=None: {
+            "state": "review_signin_saved" if required else "review_signin_not_required"}
+        contact = {"STOREGATE_REVIEW_CONTACT_FIRST_NAME": "Test", "STOREGATE_REVIEW_CONTACT_LAST_NAME": "Person",
+                   "STOREGATE_REVIEW_CONTACT_PHONE": "+15005550006", "STOREGATE_REVIEW_CONTACT_EMAIL": "tester@example.com"}
+        signin = {"STOREGATE_REVIEW_SIGNIN_NAME": "reviewer@example.com", "STOREGATE_REVIEW_SIGNIN_PASSWORD": "dummy-pass"}
+        with patch.dict(os.environ, {}, clear=True), patch("storegate.review_access", return_value=True):
+            left = sync_apple_review(adapter, release, {})
+            self.assertEqual(["review_contact", "review_signin"], [item["item"] for item in left["skipped"]])
+            self.assertIn("STOREGATE_REVIEW_CONTACT_EMAIL", left["skipped"][0]["reason"])
+            self.assertIn("STOREGATE_REVIEW_SIGNIN_PASSWORD", left["skipped"][1]["reason"])
+            adapter.assert_not_called()
+        with patch.dict(os.environ, {}, clear=True), patch("storegate.review_access", return_value=None):
+            self.assertIn("未定", sync_apple_review(adapter, release, {})["skipped"][1]["reason"])
+        with patch.dict(os.environ, {}, clear=True), patch("storegate.review_access", return_value=False):
+            result = sync_apple_review(adapter, release, {})
+            self.assertEqual(result["review_signin"], "review_signin_not_required")
+            adapter.sync_review_signin.assert_called_once_with(release, False)
+        with patch.dict(os.environ, {**contact, **signin}, clear=True), patch("storegate.review_access", return_value=True):
+            result = sync_apple_review(adapter, release, {})
+            self.assertEqual(result, {"review_contact": "review_contact_verified", "review_signin": "review_signin_saved"})
+            for value in (*contact.values(), *signin.values()):
+                self.assertNotIn(value, json.dumps(result))
 
     def test_google_status_is_scoped_to_track_and_build(self):
         google = Google.__new__(Google)

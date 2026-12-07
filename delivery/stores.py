@@ -133,6 +133,22 @@ def review_contact_from_env():
     return contact
 
 
+REVIEW_SIGNIN_ENV = {
+    "demoAccountName": "STOREGATE_REVIEW_SIGNIN_NAME",
+    "demoAccountPassword": "STOREGATE_REVIEW_SIGNIN_PASSWORD",
+}
+REVIEW_SIGNIN_LIMIT = 500
+
+
+def review_signin_from_env():
+    """The review sign-in for App Review, read from the environment only. The values never reach an error message."""
+    signin = {field: os.environ.get(variable, "") for field, variable in REVIEW_SIGNIN_ENV.items()}
+    if any(not value.strip() or not value.isprintable() or value.startswith("op://") or len(value) > REVIEW_SIGNIN_LIMIT
+           for value in signin.values()):
+        raise StoreError("審査用アカウントのユーザー名とパスワードを認証ランナー経由で環境変数に渡してください。")
+    return signin
+
+
 REVIEW_NOTES_FILE = "review_information/notes.txt"
 REVIEW_NOTES_LIMIT = 4000
 
@@ -393,8 +409,11 @@ class Apple:
             raise StoreError("App Store Connectから読み戻した掲載原稿が一致しません。")
         return {"state": "draft_verified", "localizations": sorted(changes), "screenshots": len(images)}
 
-    def sync_review_details(self, release, attributes, state, label):
-        """Write App Review fields on the version draft and read them back. Only changed fields are sent."""
+    def sync_review_details(self, release, attributes, state, label, secret=()):
+        """Write App Review fields on the version draft and read them back. Only changed fields are sent.
+        A `secret` field is never requested or compared: it is sent each time and its read-back is not claimed."""
+        secret = {key: attributes[key] for key in secret if key in attributes}
+        attributes = {key: value for key, value in attributes.items() if key not in secret}
         remote = self.status(release)
         if (remote.get("state") != "PREPARE_FOR_SUBMISSION" or remote.get("build") != release["build"]
                 or remote.get("build_state") != "VALID"):
@@ -406,9 +425,11 @@ class Apple:
         previous = self.client.request(path, params=fields)["data"]
         if previous is None:
             self.client.request(f"/v1/{kind}", "POST", object_data(
-                kind, attributes=attributes, relationships={"appStoreVersion": ref("appStoreVersions", version_id)}))
+                kind, attributes={**attributes, **secret},
+                relationships={"appStoreVersion": ref("appStoreVersions", version_id)}))
         else:
-            patch = {key: value for key, value in attributes.items() if previous["attributes"].get(key) != value}
+            patch = {**{key: value for key, value in attributes.items() if previous["attributes"].get(key) != value},
+                     **secret}
             if not patch:
                 return {"state": state}
             self.client.request(f"/v1/{kind}/{previous['id']}", "PATCH",
@@ -420,6 +441,16 @@ class Apple:
 
     def sync_review_contact(self, release, contact):
         return self.sync_review_details(release, contact, "review_contact_verified", "審査連絡先")
+
+    def sync_review_signin(self, release, required, signin=None):
+        """Say whether review needs a sign-in and, when it does, save the review account on the version draft.
+        The user name is read back. The password is sent and not read back, so the result says so."""
+        if not required:
+            return self.sync_review_details(release, {"demoAccountRequired": False}, "review_signin_not_required",
+                                            "審査用ログインの要否")
+        result = self.sync_review_details(release, {"demoAccountRequired": True, **signin}, "review_signin_saved",
+                                          "審査用アカウント", secret=("demoAccountPassword",))
+        return {**result, "password": "sent_not_read_back"}
 
     def sync_review_notes(self, release, notes):
         return self.sync_review_details(release, {"notes": notes}, "review_notes_verified", "審査メモ")

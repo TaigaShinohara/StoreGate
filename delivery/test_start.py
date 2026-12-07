@@ -201,6 +201,21 @@ class StartTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.start(finish=True)
 
+    def test_a_review_sign_in_gets_a_route_per_store_and_no_value_is_asked(self):
+        plain = " ".join(step["text"] for step in self.answer_all()["procedures"])
+        self.assertNotIn("STOREGATE_REVIEW_SIGNIN_NAME", plain)
+        self.assertNotIn("STOREGATE_REVIEW_CONTACT_FIRST_NAME", plain)
+        report = self.answer_all(app_access="required", contact_public="shared", contact_private="same", contact_ready="ready")
+        self.assertTrue(any("STOREGATE_REVIEW_CONTACT_FIRST_NAME" in step["text"] for step in report["procedures"]))
+        steps = report["procedures"]
+        self.assertTrue(any(step["who"] == "person" and "審査用のアカウントを用意" in step["text"] for step in steps))
+        apple = next(step for step in steps if "STOREGATE_REVIEW_SIGNIN_NAME" in step["text"])
+        self.assertIn("パスワードは送るだけで読み戻さない", apple["text"])
+        play = next(step for step in steps if "Sign-in details" in step["text"])
+        self.assertEqual(("browser", "https://support.google.com/googleplay/android-developer/answer/15748846"),
+                         (play["who"], play["official_page"]))
+        self.assertFalse(any(item["key"].startswith("review_signin") for item in report.get("questions", [])))
+
     def test_every_console_step_names_who_does_it_and_the_agent_uses_the_browser(self):
         report = self.answer_all(pages_status="planned")
         who = {step["who"] for step in report["procedures"]}

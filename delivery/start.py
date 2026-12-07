@@ -285,6 +285,7 @@ PLAY_TESTING = "https://support.google.com/googleplay/android-developer/answer/1
 PLAY_SUPPORT = "https://support.google.com/googleplay/android-developer/answer/113477"
 PLAY_RATING = "https://support.google.com/googleplay/android-developer/answer/9859655"
 APPLE_REVIEW = "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information"
+PLAY_SIGNIN = "https://support.google.com/googleplay/android-developer/answer/15748846"
 
 
 def procedures(values):
@@ -330,7 +331,20 @@ def procedures(values):
                           "入力後は、アドレスを記録せず、保存できたことだけを読み戻す", PLAY_RATING))
             steps.append((BROWSER, "Play Console の Store settings > Store listing contact details に、サポートメールを入力する（ストアに表示される）", PLAY_SUPPORT))
         if {"ios", "macos"} & set(platforms):
-            steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前", APPLE_REVIEW))
+            steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前。"
+                          "認証ランナーから STOREGATE_REVIEW_CONTACT_FIRST_NAME・LAST_NAME・PHONE・EMAIL を渡せば、"
+                          "`draft` と `review-contact` がAPIで保存して読み戻す（値は保存しない）", APPLE_REVIEW))
+    if values.get("app_access") == "required":
+        steps.append((PERSON, "審査用のアカウントを用意する（審査中に失効しないもの。2段階認証を審査で避けられること）。"
+                      "ユーザー名とパスワードは、質問票・ファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+        if {"ios", "macos"} & set(platforms):
+            steps.append((BROWSER, "App Store Connect の App Review 情報の Sign-in required に、審査用アカウントを入れる。"
+                          "認証ランナーから STOREGATE_REVIEW_SIGNIN_NAME・STOREGATE_REVIEW_SIGNIN_PASSWORD を渡せば、"
+                          "`draft` と `review-signin` がAPIで保存する（ユーザー名は読み戻す。パスワードは送るだけで読み戻さない）", APPLE_REVIEW))
+        if "android" in platforms:
+            steps.append((BROWSER, "Play Console の App content > App access の Sign-in details に、審査用アカウントと英語の手順を入力する"
+                          "（最大5組。書き込むAPIがないためブラウザで行う）。値は入力する直前にあなたから受け取り、保存できたことだけを読み戻す",
+                          PLAY_SIGNIN))
     chosen_listing = listing_copy.decision(values)["choice"]
     if chosen_listing == "draft":
         steps.append((BROWSER, "掲載文（アプリ名・短い説明・詳しい説明・新機能）の下書きを、アプリのREADME・ソース・既存資料だけを根拠に作る。"
@@ -450,7 +464,8 @@ def declaration_notes(values):
     if values.get("account_creation") == "yes":
         result.append("アプリ内でアカウントを作れる場合、アプリ内の削除の導線と、削除を依頼できるWebページが両ストアで必要です。")
     if values.get("app_access") == "required":
-        result.append("審査用のログイン情報は、ここにもファイルにも書きません。ストア画面に入力する直前に、あなたから受け取ります。")
+        result.append("審査用のログイン情報は、ここにもファイルにも書きません。Appleは認証ランナーの環境変数から `review-signin` で、"
+                      "Playはストア画面に入力する直前にあなたから受け取ってブラウザで反映します。")
     if {"ios", "macos"} & set(platforms_of(values)) and (values.get("sensitive_content") == "some" or values.get("ugc") == "yes"
                                                            or values.get("age") == "children"):
         result.append("Appleの年齢制限の回答は自動では作れません。掲載原稿フォルダの apple_declarations.json に ageRating を書きます。")

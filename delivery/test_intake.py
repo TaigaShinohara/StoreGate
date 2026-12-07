@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -201,6 +202,42 @@ class IntakeTests(unittest.TestCase):
                 self.assertEqual(device_inventory(target)["outcome"], outcome)
         with patch("adb_inventory.connected_devices", side_effect=OSError):
             self.assertEqual(device_inventory(target)["outcome"], "unconfirmed")
+
+    def test_review_signin_follows_the_access_answer_and_takes_values_only_from_the_environment(self):
+        names = ("STOREGATE_REVIEW_SIGNIN_NAME", "STOREGATE_REVIEW_SIGNIN_PASSWORD")
+        with self.assertRaisesRegex(ValueError, "未定"):
+            self.call("review-signin")
+        self.save({"app_access": "na"})
+        with patch("stores.Apple") as adapter, patch.dict(os.environ, {}, clear=False):
+            for name in names:
+                os.environ.pop(name, None)
+            adapter.return_value.sync_review_signin.return_value = {"state": "review_signin_not_required"}
+            self.assertEqual(self.call("review-signin")["state"], "review_signin_not_required")
+            self.assertEqual(adapter.return_value.sync_review_signin.call_args.args[1:], (False, None))
+            self.save({"app_access": "required"})
+            with self.assertRaises(StoreError) as failure:
+                self.call("review-signin")
+            self.assertIn("環境変数", str(failure.exception))
+            os.environ.update(zip(names, ("reviewer@example.com", "dummy-pass")))
+            adapter.return_value.sync_review_signin.return_value = {"state": "review_signin_saved"}
+            self.assertEqual(self.call("review-signin"), {"state": "review_signin_saved"})
+            self.assertEqual(adapter.return_value.sync_review_signin.call_args.args[1:], (True, {
+                "demoAccountName": "reviewer@example.com", "demoAccountPassword": "dummy-pass"}))
+        with database(self.folder) as db:
+            stored = "".join(str(row) for table in ("releases", "profiles", "settings")
+                             for row in db.execute(f"select * from {table}").fetchall())
+        self.assertNotIn("dummy-pass", stored)
+        self.assertNotIn("reviewer@example.com", stored)
+
+        self.settings.update(platform="android", track="production")
+        self.register()
+        self.save({"app_access": "required"})
+        with patch("stores.Google") as api:
+            result = self.call("review-signin")
+            api.assert_not_called()
+        self.assertEqual(result["state"], "browser")
+        self.assertIn("support.google.com", result["source"])
+        self.assertTrue(any("5組" in step for step in result["steps"]))
 
     def test_ordinary_apple_draft_and_play_activation_have_distinct_boundaries(self):
         self.save({"age": "pending", "account_setup": "agreement"})

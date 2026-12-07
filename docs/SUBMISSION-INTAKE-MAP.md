@@ -57,7 +57,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 申告の未回答は `intake` を一度保存するまで指摘されない | そのとおりだった（7 章の 2 で、保存前でも指摘するようにした）。`saved_at` があるときだけ未回答を数える | `delivery/storegate.py` の `snapshot` |
 | `start` が作る版の設定に `metadata` と `pack` がない | そのとおりだった。7 章の 1 で対応済み | `delivery/start.py` の `files` |
 | `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおりだった。7 章の 1 で、設定しなかった項目と理由を `skipped` で返すようにした | `delivery/storegate.py` |
-| 審査用ログイン情報の保存先も反映処理もない | そのとおり。API には `demoAccountName` などがあるが、コードは使っていない | `delivery/stores.py`、出典 AA |
+| 審査用ログイン情報の保存先も反映処理もない | そのとおりだった。2026-12-07 に対応（7 章の 3）。値は保存せず、環境変数から Apple へ反映する | `delivery/stores.py`、出典 AA |
 | Apple の反映はアプリ名・サブタイトル・プライバシーURL・カテゴリを送らない | そのとおり。`sync_draft` が送るのは説明、キーワード、サポートURL、マーケティングURL、プロモーション文、新機能だけ | `delivery/stores.py` の `sync_draft` |
 | 有料の価格は設定しない | そのとおり。無料だけ設定し、有料は公式画面へ案内する | `delivery/stores.py` の `sync_free_price` |
 | 日本語だけのアプリ名を `start` が拒否する | そのとおり。アプリ名から英数字の ID を作れないと拒否する | `delivery/start.py` の `slug` と `clean` |
@@ -161,9 +161,9 @@ description: App Store Connect と Google Play Console で審査提出までに�
 
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
-| Apple: Sign-in required、user name、password | 条件付き（ログインが要るアプリ）。失効しないアカウントであること | ログインが要るか。要るなら審査用アカウントを用意できるか | D（要否）。値は S | API（`demoAccountRequired`、`demoAccountName`、`demoAccountPassword`） | 可（認証の実装の有無） | 未（`app_access` で要否は聞くが、保存先も反映もない） | A1, AA |
-| Play: Sign-in details（ユーザー名、パスワード、手順。最大 5 組、英語、2 段階認証を避けられること） | 条件付き（ログインや会員で制限がある場合。有料の壁の内側も対象） | 上と共用 | D（要否）。値は S。手順は M | ブラウザ | 可 | 未 | G1, G7 |
-| Apple: Contact（氏名、メール、電話は国番号つき） | 必須かは記載なし。いつでも編集できる | 連絡先メールの方針 | S | API | 不可 | 一部（環境変数で渡す別コマンド。`start` の方針とつながっていない） | A1, AA |
+| Apple: Sign-in required、user name、password | 条件付き（ログインが要るアプリ）。失効しないアカウントであること | ログインが要るか。要るなら審査用アカウントを用意できるか | D（要否）。値は S | API（`demoAccountRequired`、`demoAccountName`、`demoAccountPassword`） | 可（認証の実装の有無） | 済（`review-signin` と `draft`。パスワードは読み戻さない） | A1, AA |
+| Play: Sign-in details（ユーザー名、パスワード、手順。最大 5 組、英語、2 段階認証を避けられること） | 条件付き（ログインや会員で制限がある場合。有料の壁の内側も対象） | 上と共用 | D（要否）。値は S。手順は M | ブラウザ | 可 | 一部（`review-signin` が手順を返す。入力はブラウザ） | G1, G7 |
+| Apple: Contact（氏名、メール、電話は国番号つき） | 必須かは記載なし。いつでも編集できる | 連絡先メールの方針 | S | API | 不可 | 済（`draft` と `review-contact`。値は環境変数。`start` の手順に渡し方が出る） | A1, AA |
 | Apple: Notes（4000 バイト） | 記載なし | 審査員に伝える手順があるか | M（`review_information/notes.txt`） | API | 一部可（下書き） | 一部（ファイルがあれば反映。聞いていない） | A1, AA |
 | Apple: Attachment | 未確認（読めなかった） | 聞かない | 素材パック | 未確認 | 不可 | 未 | 未確認 |
 
@@ -298,6 +298,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。`start` が申告を 4 回（10 問）で聞き、プロファイルの `declarations` に保存します。版の確認リストには最初から入り、未回答は保存前でも `resume` が指摘します。Apple の年齢制限と暗号化は、当てはまる内容がない場合に申告の回答から作ります（属性の名前と型は出典 AA）。
    - 残り: ソースからの下書きはまだありません。当てはまる内容がある場合、利用者の投稿がある場合、子ども向けの場合の Apple の年齢制限は、今も `apple_declarations.json` に手で書きます。保存先は 2 章の D（原稿フォルダの 1 枚）ではなく、既存の回答と同じプロファイルにしました。App Privacy と Play 側の申告（Data safety、レーティング、対象年齢、広告）への反映は 6 と 7 で扱います。データの種類と用途、SDK の質問もまだありません。
 3. **審査用ログイン情報の経路を作る。** 要否を D に、値を S（環境変数の名前か、パスワード管理の項目名）に置き、Apple は API、Play はブラウザで反映する。ログインが要るアプリでは、これがないと審査で止まります。審査連絡先も同じ経路にそろえ、`start` の連絡先の方針とつなぐ。
+   - 対応済み（2026-12-07）。要否は申告の「審査での特別なアクセス」（`app_access`）です。値は環境変数 `STOREGATE_REVIEW_SIGNIN_NAME` と `STOREGATE_REVIEW_SIGNIN_PASSWORD` から読み、どこにも保存しません。Apple は `review-signin <ID>` と `draft` が API で反映します（不要なら `demoAccountRequired` を false にするだけで、環境変数は要りません）。Play は書き込む API がないので、`review-signin` が App access の手順と出典（G7）を返し、ブラウザで入力します。審査連絡先も `draft` が同じ経路（`STOREGATE_REVIEW_CONTACT_*`）で反映し、渡されていない値は変数名つきで `skipped` に出ます。`start` の手順には、連絡先の方針が決まった時点と、ログインが要ると答えた時点で、この渡し方が出ます。
+   - 残り: パスワードは送るだけで、読み戻して照合しません（API が返すかを確認していないため）。結果には `password: sent_not_read_back` と出ます。ユーザー名と要否は読み戻します。パスワード管理の項目名を保存する方式は入れていません（`op run` などの認証ランナーで環境変数に渡す前提です）。連絡先の氏名と電話は質問せず、環境変数で受け取るだけです。Play の Sign-in details の入力と読み戻しは自動化していません。Apple の添付ファイルは未確認のままです。
 4. **掲載言語、アプリ名、ID の制約を外す。** 掲載する言語を聞いて `locales` に入れる。ストアに出す名前（日本語可）と内部の ID を分ける。Bundle ID とパッケージ名をストアごとに指定できるようにする。SKU を聞く。既定の言語は、Apple ではいつでも変更できると案内を直す。
 5. **Apple の反映に、足りない項目を足す。** アプリ名、サブタイトル、プライバシーポリシー URL、カテゴリ、著作権表示、第三者コンテンツの申告。どれも API に項目があり、今は送っていません。
 6. **Play の反映に、足りない項目を足す。** 連絡先（メール、電話、サイト）、リリースノート、タブレットなどのスクリーンショット枠。Data safety は API の形式を確かめてから、API か CSV の取り込みかを決める。
