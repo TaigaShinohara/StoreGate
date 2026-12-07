@@ -39,7 +39,8 @@ class TesterTests(unittest.TestCase):
                   "version": "1.0.0", "build": "1", "default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free",
                   "apple_account": "have", "play_account": "personal", "mac": "no", "pages_place": "later", "contact_public": "pending", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
-                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt"}
+                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt",
+                  "apple_category": "PRODUCTIVITY", "copyright_holder": "Example Inc."}
         return self.start({**values, **extra})
 
     def test_the_testers_are_asked_before_the_first_version_with_the_count_only_for_plan_b(self):

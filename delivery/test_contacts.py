@@ -36,7 +36,8 @@ class ContactTests(unittest.TestCase):
                   "apple_account": "have", "play_account": "personal", "mac": "no", "pages_place": "later",
                   "tester_plan": "self", "tester_emails": "later", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
-                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt"}
+                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt",
+                  "apple_category": "PRODUCTIVITY", "copyright_holder": "Example Inc."}
         return self.start({**values, **extra})
 
     def test_the_contact_round_comes_after_the_pages_round_and_before_the_testers(self):

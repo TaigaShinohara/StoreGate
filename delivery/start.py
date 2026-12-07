@@ -28,6 +28,7 @@ METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS�
 IRREVERSIBLE = ("Bundle ID / パッケージ名は、ストアにアプリを作った後は変更できない前提で決めてください。"
                 "Google Playのパッケージ名は公式に永続・再利用不可です。AppleのBundle IDは、ビルドをアップロードした後は変更できません（公式）。")
 SAME = "same"
+CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{1,63}\Z")
 SKU = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 LOCALE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?\Z")
 # The code each store uses for the two languages offered as a default. Play's codes were read from Play Console Help
@@ -127,6 +128,12 @@ ROUNDS = (
     ("declare_content", "申告：内容", (DECLARE["sensitive_content"], DECLARE["ugc"], DECLARE["ai"])),
     ("declare_access", "申告：アカウントと審査", (DECLARE["account_creation"], DECLARE["app_access"], DECLARE["rights"])),
     ("declare_export", "申告：暗号化", (only(DECLARE["encryption"], APPLE),)),
+    ("apple_listing", "App Storeのカテゴリと著作権表示", (
+        only(question("apple_category", "App Storeのカテゴリ", "App Store Connect APIのカテゴリIDを、主・副の順にカンマ区切りで2つまで書きます"
+                      "（大文字の英字とアンダースコア。例　PRODUCTIVITY）。反映するときにAppleが返す一覧と照合し、一覧にないIDは送りません",
+                      group="start"), APPLE),
+        only(question("copyright_holder", "著作権表示の権利者名", "App Storeに表示されます。年は反映するときに自動で付けます（例　2026 Example Inc. の"
+                      "「Example Inc.」の部分）。連絡先やURLは入力しない", group="start"), APPLE))),
 )
 FIELDS = {item["key"]: item for _, _, items in ROUNDS for item in items}
 REQUIRED = ("platforms", "name", "framework", "repo", "bundle", "bundle_confirm", "version", "build")
@@ -230,6 +237,14 @@ def clean(key, value, values=None):
         problem = bundle_problem(value, ["android"])
         if problem or len(value) > 155:
             raise ValueError(problem or "パッケージ名は155字以内にしてください。")
+    elif key == "apple_category":
+        chosen = [part.upper() for part in re.split(r"[\s,、]+", value) if part]
+        if not 1 <= len(chosen) <= 2 or len(set(chosen)) != len(chosen) or any(not CATEGORY.match(part) for part in chosen):
+            raise ValueError("カテゴリは PRODUCTIVITY のようなIDを、主・副の順に2つまで、カンマ区切りで入力してください。")
+        value = ",".join(chosen)
+    elif key == "copyright_holder":
+        if SECRET_LIKE.search(value) or len(value) > 100:
+            raise ValueError("権利者名は100文字以内で、連絡先やURLを入れないでください。")
     elif key == "sku":
         if not SKU.match(value):
             raise ValueError("SKUは英数字で始め、英数字・ハイフン・ピリオド・アンダースコアだけにしてください（100字以内）。")
@@ -646,8 +661,13 @@ def files(values):
             target["build_command"] = COMMANDS[platform][0]
         if platform == "android":
             target["store_id"] = target["bundle"]
-        elif values.get("sku", PENDING) != PENDING:
-            target["sku"] = values["sku"]
+        else:
+            if values.get("sku", PENDING) != PENDING:
+                target["sku"] = values["sku"]
+            if values.get("apple_category", PENDING) != PENDING:
+                target["categories"] = values["apple_category"].split(",")
+            if values.get("copyright_holder", PENDING) != PENDING:
+                target["copyright_holder"] = values["copyright_holder"]
         for key in ("default_language", "app_type", "price_type"):
             if values.get(key, PENDING) != PENDING and (platform == "android" or key == "default_language"):
                 target[key] = values[key]
@@ -703,7 +723,8 @@ LISTING_FIELDS = {
                 ("full_description", "詳しい説明（4000文字まで）"), ("privacy_url", "プライバシーポリシーの公開URL")),
 }
 NOT_COVERED = ("Appleの年齢制限と暗号化は、`start` の申告の回答から作ります（当てはまる内容がない場合）。当てはまる内容がある場合や、"
-               "基準の地域・著作権表示を指定する場合は、`apple_declarations.json` を各ストアの原稿フォルダに書きます。",
+               "基準の地域を指定する場合は、`apple_declarations.json` を各ストアの原稿フォルダに書きます。",
+               "Appleのカテゴリと著作権表示の権利者名は、`start` の最後の回で答えます（ファイルには書きません）。",
                f"掲載画像は `{PACK_DIR}/` に、素材パック（`02_images/` と `07_submission/image-manifest.json`）として置きます。")
 
 

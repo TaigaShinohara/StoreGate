@@ -122,7 +122,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations sku")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations sku categories copyright_holder")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -169,6 +169,13 @@ def profile_from(source):
                 argv = target[name]
                 if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg for arg in argv):
                     raise ValueError("実行するコマンドを引数の配列で指定してください。")
+        categories = target.get("categories", [])
+        if (not isinstance(categories, list) or len(categories) > 2 or len(set(categories)) != len(categories)
+                or any(not isinstance(item, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", item) for item in categories)):
+            raise ValueError("カテゴリは PRODUCTIVITY のようなIDを、主・副の順に2つまで指定してください。")
+        holder = target.get("copyright_holder", "")
+        if not isinstance(holder, str) or len(holder) > 100 or any(not c.isprintable() for c in holder):
+            raise ValueError("著作権表示の権利者名は100文字以内で指定してください。")
         locales = target.get("locales", ["ja"])
         if not isinstance(locales, list) or not locales or len(set(locales)) != len(locales):
             raise ValueError("掲載言語を確認してください。")
@@ -1193,14 +1200,54 @@ def sync_apple_review(adapter, release, target):
     return {**done, **({"skipped": left} if left else {})}
 
 
-def sync_apple_terms(adapter, release):
+APP_INFO_FILES = {"name": "name", "subtitle": "subtitle", "privacy_url": "privacyPolicyUrl"}
+CONTENT_RIGHTS = {"owned": False, "na": False, "licensed": True}
+
+
+def sync_apple_info(adapter, release, target):
+    """Save what App Store Connect keeps on the app, not on the version: the name, subtitle and privacy policy URL of each
+    listing language, the categories, and the third-party content answer. Whatever is not set is named in `skipped`."""
+    if not release.get("metadata"):
+        return {"skipped": [skipped(name, NO_LISTING) for name in ("app_info", "categories", "content_rights")]}
+    done, left, texts = {}, [], {}
+    for locale in target["locales"]:
+        folder = Path(release["metadata"]) / locale
+        found = {field: (folder / f"{name}.txt").read_text().strip() for name, field in APP_INFO_FILES.items()
+                 if (folder / f"{name}.txt").is_file()}
+        texts[locale] = {field: value for field, value in found.items() if value}
+    if any(texts.values()):
+        done["app_info"] = adapter.sync_app_info(release, {locale: fields for locale, fields in texts.items() if fields})["state"]
+    empty = sorted(f"{locale}/{name}.txt" for locale, fields in texts.items() for name, field in APP_INFO_FILES.items()
+                   if field not in fields)
+    if empty:
+        left.append(skipped("app_info", "原稿がないか、空です（書くと反映します）: " + "、".join(empty)))
+    categories = target.get("categories")
+    if categories:
+        done["categories"] = adapter.sync_categories(release, *categories)["state"]
+    else:
+        left.append(skipped("categories", "カテゴリが未定です。`start` の「App Storeのカテゴリ」か、プロファイルの categories で決めます。"))
+    answer = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}.get("rights")
+    if answer in CONTENT_RIGHTS:
+        done["content_rights"] = adapter.sync_content_rights(release, CONTENT_RIGHTS[answer])["state"]
+    else:
+        left.append(skipped("content_rights", "申告の「掲載・配信するコンテンツの権利」が未定です。"))
+    return {**done, **({"skipped": left} if left else {})}
+
+
+def sync_apple_terms(adapter, release, target=None):
     """Set the release method, copyright and a free price on the store draft. Priced apps are never touched.
+    The copyright is the one written in apple_declarations.json, otherwise this year and the holder asked in `start`.
     Whatever is not set is named in `skipped` with the reason."""
     from stores import RELEASE_TYPES, apple_declarations_from_pack
     if not release.get("metadata"):
         return {"skipped": [skipped(name, NO_LISTING) for name in ("version_terms", "price")]}
     answers = apple_declarations_from_pack(release) if (Path(release["metadata"]) / PACK_FILES[1]).is_file() else {}
+    holder = (target or {}).get("copyright_holder")
+    if "copyright" not in answers and holder:
+        answers["copyright"] = f"{datetime.now(timezone.utc).year} {holder}"
     done, left = {}, []
+    if target is not None and "copyright" not in answers:
+        left.append(skipped("copyright", "権利者名が未定です。`start` の「著作権表示の権利者名」で決めるか、apple_declarations.json の copyright に書きます。"))
     if release.get("publication") in RELEASE_TYPES:
         done["version_terms"] = adapter.sync_version_terms(release, answers.get("copyright"))["state"]
     else:
@@ -2451,10 +2498,13 @@ def execute(folder, db, args, *, already_locked=False):
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})
             if release["track"] == "production":
-                terms, pack = sync_apple_terms(adapter, release), sync_apple_pack(adapter, release, target)
-                review = sync_apple_review(adapter, release, target)
-                left = [*terms.pop("skipped", []), *pack.pop("skipped", []), *review.pop("skipped", [])]
-                result = {**result, **terms, **pack, **review, **({"skipped": left} if left else {})}
+                parts = [sync_apple_info(adapter, release, target), sync_apple_terms(adapter, release, target),
+                         sync_apple_pack(adapter, release, target), sync_apple_review(adapter, release, target)]
+                left = [item for part in parts for item in part.pop("skipped", [])]
+                for part in parts:
+                    result.update(part)
+                if left:
+                    result["skipped"] = left
             return result
         if command == "review-draft":
             if release["platform"] == "android":
