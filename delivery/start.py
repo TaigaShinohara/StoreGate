@@ -82,7 +82,9 @@ ROUNDS = (
                       "迷ったらBundle IDと同じにします", group="start"), APPLE),
         only(question("app_type", "アプリかゲームか", "Play Consoleでアプリを作るときに選びます。後から変更できます（公式）",
                       (("app", "アプリ"), ("game", "ゲーム"))), ANDROID),
-        only(question("price_type", "無料か有料か", FREE_PAID, (("free", "無料"), ("paid", "有料"))), ANDROID))),
+        question("price_type", "無料か有料か", "有料や課金があると、本人が行う契約などが増えます。" + FREE_PAID,
+                 (("free", "無料"), ("paid", "有料"))),
+        question("purchases", "アプリ内課金・サブスクリプション", "アプリ内で支払いがあるかを選びます。あれば、本人が行う手続きが増えます", YES_NO))),
     ("identity", "確認表の確定と題材", (
         question("bundle_confirm", "下の確認表の値で確定しますか",
                  "アプリ名・パッケージ名・既定の言語・アプリ/ゲーム・無料/有料の表を見て、はいを選びます。" + IRREVERSIBLE, YES_NO),
@@ -400,23 +402,70 @@ APPLE_REVIEW = "https://developer.apple.com/help/app-store-connect/reference/app
 PLAY_SIGNIN = "https://support.google.com/googleplay/android-developer/answer/15748846"
 
 
+# Read from the store operators' own pages on this day. A waiting period no page stated is written as 未確認.
+OWNER_VERIFIED = "2026-12-07"
+APPLE_AGREEMENTS = "https://developer.apple.com/help/app-store-connect/manage-agreements/sign-and-update-agreements"
+APPLE_PRICE = "https://developer.apple.com/help/app-store-connect/manage-app-pricing/set-a-price"
+APPLE_TRADER = ("https://developer.apple.com/help/app-store-connect/manage-compliance-information/"
+                "manage-european-union-digital-services-act-trader-requirements")
+PLAY_IDENTITY = "https://support.google.com/googleplay/android-developer/answer/13634888"
+PLAY_TRADER = "https://support.google.com/googleplay/android-developer/answer/17594752"
+
+
+def sells(values):
+    """True when the app is paid or has purchases, False when it is neither, None while that is not decided."""
+    answers = (values.get("price_type"), values.get("purchases"))
+    if answers[0] == "paid" or answers[1] == "yes":
+        return True
+    return False if answers == ("free", "no") else None
+
+
+def owner_steps(values):
+    """What only the account owner can do, listed before anything else: (text, official page)."""
+    steps = []
+    platforms = platforms_of(values)
+    paid = sells(values)
+    if set(APPLE) & set(platforms):
+        if values.get("apple_account") == "none":
+            steps.append(("Apple Developer Program に加入する（本人確認・支払い・規約は本人。審査や日数は未確認）", ""))
+        steps.append(("App Store Connect の最新の契約に、アカウントホルダーが同意する（同意するまでアプリを追加できません）", APPLE_CREATE))
+        steps.append(("DSA のトレーダー区分を申告する（Business の Compliance。アカウントホルダーか管理者）。EUに配信しなくても申告が必要です。"
+                      "トレーダーの場合は、住所・電話・メールが製品ページに表示され、確認書類と支払い口座の情報も求められます。日数は未確認",
+                      APPLE_TRADER))
+        if paid:
+            steps.append(("有料・課金: アカウントホルダーが Paid Apps Agreement に同意する（Business > Agreements。同意は取り消せません）。"
+                          "同意していない間は、無料でしか提供できません。日数は未確認", APPLE_AGREEMENTS))
+            steps.append(("有料・課金: App Store Connect の Business で、税務と銀行口座の情報を入力する（求められる内容と日数は未確認）", APPLE_PRICE))
+    if "android" in platforms:
+        if values.get("play_account") == "none":
+            steps.append(("Play Console の開発者アカウントを作成する（個人か組織かは作成時に決まる）", ""))
+        organization = values.get("play_account") in ("organization", "none", None, PENDING)
+        steps.append(("Play の開発者アカウントの本人確認（氏名・住所・連絡先の確認）を済ませ、最新に保つ。確認できないとアプリが削除されることがあります。"
+                      + ("組織は D-U-N-S 番号が必要です（無料の発行は30日の枠として案内されています）。" if organization else "")
+                      + "確認にかかる日数は未確認", PLAY_IDENTITY))
+        steps.append(("DSA などのトレーダー区分を申告する（Manage account > Account details > About you。全アカウント。"
+                      "既存のアカウントは2027年2月1日まで、新規は作成直後）。トレーダーの場合は利用規約のURLが必要で、"
+                      "個人アカウントは電話番号と住所が公開されます", PLAY_TRADER))
+        steps.append(("Create app の宣言（デベロッパープログラムポリシー・米国輸出法・Play App Signing の利用規約）に同意し、サポート用メールを決める", PLAY_CREATE))
+        if paid:
+            steps.append(("有料・課金: Google のお支払いプロファイルを作り、税率を設定する。日数は未確認", PLAY_PRICES))
+            steps.append(("有料・課金: 受取用の銀行口座を追加して確認する（未確認の口座のままだとアプリが削除されます）。日数は未確認", PLAY_IDENTITY))
+    if paid is None:
+        steps.append(("有料にするか、アプリ内課金があるかを決める（あれば、契約・税・口座・お支払いプロファイルの手続きが増えます）", ""))
+    return steps
+
+
 def procedures(values):
     """Store-screen steps and who does each. The agent does the console steps through browser use; only what needs the
     person (sign-in, agreements, payments, secrets, final approval) is theirs. See docs/BROWSER-PROCEDURES.md."""
-    steps = []
+    steps = [(PERSON, text, page) for text, page in owner_steps(values)]
     platforms = platforms_of(values)
     if {"ios", "macos"} & set(platforms):
-        if values.get("apple_account") == "none":
-            steps.append((PERSON, "Apple Developer Program に加入する（本人確認・支払い・規約は本人。審査や日数は未確認）", ""))
-        steps.append((PERSON, "App Store Connect の最新の契約に、アカウントホルダーが同意する（同意するまでアプリを追加できません）", APPLE_CREATE))
         steps.append((BROWSER, "Certificates, Identifiers & Profiles で Explicit App ID を登録する（必要な場合。アカウントホルダーか管理者の権限）", APPLE_APP_ID))
         steps.append((BROWSER, "App Store Connect で New App を作成する（プラットフォーム、名前、言語、Bundle ID、SKU）。入力する前に、確認表の値とSKUを本人に見せ、はいを得てから入力する", APPLE_CREATE))
         steps.append((PERSON, "APIキーを使う場合は、本人が発行してダウンロードする（.p8 は一度しか表示されません。チャットやリポジトリに貼らない）", ""))
     if "android" in platforms:
-        if values.get("play_account") == "none":
-            steps.append((PERSON, "Play Console の開発者アカウントを作成する（個人か組織かは作成時に決まる）", ""))
         steps.append((BROWSER, "Play Console で Create app を実行する。入力する前に、確認表（アプリ名、パッケージ名、既定の言語、アプリかゲームか、無料か有料か）を本人に見せ、はいを得てから、表の値をそのまま入力する", PLAY_CREATE))
-        steps.append((PERSON, "Create app の宣言（デベロッパープログラムポリシー・米国輸出法・Play App Signing の利用規約）に同意し、サポート用メールを決める", PLAY_CREATE))
         if values.get("play_account") in ("personal", None, PENDING):
             steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
     plan = values.get("tester_plan")
@@ -611,6 +660,8 @@ def report(draft):
     repo = values.get("repo")
     result = {"answers": values, "waits": waits(values), "id_rules": id_rules(platforms_of(values)),
               "procedures": procedures(values),
+              "owner_steps": [{"text": text, "official_page": page, "verified_on": OWNER_VERIFIED if page else ""}
+                              for text, page in owner_steps(values)] if platforms_of(values) else [],
               "pages": pages.summary(values, repo if repo not in (None, PENDING) else None)
               if "pages_place" in values or repo not in (None, PENDING) else None,
               "listing_copy": listing_copy.summary(values) if "listing_copy" in values else None,
@@ -669,7 +720,7 @@ def files(values):
             if values.get("copyright_holder", PENDING) != PENDING:
                 target["copyright_holder"] = values["copyright_holder"]
         for key in ("default_language", "app_type", "price_type"):
-            if values.get(key, PENDING) != PENDING and (platform == "android" or key == "default_language"):
+            if values.get(key, PENDING) != PENDING and (platform == "android" or key != "app_type"):
                 target[key] = values[key]
         targets[platform] = target
     for target in targets.values():
@@ -702,7 +753,8 @@ def files(values):
                 "metadata": f"{LISTING_DIR}/{platform}", "pack": PACK_DIR}
         if method == "flutter" and platform in COMMANDS:
             base["artifact_pattern"] = str(Path(values["repo"]) / COMMANDS[platform][1])
-        releases[f"release-{platform}-production.json"] = {**base, "track": "production"}
+        asked = {"purchases": values["purchases"] == "yes"} if values.get("purchases") in ("yes", "no") else {}
+        releases[f"release-{platform}-production.json"] = {**base, "track": "production", **asked}
         if platform == "android" and values.get("play_account") != "organization":
             releases["release-android-closed.json"] = {**base, "track": "closed"}
     return app, profile, releases
