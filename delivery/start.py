@@ -26,7 +26,15 @@ YES_NO = (("yes", "はい"), ("no", "いいえ"))
 METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS）"), ("gradle", "Gradle（ネイティブAndroid）"),
            ("ci", "CIが署名済み成果物を作る"))
 IRREVERSIBLE = ("Bundle ID / パッケージ名は、ストアにアプリを作った後は変更できない前提で決めてください。"
-                "Google Playのパッケージ名は公式に永続・再利用不可です。Appleは未確認です。")
+                "Google Playのパッケージ名は公式に永続・再利用不可です。AppleのBundle IDは、ビルドをアップロードした後は変更できません（公式）。")
+SAME = "same"
+SKU = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
+LOCALE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?\Z")
+# The code each store uses for the two languages offered as a default. Play's codes were read from Play Console Help
+# (answer/9844778) on 2026-12-07; Apple's are the ones the App Store Connect API takes. Any other code is passed as typed.
+STORE_LOCALE = {"android": {"ja": "ja-JP", "en-US": "en-US"}, "apple": {"ja": "ja", "en-US": "en-US"}}
+APPLE_INFO = "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information"
+PLAY_LANGUAGES = "https://support.google.com/googleplay/android-developer/answer/9844778"
 FREE_PAID = ("Google Playは、一度でも無料で提供したアプリを有料に変更できません（有料から無料へは変更できます）。"
              "有料にする可能性があるなら、最初に「有料」を選んでください。")
 PLAY_PRICES = "https://support.google.com/googleplay/android-developer/answer/6334373"
@@ -55,12 +63,22 @@ ROUNDS = (
         question("platforms", "対象ストア（複数可）", "ios, android, macos をカンマ区切りで", group="start"),
         question("app_source", "使うアプリ", "既存のアプリか、テスト用の新規か",
                  (("existing", "既存のアプリ"), ("new", "テスト用に新規"))),
-        question("name", "アプリ名", "例　Simple Timer（連絡先やURLは入力しない）", group="start"))),
+        question("name", "アプリ名", "ストアに出す名前です。日本語でも構いません（2〜30文字。連絡先やURLは入力しない）。例　Simple Timer", group="start"))),
     ("ids", "手続きのIDルールとID", (
-        question("bundle", "Bundle ID / パッケージ名", "手続きで入力するID。下のIDルールを読んでから決めます。例　com.example.timer", group="start"),)),
+        question("bundle", "Bundle ID / パッケージ名", "手続きで入力するID。下のIDルールを読んでから決めます。例　com.example.timer", group="start"),
+        {**question("package_name", "Androidのパッケージ名",
+                    "Bundle IDと同じにするなら same と答えます。ストアごとに分けるなら、ここにAndroid用のIDを書きます"
+                    "（Androidではハイフンが使えません）。上の欄はApple用のBundle IDになります", group="start"),
+         "both_stores": True, "default": SAME})),
     ("basics", "ストアにアプリを作るときの基本値", (
-        question("default_language", "既定の言語", "ストアでアプリを作るときに選ぶ言語です。変更できるかは公式ページで未確認のため、変更できない前提で選びます",
-                 LANGUAGES),
+        question("default_language", "既定の言語", "ストアでアプリを作るときに選ぶ言語です。App Store Connectではいつでも変更できます（公式）。"
+                 "Google Playで変更できるかは未確認のため、変更できない前提で選びます", LANGUAGES),
+        question("locales", "掲載する言語（複数可）", "掲載文と画像を用意する言語を、カンマ区切りで書きます。日本語は ja、英語（米国）は en-US。"
+                 "例　ja,en-US。既定の言語は先頭に入ります。Google Playでは ja を ja-JP として登録します。"
+                 "それ以外の言語は、各ストアのコードをそのまま書きます", group="start"),
+        only(question("sku", "SKU（App Store Connect）", "App Store Connectでアプリを作るときに入力する管理用のIDです。利用者には見えません。"
+                      "追加後は変更できません（公式）。英数字・ハイフン・ピリオド・アンダースコアが使え、先頭は英数字にします。"
+                      "迷ったらBundle IDと同じにします", group="start"), APPLE),
         only(question("app_type", "アプリかゲームか", "Play Consoleでアプリを作るときに選びます。後から変更できます（公式）",
                       (("app", "アプリ"), ("game", "ゲーム"))), ANDROID),
         only(question("price_type", "無料か有料か", FREE_PAID, (("free", "無料"), ("paid", "有料"))), ANDROID))),
@@ -120,6 +138,8 @@ def applies(item, values):
     """Whether this question is asked: it has no platform limit, no store is chosen yet, or a chosen store matches."""
     limit = item.get("only")
     chosen = platforms_of(values)
+    if item.get("both_stores") and not ("android" in chosen and set(APPLE) & set(chosen)):
+        return False
     when = item.get("when")
     if when and "in" in when:
         if values.get(when["key"]) not in when["in"]:
@@ -139,6 +159,39 @@ def required(values):
 def slug(name):
     value = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return value if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", value) else ""
+
+
+def app_id(values):
+    """The internal ID StoreGate files the app under. It never reaches a store. It comes from the name when the name has
+    letters or digits, otherwise from the last part of the Bundle ID, so a name written only in Japanese is accepted."""
+    name, bundle = values.get("name", PENDING), values.get("bundle", PENDING)
+    return (slug(name) if name != PENDING else "") or (slug(bundle.split(".")[-1]) if bundle != PENDING else "")
+
+
+def split_ids(values):
+    """Whether Android has a package name of its own, apart from the Bundle ID."""
+    return "android" in platforms_of(values) and values.get("package_name", PENDING) not in (PENDING, SAME)
+
+
+def store_bundle(values, platform):
+    return values["package_name"] if platform == "android" and split_ids(values) else values["bundle"]
+
+
+def bundle_platforms(values):
+    """The stores the shared ID field has to satisfy: all chosen ones, or only Apple's once Android has its own."""
+    chosen = platforms_of(values)
+    return [p for p in chosen if p != "android"] if split_ids(values) and set(APPLE) & set(chosen) else chosen
+
+
+def locales_of(values, platform):
+    """The listing languages for one store, in that store's codes, the default language first."""
+    answer = values.get("locales", PENDING)
+    chosen = [] if answer == PENDING else answer.split(",")
+    default = values.get("default_language", PENDING)
+    if default in STORE_LOCALE["apple"]:
+        chosen = [default, *[code for code in chosen if code != default]]
+    codes = STORE_LOCALE[family(platform)]
+    return [codes.get(code, code) for code in chosen] or [codes[DEFAULT_LOCALES[0]]]
 
 
 def clean(key, value, values=None):
@@ -162,12 +215,31 @@ def clean(key, value, values=None):
             raise ValueError("対象ストアは ios, android, macos から選んでください。")
         value = ",".join(chosen)
     elif key == "name":
-        if SECRET_LIKE.search(value) or "/" in value or len(value) > 60 or not slug(value):
-            raise ValueError("アプリ名は60字以内で、英数字を含め、連絡先やURLを入れないでください。")
+        least = 2 if set(APPLE) & set(platforms_of(values)) else 1
+        if SECRET_LIKE.search(value) or "/" in value or not least <= len(value) <= 30:
+            raise ValueError("アプリ名は30文字以内（App Storeは2文字以上）で、連絡先やURLを入れないでください。")
     elif key == "bundle":
-        problem = bundle_problem(value, platforms_of(values))
+        problem = bundle_problem(value, bundle_platforms(values))
         if problem or len(value) > 155:
+            if problem and len(bundle_platforms(values)) > 1 and "android" in platforms_of(values):
+                problem += " ストアごとに分けるなら、この欄をApple用にして、package_name にAndroid用のIDを答えます。"
             raise ValueError(problem or "Bundle ID / パッケージ名は155字以内にしてください。")
+    elif key == "package_name":
+        if value.lower() == SAME:
+            return SAME
+        problem = bundle_problem(value, ["android"])
+        if problem or len(value) > 155:
+            raise ValueError(problem or "パッケージ名は155字以内にしてください。")
+    elif key == "sku":
+        if not SKU.match(value):
+            raise ValueError("SKUは英数字で始め、英数字・ハイフン・ピリオド・アンダースコアだけにしてください（100字以内）。")
+    elif key == "locales":
+        chosen = list(dict.fromkeys(part for part in re.split(r"[\s,、]+", value) if part))
+        fixed = {code.lower(): code for code in STORE_LOCALE["apple"]} | {"ja-jp": "ja", "en": "en-US"}
+        chosen = list(dict.fromkeys(fixed.get(code.lower(), code) for code in chosen))
+        if not chosen or len(chosen) > 20 or any(not LOCALE.match(code) for code in chosen):
+            raise ValueError("掲載する言語は ja,en-US のように、言語コードをカンマ区切りで入力してください。")
+        value = ",".join(chosen)
     elif key == "version":
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", value):
             raise ValueError("版は 1.0.0 のような数字とドットで入力してください。")
@@ -189,7 +261,7 @@ def update(draft, answers):
     if not isinstance(answers, dict) or not answers or answers.keys() - FIELDS.keys():
         raise ValueError("表示された質問の項目だけを回答してください。")
     values = dict(draft.get("answers", {}))
-    for key in sorted(answers, key=lambda name: name != "platforms"):
+    for key in sorted(answers, key=lambda name: ("platforms", "package_name").index(name) if name in ("platforms", "package_name") else 2):
         values[key] = clean(key, answers[key], values)
     return {**{k: v for k, v in draft.items() if k not in ("written", "registered")}, "id": DRAFT_ID, "answers": values}
 
@@ -210,8 +282,10 @@ def blockers(values):
     missing = [FIELDS[key]["title"] for key in required(values) if values.get(key, PENDING) == PENDING
                or key == "bundle_confirm" and values.get(key) != "yes"]
     bundle = values.get("bundle", PENDING)
-    if bundle != PENDING and bundle_problem(bundle, platforms_of(values)):
+    if bundle != PENDING and bundle_problem(bundle, bundle_platforms(values)):
         missing.append(FIELDS["bundle"]["title"] + "（選んだストアのIDルールに合いません）")
+    if bundle != PENDING and not app_id(values):
+        missing.append("内部のID（アプリ名にもBundle IDの末尾にも英数字がありません）")
     return missing
 
 
@@ -234,16 +308,39 @@ def confirmation(values):
     play = "android" in chosen
     apple = bool(set(APPLE) & set(chosen))
     rows = [
-        {"key": "name", "title": "アプリ名", "value": values.get("name", PENDING) if values.get("name") != PENDING else "未定",
-         "change": "changeable" if play and not apple else "unverified",
-         "note": "Google Playでは後から変更できます。Apple側は変更できるか未確認です。" if apple else "Google Playでは後から変更できます。",
-         "source_url": PLAY_CREATE},
-        {"key": "bundle", "title": "パッケージ名 / Bundle ID", "value": values.get("bundle", "未定") if values.get("bundle") != PENDING else "未定",
-         "change": "fixed", "note": "作成後は変更できず、再利用もできません（Google Play公式）。Appleは未確認のため、変更できない前提で決めます。",
-         "source_url": PLAY_CREATE},
+        {"key": "name", "title": "アプリ名（ストアに出す名前）",
+         "value": values.get("name", PENDING) if values.get("name") != PENDING else "未定", "change": "changeable",
+         "note": ("Google Playでは後から変更できます。" if play else "")
+         + ("App Storeでは審査に提出するまで編集でき、その後は新しい版を作るときに変更できます（公式）。" if apple else ""),
+         "source_url": APPLE_INFO if apple else PLAY_CREATE},
+        {"key": "app_id", "title": "内部のID（StoreGateだけで使う。ストアには出ません）", "value": app_id(values) or "未定",
+         "change": "changeable", "note": "アプリ名に英数字があればそこから、なければBundle IDの末尾から作ります。", "source_url": ""},
+    ]
+    shared = values.get("bundle", PENDING)
+    shared = "未定" if shared == PENDING else shared
+    if apple:
+        rows.append({"key": "bundle", "title": "Bundle ID（App Store）" if play else "Bundle ID", "value": shared, "change": "fixed",
+                     "note": "ビルドをアップロードした後は変更できません（Apple公式）。", "source_url": APPLE_INFO})
+    if play:
+        rows.append({"key": "package_name" if apple else "bundle", "title": "パッケージ名（Google Play）" if apple else "パッケージ名",
+                     "value": values["package_name"] if split_ids(values) else shared, "change": "fixed",
+                     "note": "作成後は変更できず、再利用もできません（Google Play公式）。", "source_url": PLAY_CREATE})
+    if apple:
+        rows.append({"key": "sku", "title": "SKU（App Store Connect）",
+                     "value": "未定" if values.get("sku", PENDING) == PENDING else values["sku"], "change": "fixed",
+                     "note": "追加後は変更できません。利用者には見えません（Apple公式）。", "source_url": APPLE_INFO})
+    rows += [
         {"key": "default_language", "title": "既定の言語", "value": label_of("default_language", values.get("default_language")),
-         "change": "unverified", "note": "作成後に変更できるかは公式ページで未確認です。変更できない前提で選びます。",
-         "source_url": PLAY_CREATE},
+         "change": "changeable" if apple and not play else "unverified",
+         "note": ("App Store Connectではいつでも変更できます（公式）。" if apple else "")
+         + ("Google Playで作成後に変更できるかは未確認です。変更できない前提で選びます。" if play else ""),
+         "source_url": APPLE_INFO if apple and not play else PLAY_CREATE},
+        {"key": "locales", "title": "掲載する言語",
+         "value": "未定" if values.get("locales", PENDING) == PENDING and values.get("default_language", PENDING) not in STORE_LOCALE["apple"]
+         else " / ".join(f"{name} {'、'.join(locales_of(values, platform))}" for name, platform in
+                         (("App Store", "ios"), ("Google Play", "android")) if (apple if platform == "ios" else play)),
+         "change": "changeable", "note": "言語は後から足せます。Google Playの日本語のコードは ja-JP です（公式）。",
+         "source_url": PLAY_LANGUAGES if play else APPLE_INFO},
     ]
     if play:
         rows += [
@@ -259,7 +356,7 @@ def confirmation(values):
 def confirmation_table(rows):
     marks = {"fixed": "変更できない", "changeable": "後から変更できる", "unverified": "未確認（変更できない前提）"}
     lines = ["| 項目 | 値 | 作成後の変更 | 公式 |", "| --- | --- | --- | --- |"]
-    lines += [f"| {row['title']} | {row['value']} | {marks[row['change']]}。{row['note']} | {row['source_url']} |" for row in rows]
+    lines += [f"| {row['title']} | {row['value']} | {marks[row['change']]}。{row['note']} | {row['source_url'] or '—'} |" for row in rows]
     return "\n".join(lines)
 
 
@@ -314,7 +411,7 @@ def procedures(values):
                       "アドレスはファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
         if "android" in platforms:
             steps.append((BROWSER, "Play Console のテスト画面で、テスター用のメーリング リストを作る（名前は "
-                          f"`{testers.list_name(slug(values.get('name', '')) or 'app')}` を使う）。受け取ったアドレスだけを入力し、"
+                          f"`{testers.list_name(app_id(values) or 'app')}` を使う）。受け取ったアドレスだけを入力し、"
                           "保存後に件数を読み戻す（アドレス自体は記録しない）", PLAY_TESTING))
     chosen_contacts = contacts.decision(values)
     if chosen_contacts["public"] == "pending" or chosen_contacts["private"] == "pending":
@@ -435,7 +532,7 @@ def notes(values, number):
     if values.get("tester_plan") == PENDING or number == 99 and values.get("tester_plan") is None:
         result.append("テスターが未定です。" + TESTER_HINT)
     if "contact_public" in values or number == 99:
-        result += contacts.notes(values, slug(values.get("name", "")) if values.get("name") != PENDING else "")
+        result += contacts.notes(values, app_id(values))
     if "listing_copy" in values or number == 99:
         result += listing_copy.notes(values)
     if "data" in values or number == 99:
@@ -503,7 +600,7 @@ def report(draft):
               if "pages_place" in values or repo not in (None, PENDING) else None,
               "listing_copy": listing_copy.summary(values) if "listing_copy" in values else None,
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
-              "contacts": contacts.summary(values, slug(values.get("name", "")) if values.get("name") not in (None, PENDING) else "")
+              "contacts": contacts.summary(values, app_id(values))
               if "contact_public" in values else None,
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
     if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
@@ -540,15 +637,17 @@ def files(values):
     missing = blockers(values)
     if missing:
         raise ValueError("先に答える項目があります。" + "、".join(missing))
-    app = slug(values["name"])
+    app = app_id(values)
     method = values["framework"]
     targets = {}
     for platform in platforms_of(values):
-        target = {"bundle": values["bundle"], "build_method": method}
+        target = {"bundle": store_bundle(values, platform), "build_method": method, "locales": locales_of(values, platform)}
         if method == "flutter" and platform in COMMANDS:
             target["build_command"] = COMMANDS[platform][0]
         if platform == "android":
-            target["store_id"] = values["bundle"]
+            target["store_id"] = target["bundle"]
+        elif values.get("sku", PENDING) != PENDING:
+            target["sku"] = values["sku"]
         for key in ("default_language", "app_type", "price_type"):
             if values.get(key, PENDING) != PENDING and (platform == "android" or key == "default_language"):
                 target[key] = values[key]
@@ -614,7 +713,7 @@ def listing_files(values):
     result = {}
     for platform in platforms_of(values):
         root = f"{LISTING_DIR}/{platform}"
-        for locale in DEFAULT_LOCALES:
+        for locale in locales_of(values, platform):
             for name, _ in LISTING_FIELDS[family(platform)]:
                 result[f"{root}/{locale}/{name}.txt"] = ""
         if platform != "android":

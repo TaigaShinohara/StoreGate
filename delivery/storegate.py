@@ -122,13 +122,13 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations sku")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
         if target["build_method"] not in {"flutter", "xcode", "gradle", "ci"}:
             raise ValueError("ビルド方式を確認してください。")
-        for name in ("store_id", "provider", "auth_env", "team_id", "issuer_id", "transporter_key_id"):
+        for name in ("store_id", "provider", "auth_env", "team_id", "issuer_id", "transporter_key_id", "sku"):
             if target.get(name):
                 token(target[name])
         for name, allowed in (("default_language", {"ja", "en-US", "other"}), ("app_type", {"app", "game"}),
