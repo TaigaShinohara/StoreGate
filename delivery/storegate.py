@@ -1168,6 +1168,25 @@ PLAY_SIGNIN_STEPS = (
 PLAY_SIGNIN_SOURCE = "https://support.google.com/googleplay/android-developer/answer/15748846"
 
 
+PLAY_CONTACT_SOURCE = "https://developers.google.com/android-publisher/api-ref/rest/v3/edits.details"
+PLAY_SAFETY_SOURCE = "https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety"
+
+
+def play_contact():
+    """The contact details for the Play listing, from the environment only, and a `skipped` entry per missing one.
+    The values are never returned to the caller's output, stored or logged."""
+    from stores import PLAY_CONTACT_ENV, StoreError, play_contact_from_env
+    try:
+        contact = play_contact_from_env()
+    except StoreError as error:
+        return {}, [skipped("play_contact", str(error))]
+    names = {"contactEmail": "play_contact_email", "contactPhone": "play_contact_phone",
+             "contactWebsite": "play_contact_website"}
+    return contact, [skipped(names[field], f"{variable} が渡されていないため、Playの値はそのままです。"
+                             "認証ランナーから渡すか、Play ConsoleのStore settingsで入力してください。")
+                     for field, variable in PLAY_CONTACT_ENV.items() if field not in contact]
+
+
 def review_access(release, target):
     """Whether review needs a sign-in, from the declaration asked in `start`: True, False, or None while undecided."""
     answer = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}.get("app_access")
@@ -1956,6 +1975,9 @@ def parse():
     commands.add_parser("test-status", help="対象版のテストの記録を表示する").add_argument("id")
     commands.add_parser("review-contact", help="審査連絡先を環境変数からAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("review-signin", help="審査用ログインの要否と審査用アカウントを環境変数からAppleの下書きへ保存する").add_argument("id")
+    safety = commands.add_parser("data-safety", help="Play ConsoleのCSV形式のData safety回答を検査し、--sendでPlayへ送る")
+    safety.add_argument("id")
+    safety.add_argument("--send", action="store_true", help="検査のあと Play へ送る（フォームの回答を置き換える）")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
@@ -2334,6 +2356,19 @@ def execute(folder, db, args, *, already_locked=False):
                         "steps": list(PLAY_SIGNIN_STEPS) if required else
                         ["Play Console の App content > App access で、すべての機能を制限なく使える旨を選ぶ。"]}
             return Apple(target).sync_review_signin(release, required, review_signin_from_env() if required else None)
+        if command == "data-safety":
+            from stores import PLAY_SAFETY_FILE, Google, play_safety_labels
+            if release["platform"] != "android":
+                raise ValueError("Google Playの対象版を選んでください。")
+            if not release.get("metadata"):
+                raise ValueError(NO_LISTING)
+            labels, counts = play_safety_labels(release["metadata"])
+            report = {"file": PLAY_SAFETY_FILE, **counts, "source": PLAY_SAFETY_SOURCE}
+            if not args.send:
+                return {"state": "checked", **report,
+                        "next": "--send を付けると Play のData safetyの回答をこのCSVで置き換えます。読み戻しはできません。"}
+            return {**Google(target).send_safety_labels(labels), **report,
+                    "next": "Play Console の App content > Data safety で内容と提出状態を確認してください。"}
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
@@ -2417,7 +2452,7 @@ def execute(folder, db, args, *, already_locked=False):
             elif result.returncode:
                 raise ValueError(f"再撮影の終了コードは {result.returncode} です。")
             return snapshot(db, profile, release)[0]
-        from stores import Apple, Google, play_listing
+        from stores import Apple, Google, play_listing, play_release_notes
         state, keys = snapshot(db, profile, release)
         android = release["platform"] == "android"
         if command == "draft" and android and (not target.get("play_staging") or release["track"] == "production"):
@@ -2425,7 +2460,9 @@ def execute(folder, db, args, *, already_locked=False):
             return {"state": "console_required", "console": state["console"], "images": state["images"],
                     "metadata": release["metadata"], "bundle": target["bundle"], "track": release["track"],
                     "version": release["version"], "build": release["build"],
-                    "listing": {locale: play_listing(release["metadata"], locale) for locale in target["locales"]}}
+                    "listing": {locale: play_listing(release["metadata"], locale) for locale in target["locales"]},
+                    "release_notes": {item["language"]: item["text"]
+                                      for item in play_release_notes(release["metadata"], target["locales"])}}
         adapter = Google(target) if android else Apple(target)
         if command == "upload-build":
             if release["platform"] == "android":
@@ -2491,9 +2528,13 @@ def execute(folder, db, args, *, already_locked=False):
                     if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
                         raise ValueError("Playが返した編集IDを確認できません。")
                     save_operation(db, release, "play-edit", edit_key, "open", {"edit": edit})
-                result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact)
+                contact, left = play_contact()
+                result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
                 save_operation(db, release, "play-edit", edit_key, "validated", {"edit": edit})
-                return result
+                if not result.get("release_notes"):
+                    left.append(skipped("release_notes", "各言語フォルダに release_notes.txt（500文字以内）がないため、"
+                                        "リリースノートは送っていません。"))
+                return {**result, **({"skipped": left} if left else {})}
             result = adapter.sync_draft(release, state["images"])
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})

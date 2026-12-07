@@ -10,11 +10,13 @@ PNG = b"\x89PNG\r\n\x1a\n"
 SLOTS = {
     "ios": {"screenshots/apple/ipad": "ipad", "screenshots/apple/iphone": "iphone",
             "screenshots/apple/iphone-medium": "iphone-medium"},
-    "android": {"screenshots/google-play/phone": "phone", "screenshots/google-play/feature": "feature",
+    "android": {"screenshots/google-play/phone": "phone", "screenshots/google-play/tablet-7": "tablet-7",
+                "screenshots/google-play/tablet-10": "tablet-10", "screenshots/google-play/feature": "feature",
                 "promo/google-play": "feature", "icon/google-play": "icon"},
     "macos": {"screenshots/apple/mac": "mac"},
 }
-PLAY_COUNTS = {"phone": (2, 8), "feature": (1, 1), "icon": (1, 1)}
+# Tablet slots are optional: they are sent only when the target's `slots` names a count for them.
+PLAY_COUNTS = {"phone": (2, 8), "tablet-7": (0, 8), "tablet-10": (0, 8), "feature": (1, 1), "icon": (1, 1)}
 MANIFEST = "07_submission/image-manifest.json"
 EMPTY_PACK = f"素材パックに掲載画像と {MANIFEST} を置いてください。"
 ORDER = re.compile(r"-(\d+)(?:-|$)")
@@ -111,6 +113,8 @@ def inspect_images(pack, platform, locales, default_locale, expected_slots):
                 short, long = sorted((width, height))
                 if short < 320 or long > 3840 or long * 10 > short * 23:
                     raise ValueError()
+            if slot in {"tablet-7", "tablet-10"} and not 1080 <= min(width, height) <= max(width, height) <= 7680:
+                raise ValueError()
         except (OSError, TypeError, ValueError):
             problems.append(f"画像の形式・寸法・順序・ハッシュを確認できません。{relative.name}")
             continue
