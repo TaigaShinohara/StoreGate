@@ -164,3 +164,7 @@ A rule not yet read from an official page is shown as unconfirmed with the page 
 3. Keep each field within its store limit (the limits in `scripts/metadata-audit.py`: Google Play name 30, short description 80, description 4000; Apple name 30, subtitle 30, keywords 100, promotional text 170, description 4000).
 4. Save the draft in the metadata folder and run `python3 scripts/metadata-audit.py <metadata-dir>` (`--platform google` for Google Play). Fix what it reports.
 5. Show the draft to the person and wait. It is not approved until they have read it. Only after their yes, type it into the store screen and read the saved result back; publishing needs the usual per-version approval.
+
+## Price and in-app products
+
+Run `play-script <ID>` for the Play app price and `product-script <ID>` for the products of either store. Ask for everything under `decide` at once, then show the person each Product ID and amount and wait for a yes before saving: an ID cannot be changed or reused. Read back the ID, type, price and state. Tax and bank details, agreements, activation and submission stay with the person.

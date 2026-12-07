@@ -1179,10 +1179,18 @@ class DeliveryTests(unittest.TestCase):
             adapter.sync_version_terms.assert_called_with(release, "2026 Fixture")
             adapter.sync_free_price.assert_called_with(release, "JPN")
             adapter.reset_mock()
-            left = sync_apple_terms(adapter, {"metadata": folder, "price": "JPY 400"})
-            self.assertEqual({"skipped"}, set(left))
+            adapter.sync_paid_price.return_value = {"state": "price_verified"}
+            paid = {"metadata": folder, "price": "JPY 400"}
+            self.assertEqual("price_verified", sync_apple_terms(adapter, paid)["price"])
+            adapter.sync_paid_price.assert_called_with(paid, "JPN")
+            adapter.sync_paid_price.side_effect = StoreError("公式画面で確認してください。")
+            left = sync_apple_terms(adapter, paid)
             self.assertEqual(["version_terms", "price"], [item["item"] for item in left["skipped"]])
             self.assertIn("公式画面", left["skipped"][1]["reason"])
+            Path(folder, "apple_declarations.json").unlink()
+            adapter.reset_mock()
+            self.assertIn("基準の国", sync_apple_terms(adapter, paid)["skipped"][1]["reason"])
+            adapter.sync_paid_price.assert_not_called()
             adapter.sync_free_price.assert_not_called()
             adapter.sync_version_terms.assert_not_called()
 

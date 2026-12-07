@@ -43,6 +43,14 @@ A draft is built only from the app's README, source and existing documents. It n
 
 `start` returns `owner_steps` and puts the same entries at the head of `procedures`: agreements, identity verification, the trader declaration and the Create app declarations. Free or paid (both stores) and in-app purchases are asked with the store basics; a paid app or a purchase adds the paid agreement, tax and bank details and the payments profile. Each entry names the official page and the day it was read, and states no waiting period the page did not. These steps stay with the person, and their completion is never recorded or assumed.
 
+## Ask the price and the products, and decide how they reach the store
+
+When the app is paid, `start` asks the base territory (Apple's three-letter ID) and the base price (`JPY 500`). When it has purchases, it asks the products as `ID type currency amount [period]`, and refuses an ID or period that a chosen store refuses. The price goes to the production release (`free` for a free app), the territory and products to the profile target, and empty display texts to `listing/products/<platform>/<id>/<locale>/`.
+
+- Apple app price: `draft` saves it through the API only while the app has no price schedule, and only when the amount is one of Apple's price points in that territory's currency. An existing price is never changed.
+- Google Play app price: a browser step, listed by `play-script <ID>`.
+- Products, both stores: browser steps from `product-script <ID>`. They are not written through an API, because a product ID cannot be changed or reused once saved and Apple's first product of each type is submitted with an app version. Show the ID to the person before typing it. Activation and submission need the person's approval.
+
 ## Ask the declarations once
 
 The answers the store questionnaires are built from are asked in `start`, in four rounds named "申告" after the listing round: whether data leaves the device, ads, the target age, whether anything on the age-rating list applies, user-posted content, generative AI, in-app account creation, whether review needs a sign-in, content rights and, for Apple, encryption. They are kept on the profile target as `declarations` (choices only, never text, an address or a credential), so every release starts with them answered in its checklist; an answer saved with a release wins. `resume` reports the unanswered ones on a production release (`intake_production`) even before the checklist was saved once.
