@@ -461,6 +461,81 @@ class Apple:
                     == "PREPARE_FOR_SUBMISSION"]
         return get_one(editable, "App Store Connectで編集可能なアプリ情報を一意に特定できません。")
 
+    def require_draft(self, release):
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        return remote
+
+    def sync_app_info(self, release, texts):
+        """Set the name, subtitle and privacy policy URL of each listing language on the editable app info and read
+        them back. `texts` is {locale: {name, subtitle, privacyPolicyUrl}}; a language Apple does not have yet is added."""
+        self.require_draft(release)
+        info = self.editable_app_info()
+        path = f"/v1/appInfos/{info['id']}/appInfoLocalizations"
+        kind = "appInfoLocalizations"
+        rows = {row["attributes"]["locale"]: row for row in self.client.elements(path)}
+        changed = []
+        for locale, fields in texts.items():
+            row = rows.get(locale)
+            if row is None:
+                if "name" not in fields:
+                    raise StoreError(f"{locale} のアプリ名の原稿(name.txt)を書いてください。新しい掲載言語には名前が必要です。")
+                self.client.request(f"/v1/{kind}", "POST", object_data(
+                    kind, attributes={"locale": locale, **fields}, relationships={"appInfo": ref("appInfos", info["id"])}))
+                changed.append(locale)
+                continue
+            patch = {key: value for key, value in fields.items() if row["attributes"].get(key) != value}
+            if patch:
+                self.client.request(f"/v1/{kind}/{row['id']}", "PATCH", object_data(kind, id=row["id"], attributes=patch))
+                changed.append(locale)
+        if not changed:
+            return {"state": "app_info_verified"}
+        actual = {row["attributes"]["locale"]: row["attributes"] for row in self.client.elements(path)}
+        if any(actual.get(locale, {}).get(key) != value for locale, fields in texts.items() for key, value in fields.items()):
+            raise StoreError("App Store Connectから読み戻したアプリ名・サブタイトル・プライバシーポリシーURLが一致しません。")
+        return {"state": "app_info_verified", "changed": sorted(changed)}
+
+    def sync_categories(self, release, primary, secondary=None):
+        """Set the primary (and secondary) category on the editable app info. The IDs are checked against the
+        categories Apple lists for this platform, so nothing is sent that the store does not offer."""
+        remote = self.require_draft(release)
+        offered = {row["id"] for row in self.client.elements(
+            "/v1/appCategories", {"filter[platforms]": remote["platform"], "exists[parent]": "false", "limit": 200})}
+        wanted = {"primaryCategory": primary, **({"secondaryCategory": secondary} if secondary else {})}
+        unknown = sorted(set(wanted.values()) - offered)
+        if unknown or primary == secondary:
+            raise StoreError("カテゴリのIDを確認してください。App Store Connectが示す一覧にないか、2つが同じです: "
+                             + ", ".join(unknown or [primary]))
+        info = self.editable_app_info()
+
+        def current():
+            found = {}
+            for name in wanted:
+                data = self.client.request(f"/v1/appInfos/{info['id']}/{name}")["data"]
+                found[name] = data["id"] if data else None
+            return found
+
+        if current() == wanted:
+            return {"state": "categories_verified"}
+        self.client.request(f"/v1/appInfos/{info['id']}", "PATCH", object_data(
+            "appInfos", id=info["id"], relationships={name: ref("appCategories", value) for name, value in wanted.items()}))
+        if current() != wanted:
+            raise StoreError("App Store Connectから読み戻したカテゴリが一致しません。")
+        return {"state": "categories_verified", "changed": sorted(wanted)}
+
+    def sync_content_rights(self, release, uses_third_party):
+        """Answer whether the app contains, shows or accesses third-party content, and read the answer back."""
+        self.require_draft(release)
+        wanted = "USES_THIRD_PARTY_CONTENT" if uses_third_party else "DOES_NOT_USE_THIRD_PARTY_CONTENT"
+        path, fields = f"/v1/apps/{self.app}", {"fields[apps]": "contentRightsDeclaration"}
+        if self.client.request(path, params=fields)["data"]["attributes"].get("contentRightsDeclaration") == wanted:
+            return {"state": "content_rights_verified"}
+        self.client.request(path, "PATCH", object_data("apps", id=self.app, attributes={"contentRightsDeclaration": wanted}))
+        if self.client.request(path, params=fields)["data"]["attributes"].get("contentRightsDeclaration") != wanted:
+            raise StoreError("App Store Connectから読み戻した第三者コンテンツの申告が一致しません。")
+        return {"state": "content_rights_verified", "changed": ["contentRightsDeclaration"]}
+
     def create_version(self, release):
         """Create the App Store version record when the app has none, with the release method set."""
         remote = self.status(release)

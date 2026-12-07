@@ -20,7 +20,7 @@ from builds import android_identity, build_host, file_identity, lock, packaged_p
 from jdk import JDK, resolve_jdk
 from storegate import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        pack_digest, privacy_corrections, record, record_rejection, review_stage, review_watch,
-                       save_config, snapshot, sync_apple_pack, sync_apple_review, sync_apple_terms)
+                       save_config, snapshot, sync_apple_info, sync_apple_pack, sync_apple_review, sync_apple_terms)
 from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
                     review_notes_from_pack, review_signin_from_env)
 
@@ -1289,6 +1289,113 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(result, {"review_contact": "review_contact_verified", "review_signin": "review_signin_saved"})
             for value in (*contact.values(), *signin.values()):
                 self.assertNotIn(value, json.dumps(result))
+
+    def apple_draft(self):
+        apple = Apple.__new__(Apple)
+        apple.app, apple.client = "123", Mock()
+        apple.status = Mock(return_value={"state": "PREPARE_FOR_SUBMISSION", "build": "108", "build_state": "VALID",
+                                          "version_id": "version", "platform": "IOS"})
+        apple.editable_app_info = Mock(return_value={"id": "info"})
+        return apple
+
+    def test_apple_app_info_sends_only_changed_names_adds_a_new_language_and_reads_back(self):
+        apple, release = self.apple_draft(), {"version": "1.0.12", "build": "108"}
+        texts = {"ja": {"name": "かんたんタイマー", "subtitle": "すぐ計れる", "privacyPolicyUrl": "https://example.com/privacy"},
+                 "en-US": {"name": "Simple Timer"}}
+        before = [{"id": "loc-ja", "attributes": {"locale": "ja", "name": "かんたんタイマー", "subtitle": "古い",
+                                                  "privacyPolicyUrl": "https://example.com/privacy"}}]
+        after = [{"id": "loc-ja", "attributes": {"locale": "ja", **texts["ja"]}},
+                 {"id": "loc-en", "attributes": {"locale": "en-US", "name": "Simple Timer"}}]
+        apple.client.elements.side_effect = [iter(before), iter(after), iter(after)]
+        self.assertEqual(apple.sync_app_info(release, texts), {"state": "app_info_verified", "changed": ["en-US", "ja"]})
+        patch_call, post_call = apple.client.request.call_args_list
+        self.assertEqual(patch_call.args, ("/v1/appInfoLocalizations/loc-ja", "PATCH", {"data": {
+            "type": "appInfoLocalizations", "id": "loc-ja", "attributes": {"subtitle": "すぐ計れる"}}}))
+        self.assertEqual(post_call.args[:2], ("/v1/appInfoLocalizations", "POST"))
+        self.assertEqual(post_call.args[2]["data"]["attributes"], {"locale": "en-US", "name": "Simple Timer"})
+        self.assertEqual(post_call.args[2]["data"]["relationships"], {"appInfo": {"data": {"type": "appInfos", "id": "info"}}})
+        apple.client.request.reset_mock()
+        self.assertEqual(apple.sync_app_info(release, texts), {"state": "app_info_verified"})
+        apple.client.request.assert_not_called()
+        apple.client.elements.side_effect = [iter(before)]
+        with self.assertRaisesRegex(StoreError, "name.txt"):
+            apple.sync_app_info(release, {"fr-FR": {"subtitle": "Rapide"}})
+        apple.status.return_value["state"] = "WAITING_FOR_REVIEW"
+        with self.assertRaisesRegex(StoreError, "下書き"):
+            apple.sync_app_info(release, texts)
+
+    def test_apple_categories_are_checked_against_the_stores_own_list_before_anything_is_sent(self):
+        apple, release = self.apple_draft(), {"version": "1.0.12", "build": "108"}
+        offered = [{"id": "PRODUCTIVITY"}, {"id": "UTILITIES"}]
+        apple.client.elements.side_effect = lambda *args, **kwargs: iter(offered)
+        with self.assertRaisesRegex(StoreError, "NOT_A_CATEGORY"):
+            apple.sync_categories(release, "NOT_A_CATEGORY")
+        with self.assertRaises(StoreError):
+            apple.sync_categories(release, "UTILITIES", "UTILITIES")
+        apple.client.request.assert_not_called()
+        self.assertEqual(apple.client.elements.call_args.args[1]["filter[platforms]"], "IOS")
+        apple.client.request.side_effect = [{"data": None}, {"data": {"id": "GAMES"}}, {},
+                                            {"data": {"id": "PRODUCTIVITY"}}, {"data": {"id": "UTILITIES"}}]
+        self.assertEqual(apple.sync_categories(release, "PRODUCTIVITY", "UTILITIES"),
+                         {"state": "categories_verified", "changed": ["primaryCategory", "secondaryCategory"]})
+        self.assertEqual(apple.client.request.call_args_list[2].args, ("/v1/appInfos/info", "PATCH", {"data": {
+            "type": "appInfos", "id": "info", "relationships": {
+                "primaryCategory": {"data": {"type": "appCategories", "id": "PRODUCTIVITY"}},
+                "secondaryCategory": {"data": {"type": "appCategories", "id": "UTILITIES"}}}}}))
+        apple.client.request.reset_mock()
+        apple.client.request.side_effect = [{"data": {"id": "PRODUCTIVITY"}}]
+        self.assertEqual(apple.sync_categories(release, "PRODUCTIVITY"), {"state": "categories_verified"})
+        self.assertEqual(apple.client.request.call_count, 1)
+
+    def test_apple_content_rights_answer_is_written_once_and_read_back(self):
+        apple, release = self.apple_draft(), {"version": "1.0.12", "build": "108"}
+        answer = lambda value: {"data": {"attributes": {"contentRightsDeclaration": value}}}
+        apple.client.request.side_effect = [answer(None), {}, answer("DOES_NOT_USE_THIRD_PARTY_CONTENT")]
+        self.assertEqual(apple.sync_content_rights(release, False),
+                         {"state": "content_rights_verified", "changed": ["contentRightsDeclaration"]})
+        self.assertEqual(apple.client.request.call_args_list[1].args, ("/v1/apps/123", "PATCH", {"data": {
+            "type": "apps", "id": "123", "attributes": {"contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}}}))
+        apple.client.request.side_effect = [answer("USES_THIRD_PARTY_CONTENT")]
+        self.assertEqual(apple.sync_content_rights(release, True), {"state": "content_rights_verified"})
+        apple.client.request.side_effect = [answer(None), {}, answer(None)]
+        with self.assertRaisesRegex(StoreError, "一致しません"):
+            apple.sync_content_rights(release, True)
+
+    def test_draft_saves_app_info_categories_rights_and_copyright_or_names_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            release, adapter = {"metadata": folder, "publication": "manual", "price": "free"}, Mock()
+            for name in ("sync_app_info", "sync_categories", "sync_content_rights", "sync_version_terms", "sync_free_price"):
+                getattr(adapter, name).return_value = {"state": name}
+            target = {"locales": ["ja", "en-US"]}
+            with patch("storegate.checklist", return_value={"fields": [{"key": "rights", "value": "pending"}]}):
+                left = sync_apple_info(adapter, release, target)
+            self.assertEqual(["app_info", "categories", "content_rights"], [item["item"] for item in left["skipped"]])
+            self.assertIn("ja/name.txt", left["skipped"][0]["reason"])
+            adapter.assert_not_called()
+            self.assertEqual(3, len(sync_apple_info(adapter, {}, target)["skipped"]))
+            self.assertIn("copyright", [item["item"] for item in sync_apple_terms(adapter, release, target)["skipped"]])
+            adapter.sync_version_terms.assert_called_with(release, None)
+
+            Path(folder, "ja").mkdir()
+            Path(folder, "ja", "name.txt").write_text("かんたんタイマー\n")
+            Path(folder, "ja", "subtitle.txt").write_text("")
+            Path(folder, "ja", "privacy_url.txt").write_text("https://example.com/privacy")
+            target.update(categories=["PRODUCTIVITY", "UTILITIES"], copyright_holder="Example Inc.")
+            with patch("storegate.checklist", return_value={"fields": [{"key": "rights", "value": "licensed"}]}):
+                result = sync_apple_info(adapter, release, target)
+            self.assertEqual({key: result[key] for key in ("app_info", "categories", "content_rights")},
+                             {"app_info": "sync_app_info", "categories": "sync_categories", "content_rights": "sync_content_rights"})
+            adapter.sync_app_info.assert_called_once_with(release, {"ja": {
+                "name": "かんたんタイマー", "privacyPolicyUrl": "https://example.com/privacy"}})
+            adapter.sync_categories.assert_called_once_with(release, "PRODUCTIVITY", "UTILITIES")
+            adapter.sync_content_rights.assert_called_once_with(release, True)
+            self.assertIn("ja/subtitle.txt", result["skipped"][0]["reason"])
+            self.assertNotIn("skipped", sync_apple_terms(adapter, release, target))
+            self.assertRegex(adapter.sync_version_terms.call_args.args[1], r"^20[0-9]{2} Example Inc\.$")
+            Path(folder, "apple_declarations.json").write_text(json.dumps({
+                "ageRating": {"gambling": False}, "usesNonExemptEncryption": False, "copyright": "2024 Written By Hand"}))
+            sync_apple_terms(adapter, release, target)
+            self.assertEqual(adapter.sync_version_terms.call_args.args[1], "2024 Written By Hand")
 
     def test_google_status_is_scoped_to_track_and_build(self):
         google = Google.__new__(Google)

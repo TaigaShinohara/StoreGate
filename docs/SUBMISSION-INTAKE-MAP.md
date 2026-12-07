@@ -58,7 +58,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | `start` が作る版の設定に `metadata` と `pack` がない | そのとおりだった。7 章の 1 で対応済み | `delivery/start.py` の `files` |
 | `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおりだった。7 章の 1 で、設定しなかった項目と理由を `skipped` で返すようにした | `delivery/storegate.py` |
 | 審査用ログイン情報の保存先も反映処理もない | そのとおりだった。2026-12-07 に対応（7 章の 3）。値は保存せず、環境変数から Apple へ反映する | `delivery/stores.py`、出典 AA |
-| Apple の反映はアプリ名・サブタイトル・プライバシーURL・カテゴリを送らない | そのとおり。`sync_draft` が送るのは説明、キーワード、サポートURL、マーケティングURL、プロモーション文、新機能だけ | `delivery/stores.py` の `sync_draft` |
+| Apple の反映はアプリ名・サブタイトル・プライバシーURL・カテゴリを送らない | そのとおりだった。2026-12-07 に対応（7 章の 5）。`draft` がアプリ情報として送る | `delivery/stores.py` の `sync_draft` |
 | 有料の価格は設定しない | そのとおり。無料だけ設定し、有料は公式画面へ案内する | `delivery/stores.py` の `sync_free_price` |
 | 日本語だけのアプリ名を `start` が拒否する | そのとおりだった。2026-12-07 に対応（7 章の 4）。内部の ID は名前か Bundle ID の末尾から作る | `delivery/start.py` の `slug` と `clean` |
 | Bundle ID は全ストア共通の1つ | そのとおりだった。2026-12-07 に対応（7 章の 4）。両方のストアを選ぶと Android のパッケージ名を別に聞く | `delivery/start.py` の `files` |
@@ -92,7 +92,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
 | Apple: Platforms | 必須 | 対象ストア | P | ブラウザ（API にアプリ作成はない） | 可 | 済 | A3, AA |
-| Apple: Name（2〜30 文字、言語ごと） | 必須 | ストアに出すアプリ名（言語ごと） | M | 作成時はブラウザ。以後は API（`AppInfoLocalization.name`） | 可 | 一部（日本語の名前も受け付ける。反映は 5 で扱う） | A2, A3, AA |
+| Apple: Name（2〜30 文字、言語ごと） | 必須 | ストアに出すアプリ名（言語ごと） | M | 作成時はブラウザ。以後は API（`AppInfoLocalization.name`） | 可 | 済（`name.txt` を `draft` が反映する。新しい言語も追加する） | A2, A3, AA |
 | Apple: Primary Language | 必須。いつでも変更できる | 既定の言語 | P | ブラウザ。以後は API（`primaryLocale`） | 可 | 済（`locales` の先頭に入る。「いつでも変更できる」と案内する） | A2, AA |
 | Apple: Bundle ID | 必須。ビルドのアップロード後は変更できない | Bundle ID（ストアごとに分けるか） | P | ブラウザ | 可 | 済（Android のパッケージ名を別に持てる） | A2, A3 |
 | Apple: SKU | 必須。追加後は変更できない。顧客には見えない | SKU（既定値を提案） | P | ブラウザ | 不可 | 済（`sku` を聞き、形式を検査し、確認表に出す。入力はブラウザ） | A2, A3 |
@@ -111,16 +111,16 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
 | 掲載する言語 | Apple は言語ごとに原稿が要る。Play は翻訳の追加は任意 | 掲載する言語（複数可） | P（`locales`） | API | 可（アプリの対応言語から） | 済（`locales` を聞く。原稿フォルダも言語ごとに作る） | A1, G10 |
-| Apple: Subtitle（30 文字） | 記載なし | 掲載文の書き手（下書きに含める） | M | API（`subtitle`） | 可（下書き） | 一部（監査はするが反映しない） | A2, AA |
+| Apple: Subtitle（30 文字） | 記載なし | 掲載文の書き手（下書きに含める） | M | API（`subtitle`） | 可（下書き） | 済（`subtitle.txt` を反映） | A2, AA |
 | Apple: Description（4000 文字） | 必須 | 同上 | M | API | 可（下書き） | 済 | A1, AA |
 | Apple: Keywords（100 バイト） | 必須 | 同上 | M | API | 可（下書き） | 済 | A1, AA |
 | Apple: Promotional Text（170 文字） | 記載なし | 同上 | M | API | 可（下書き） | 済 | A1, AA |
 | Apple: What's New（4000 文字） | 条件付き（2 回目以降の版で必須） | 同上 | M | API | 可（変更履歴から） | 済 | A1, AA |
 | Apple: Support URL | 必須。実際の連絡先に至るURL | ページの置き場所 | M | API | 不可 | 一部（置き場所は聞く。URL を M に書く段取りが `start` の成果物にない） | A1, AA |
 | Apple: Marketing URL | 記載なし | 聞かない（任意） | M | API | 不可 | 済 | A1, AA |
-| Apple: Privacy Policy URL | 必須（iOS と macOS） | ページの置き場所 | M | API（`privacyPolicyUrl`） | 不可 | 一部（監査はするが反映しない） | A2, A5, AA |
-| Apple: Category（Primary、Secondary） | 記載なし（必須かは未確認） | カテゴリ（候補から選ぶ） | P | API（`primaryCategory` ほか） | 一部可（提案） | 未 | A2, AA |
-| Apple: Copyright | 必須。取得年と権利者名 | 権利者名（年は自動） | M | API（`copyright`） | 一部可（LICENSE から） | 一部（`apple_declarations.json` に手で書けば反映。聞いていない） | A1, AA |
+| Apple: Privacy Policy URL | 必須（iOS と macOS） | ページの置き場所 | M | API（`privacyPolicyUrl`） | 不可 | 済（`privacy_url.txt` を反映） | A2, A5, AA |
+| Apple: Category（Primary、Secondary） | 記載なし（必須かは未確認） | カテゴリ（候補から選ぶ） | P | API（`primaryCategory` ほか） | 一部可（提案） | 済（`start` で ID を聞き、Apple が返す一覧と照合して反映。サブカテゴリは未対応） | A2, AA |
+| Apple: Copyright | 必須。取得年と権利者名 | 権利者名（年は自動） | M | API（`copyright`） | 一部可（LICENSE から） | 済（権利者名を `start` で聞き、年を付けて反映。`apple_declarations.json` が優先） | A1, AA |
 | Apple: Screenshots | 必須 | 対応端末（枚数の計画） | 素材パック | API | 不可（撮影が要る） | 済（照合と反映） | A1 |
 | Apple: App Preview | 任意（最大 3 件） | 聞かない | 素材パック | API | 不可 | 未 | A1 |
 | Apple: License Agreement（独自の EULA） | 任意。設定しなければ標準が適用 | 独自の利用規約を使うか | D。本文は M | ブラウザ | 不可 | 未 | A2, A16 |
@@ -149,7 +149,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Apple: 年齢質問の Advertising | 年齢質問票の一部 | 上と共用 | D | API | 可 | 一部 | A8, AA |
 | Play: 広告 ID（Android 13 以上を対象にするなら `AD_ID` 権限の宣言） | 条件付き。Play Console に入力欄はない | 聞かない | ビルド | ビルド | 可（マニフェスト） | 済（ソース監査） | G19 |
 | Apple: 輸出コンプライアンス（暗号化の使用） | 条件付き（暗号化を使う場合）。書類が要るかは質問への回答で決まる | 独自または標準外の暗号を使うか | D | API（`usesNonExemptEncryption`。免除の回答だけ自動化） | 可（暗号ライブラリの有無） | 一部（`encryption` と `apple_declarations.json` の二重入力） | A9, AA |
-| Apple: Content Rights（第三者のコンテンツ） | 記載なし（詳細は未確認） | 第三者のコンテンツを含むか。含むなら権利があるか | D | API（`contentRightsDeclaration`） | 不可 | 一部（`rights` を聞くが反映しない） | A2, AA |
+| Apple: Content Rights（第三者のコンテンツ） | 記載なし（詳細は未確認） | 第三者のコンテンツを含むか。含むなら権利があるか | D | API（`contentRightsDeclaration`） | 不可 | 済（`rights` の回答から反映） | A2, AA |
 | アカウント削除（Apple: アプリ内から削除を始められること。Play: アプリ内の導線と Web の削除依頼リンク） | 条件付き（アプリ内でアカウントを作れる場合）。Play は Data safety の Data deletion の質問が全員に出る | アプリ内でアカウントを作れるか。作れるなら削除の導線と削除用 URL はあるか | D。URL は M | ビルド（導線）、ブラウザか API（Play の URL） | 可（認証の実装の有無） | 未 | A15, G3 |
 | Play: Permissions declaration form（SMS、通話履歴などの高リスクの権限。動画での説明が必須） | 条件付き | 聞かない（マニフェストから検出して、該当時だけ聞く） | D。動画の URL は M | ブラウザ | 可（マニフェスト） | 一部（ソース監査で権限は見る。申告の準備はない） | G6 |
 | Play: バックグラウンド位置情報、フォアグラウンドサービスの種類などの個別の申告 | 未確認（該当ページは未読） | 同上 | D | ブラウザ | 可 | 未 | 未確認 |
@@ -304,6 +304,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。アプリ名は日本語だけでも受け付けます（30 文字まで。App Store を選ぶと 2 文字以上）。内部の ID は、名前に英数字があればそこから、なければ Bundle ID の末尾から作り、確認表に出します。両方のストアを選ぶと、Android のパッケージ名を別に聞きます（同じなら `same`）。分けた場合、上の欄は Apple の規則だけで検査します。Apple を選ぶと SKU を聞きます（英数字・ハイフン・ピリオド・アンダースコア、先頭は英数字）。掲載する言語を聞き、既定の言語を先頭にして `locales` に入れ、原稿フォルダも言語ごとに作ります。Google Play の日本語は `ja-JP` として登録します（出典 G10）。既定の言語は、App Store Connect ではいつでも変更できると案内します。Apple の規則 4 件（名前の長さ、SKU、Bundle ID の変更、既定の言語）は A2 を原文で読み直し、`data/store-id-rules.json` に確認済みとして記録しました。
    - 残り: 内部の ID を自分で指定する質問はありません。言語コードの対応表は日本語と英語（米国）だけで、ほかの言語は書いたコードをそのまま両ストアに使います（ストアでコードが違う言語は、登録後にプロファイルの `locales` を直します）。Apple のロケールコードの一覧は公式ヘルプに載っておらず、API が受け取る `ja` と `en-US` を使っています。SKU の既定値の提案と、アプリの対応言語からの推定はまだありません。Play の既定の言語を後から変更できるかは未確認のままです。SKU と名前をストアへ入力するのはブラウザ操作です。
 5. **Apple の反映に、足りない項目を足す。** アプリ名、サブタイトル、プライバシーポリシー URL、カテゴリ、著作権表示、第三者コンテンツの申告。どれも API に項目があり、今は送っていません。
+   - 対応済み（2026-12-07）。本番の `draft` が、言語ごとの `name.txt`、`subtitle.txt`、`privacy_url.txt` をアプリ情報（`AppInfoLocalization`）へ送り、読み戻します。Apple 側にまだない掲載言語は追加します（名前が要ります）。カテゴリは `start` の最後の回「App Storeのカテゴリと著作権表示」で ID を聞き（主・副の 2 つまで）、反映するときに `/v1/appCategories` が返す一覧と照合してから送ります。第三者コンテンツの申告は、申告の `rights` から決めます（自作・該当なしは使わない、第三者の許諾ありは使う）。著作権表示は、聞いた権利者名に反映時の年を付けます。`apple_declarations.json` の `copyright` があればそちらが優先です。送らなかった項目は `skipped` に理由つきで出ます。属性とエンドポイントは出典 AA を 2026-12-07 に読んで確認しました。
+   - 残り: カテゴリの ID の一覧は API のリファレンスに載っておらず、質問の時点では形式だけ検査します（一覧との照合は反映のとき）。README からのカテゴリの提案、サブカテゴリ（ゲームとステッカー）、tvOS のプライバシーポリシー本文、`privacyChoicesUrl` は扱っていません。既定の言語（`primaryLocale`）の変更は送りません。実際の App Store Connect への送信は試しておらず、検証はモックです。
 6. **Play の反映に、足りない項目を足す。** 連絡先（メール、電話、サイト）、リリースノート、タブレットなどのスクリーンショット枠。Data safety は API の形式を確かめてから、API か CSV の取り込みかを決める。
 7. **API がない Play の申告を、D からブラウザ入力の台本にする。** レーティング質問票、対象年齢、広告、ログイン情報、カテゴリ、配信国、アカウント削除の URL。画面ごとに D のどの回答を入れるかを `docs/BROWSER-PROCEDURES.md` に書き、入力後に読み戻す。
 8. **本人だけが行う手続きを、最初に一覧で見せる。** 契約、税、口座、支払いプロファイル、本人確認、DSA のトレーダー申告、Play の宣言への同意。有料か課金ありと答えた時点で、必要なものと所要の目安（確認できた範囲）を出す。

@@ -44,7 +44,8 @@ class StartTests(unittest.TestCase):
                   "price_type": "free", "apple_account": "have", "play_account": "personal", "mac": "no",
                   "pages_place": "github_pages", "pages_connect": "later", "pages_status": "planned", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
-                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt"}
+                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt",
+                  "apple_category": "PRODUCTIVITY", "copyright_holder": "Example Inc."}
         return self.start({**values, **extra})
 
     def basics_draft(self, platforms):
@@ -119,6 +120,25 @@ class StartTests(unittest.TestCase):
         question = next(q for q in ROUNDS_BY_KEY["default_language"]["hint"].split("。") if "Google Play" in q)
         self.assertIn("未確認", question)
 
+    def test_the_apple_category_and_copyright_holder_are_asked_last_and_saved_for_apple_only(self):
+        report = self.answer_all(apple_category="pending", copyright_holder="pending")
+        self.assertEqual("ready", report["state"])
+        for bad in ("produc-tivity", "A1,B2,C3", "UTILITIES,UTILITIES", "9GAMES"):
+            with self.assertRaises(ValueError):
+                self.start({"apple_category": bad})
+        with self.assertRaises(ValueError):
+            self.start({"copyright_holder": "owner@example.com"})
+        self.answer_all(apple_category="productivity, utilities", copyright_holder="Example Inc.")
+        folder = Path(self.start(finish=True)["folder"])
+        targets = json.loads((folder / "profile.json").read_text())["targets"]
+        self.assertEqual((["PRODUCTIVITY", "UTILITIES"], "Example Inc."),
+                         (targets["ios"]["categories"], targets["ios"]["copyright_holder"]))
+        self.assertFalse({"categories", "copyright_holder"} & set(targets["android"]))
+        self.assertEqual("registered", self.start(register=True)["state"])
+        self.basics_draft_reset("android")
+        self.assertFalse(any(FIELD["key"] in ("apple_category", "copyright_holder") and __import__("start").applies(
+            FIELD, {"platforms": "android"}) for FIELD in ROUNDS_BY_KEY.values()))
+
     def test_questions_for_one_store_are_not_asked_for_the_other(self):
         report = self.basics_draft("ios")
         self.assertEqual(["default_language", "locales", "sku"], [q["key"] for q in report["round"]["questions"]])
@@ -166,7 +186,7 @@ class StartTests(unittest.TestCase):
         self.start(finish=True)
         written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
         self.assertEqual(("en-US", "game", "paid"), tuple(written["targets"]["android"][k] for k in ("default_language", "app_type", "price_type")))
-        self.assertEqual({"bundle", "build_method", "build_command", "default_language", "locales", "sku"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations"})
+        self.assertEqual({"bundle", "build_method", "build_command", "default_language", "locales", "sku", "categories", "copyright_holder"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations"})
         self.assertEqual("registered", self.start(register=True)["state"])
 
     def test_a_basics_answer_outside_the_choices_is_refused(self):
