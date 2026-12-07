@@ -32,7 +32,7 @@ class PagesTests(unittest.TestCase):
     def early(self, **extra):
         self.start({"platforms": "android", "app_source": "new", "name": "Simple Timer"})
         self.start({"bundle": "dev.storegatetest.simpletimer"})
-        self.start({"default_language": "ja", "app_type": "app", "price_type": "free"})
+        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free"})
         return self.start({"bundle_confirm": "yes", "framework": "flutter", "repo": str(self.repo), **extra})
 
     def test_the_place_is_asked_right_after_the_app_folder_and_before_the_version(self):

@@ -10,6 +10,8 @@ import start as guide
 from intake import checklist
 from storegate import apple_answers, database, execute, fetch, save_config, snapshot
 
+ROUNDS_BY_KEY = __import__("start").FIELDS
+
 
 class StartTests(unittest.TestCase):
     def setUp(self):
@@ -38,7 +40,7 @@ class StartTests(unittest.TestCase):
     def answer_all(self, **extra):
         values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
-                  "version": "1.0.0", "build": "1", "default_language": "ja", "app_type": "app",
+                  "version": "1.0.0", "build": "1", "default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app",
                   "price_type": "free", "apple_account": "have", "play_account": "personal", "mac": "no",
                   "pages_place": "github_pages", "pages_connect": "later", "pages_status": "planned", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
@@ -52,21 +54,80 @@ class StartTests(unittest.TestCase):
     def test_the_store_basics_are_asked_right_after_the_id(self):
         report = self.basics_draft("android")
         self.assertEqual("basics", report["round"]["key"])
-        self.assertEqual(["default_language", "app_type", "price_type"], [q["key"] for q in report["round"]["questions"]])
+        self.assertEqual(["default_language", "locales", "app_type", "price_type"], [q["key"] for q in report["round"]["questions"]])
         self.assertNotIn("confirmation", report)
         free = [q for q in report["round"]["questions"] if q["key"] == "price_type"][0]
         self.assertIn("有料に変更できません", free["hint"])
         self.assertEqual(["free", "paid", "pending"], [o["value"] for o in free["options"]])
 
+    def test_a_japanese_name_is_accepted_and_the_internal_id_comes_from_the_bundle(self):
+        self.start({"platforms": "android,ios", "app_source": "new", "name": "かんたんタイマー"})
+        with self.assertRaises(ValueError):
+            self.start({"name": "あ"})
+        with self.assertRaises(ValueError):
+            self.start({"name": "あ" * 31})
+        report = self.answer_all(name="かんたんタイマー")
+        rows = {row["key"]: row for row in report["confirmation"]}
+        self.assertEqual(("かんたんタイマー", "simpletimer"), (rows["name"]["value"], rows["app_id"]["value"]))
+        self.assertIn("変更できます", rows["name"]["note"])
+        folder = Path(self.start(finish=True)["folder"])
+        self.assertEqual("simpletimer", folder.name)
+        profile = json.loads((folder / "profile.json").read_text())
+        self.assertEqual(("simpletimer", "かんたんタイマー"), (profile["id"], profile["name"]))
+        self.assertEqual("registered", self.start(register=True)["state"])
+
+    def test_each_store_can_have_its_own_id_and_the_sku_is_asked_for_apple(self):
+        self.start({"platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
+        with self.assertRaises(ValueError) as refused:
+            self.start({"bundle": "dev.storegatetest.simple-timer"})
+        self.assertIn("package_name", str(refused.exception))
+        report = self.start({"bundle": "dev.storegatetest.simple-timer", "package_name": "dev.storegatetest.simple_timer"})
+        self.assertEqual("basics", report["round"]["key"])
+        with self.assertRaises(ValueError):
+            self.start({"package_name": "dev.storegatetest.simple-timer"})
+        for bad in ("-timer", "timer app", "タイマー"):
+            with self.assertRaises(ValueError):
+                self.start({"sku": bad})
+        report = self.answer_all(bundle="dev.storegatetest.simple-timer", package_name="dev.storegatetest.simple_timer",
+                                 sku="SIMPLE_TIMER.2026", locales="en-US, ja , fr-FR", default_language="ja")
+        self.assertEqual("ready", report["state"])
+        rows = {row["key"]: row for row in report["confirmation"]}
+        self.assertEqual(("dev.storegatetest.simple-timer", "dev.storegatetest.simple_timer", "SIMPLE_TIMER.2026"),
+                         (rows["bundle"]["value"], rows["package_name"]["value"], rows["sku"]["value"]))
+        self.assertEqual(("fixed", "fixed", "unverified"), tuple(rows[key]["change"] for key in ("bundle", "sku", "default_language")))
+        self.assertIn("アップロードした後", rows["bundle"]["note"])
+        self.assertEqual("App Store ja、en-US、fr-FR / Google Play ja-JP、en-US、fr-FR", rows["locales"]["value"])
+        folder = Path(self.start(finish=True)["folder"])
+        targets = json.loads((folder / "profile.json").read_text())["targets"]
+        self.assertEqual(("dev.storegatetest.simple-timer", "SIMPLE_TIMER.2026", ["ja", "en-US", "fr-FR"]),
+                         (targets["ios"]["bundle"], targets["ios"]["sku"], targets["ios"]["locales"]))
+        self.assertEqual(("dev.storegatetest.simple_timer", "dev.storegatetest.simple_timer", ["ja-JP", "en-US", "fr-FR"]),
+                         (targets["android"]["bundle"], targets["android"]["store_id"], targets["android"]["locales"]))
+        self.assertNotIn("sku", targets["android"])
+        for path in ("listing/ios/en-US/name.txt", "listing/ios/fr-FR/description.txt", "listing/android/ja-JP/name.txt",
+                     "listing/android/en-US/full_description.txt"):
+            self.assertTrue((folder / path).is_file(), path)
+        self.assertEqual("registered", self.start(register=True)["state"])
+
+    def test_apple_alone_can_change_the_primary_language_and_play_stays_unverified(self):
+        self.basics_draft("ios")
+        report = self.start({"default_language": "en-US", "locales": "pending", "sku": "pending"})
+        rows = {row["key"]: row for row in report["confirmation"]}
+        self.assertEqual(("changeable", "App Store en-US", "未定"),
+                         (rows["default_language"]["change"], rows["locales"]["value"], rows["sku"]["value"]))
+        self.assertTrue(rows["sku"]["source_url"].startswith("https://developer.apple.com/"))
+        question = next(q for q in ROUNDS_BY_KEY["default_language"]["hint"].split("。") if "Google Play" in q)
+        self.assertIn("未確認", question)
+
     def test_questions_for_one_store_are_not_asked_for_the_other(self):
         report = self.basics_draft("ios")
-        self.assertEqual(["default_language"], [q["key"] for q in report["round"]["questions"]])
-        self.start({"default_language": "ja", "bundle_confirm": "yes", "framework": "xcode", "repo": str(self.repo),
+        self.assertEqual(["default_language", "locales", "sku"], [q["key"] for q in report["round"]["questions"]])
+        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "bundle_confirm": "yes", "framework": "xcode", "repo": str(self.repo),
                     "pages_place": "later", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later", "version": "1.0.0", "build": "1"})
         report = self.start()
         self.assertEqual(["apple_account", "mac"], [q["key"] for q in report["round"]["questions"]])
         self.basics_draft_reset("android")
-        self.start({"default_language": "ja", "app_type": "app", "price_type": "free", "bundle_confirm": "yes",
+        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "bundle_confirm": "yes",
                     "framework": "gradle", "repo": str(self.repo), "pages_place": "later", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later", "version": "1.0.0", "build": "1"})
         self.assertEqual(["play_account"], [q["key"] for q in self.start()["round"]["questions"]])
 
@@ -76,10 +137,12 @@ class StartTests(unittest.TestCase):
 
     def test_the_confirmation_table_lists_the_values_that_cannot_change_with_their_sources(self):
         self.basics_draft("android")
-        report = self.start({"default_language": "ja", "app_type": "app", "price_type": "free"})
+        report = self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free"})
         self.assertEqual("identity", report["round"]["key"])
         rows = {row["key"]: row for row in report["confirmation"]}
-        self.assertEqual(["name", "bundle", "default_language", "app_type", "price_type"], list(rows))
+        self.assertEqual(["name", "app_id", "bundle", "default_language", "locales", "app_type", "price_type"], list(rows))
+        self.assertEqual(("simple-timer", ""), (rows["app_id"]["value"], rows.pop("app_id")["source_url"]))
+        self.assertEqual("Google Play ja-JP", rows["locales"]["value"])
         self.assertEqual("Simple Timer", rows["name"]["value"])
         self.assertEqual("日本語", rows["default_language"]["value"])
         self.assertEqual("無料", rows["price_type"]["value"])
@@ -103,7 +166,7 @@ class StartTests(unittest.TestCase):
         self.start(finish=True)
         written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
         self.assertEqual(("en-US", "game", "paid"), tuple(written["targets"]["android"][k] for k in ("default_language", "app_type", "price_type")))
-        self.assertEqual({"bundle", "build_method", "build_command", "default_language"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations"})
+        self.assertEqual({"bundle", "build_method", "build_command", "default_language", "locales", "sku"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations"})
         self.assertEqual("registered", self.start(register=True)["state"])
 
     def test_a_basics_answer_outside_the_choices_is_refused(self):
@@ -267,7 +330,7 @@ class StartTests(unittest.TestCase):
             self.assertEqual((f"listing/{release['platform']}", "pack"), (release["metadata"], release["pack"]))
         self.assertEqual("", (folder / "listing/ios/ja/description.txt").read_text())
         self.assertEqual("", (folder / "listing/ios/review_information/notes.txt").read_text())
-        self.assertTrue((folder / "listing/android/ja/short_description.txt").is_file())
+        self.assertTrue((folder / "listing/android/ja-JP/short_description.txt").is_file())
         self.assertFalse((folder / "listing/android/review_information").exists())
         self.assertFalse((folder / "listing/ios/apple_declarations.json").exists())
         self.assertIn("listing/ios/ja/name.txt", result["listing"]["created"])

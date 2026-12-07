@@ -62,11 +62,16 @@ class IdRulesTests(unittest.TestCase):
         self.assertEqual({"android"}, {row["family"] for row in idrules.id_rules(["android"])})
 
     def test_unverified_rules_state_no_format_and_say_where_to_look(self):
-        rows = {row["id"]: row for row in idrules.id_rules(["ios"])}
-        self.assertEqual("unverified", rows["APPLE-SKU-FORMAT"]["state"])
-        self.assertIn("公式ページで確認", rows["APPLE-SKU-FORMAT"]["message"])
-        self.assertTrue(rows["APPLE-SKU-FORMAT"]["source_url"].startswith("https://"))
-        self.assertTrue(rows["APPLE-BUNDLE-ID-CHANGE"]["irreversible"])
+        rows = {row["id"]: row for row in idrules.id_rules(["ios", "android"], today=date(2026, 12, 7))}
+        open_rule = rows["GOOGLE-PLAY-DEFAULT-LANGUAGE-CHANGE"]
+        self.assertEqual("unverified", open_rule["state"])
+        self.assertIn("公式ページで確認", open_rule["message"])
+        self.assertTrue(open_rule["source_url"].startswith("https://"))
+        for rule in ("APPLE-SKU-FORMAT", "APPLE-BUNDLE-ID-CHANGE", "APPLE-APP-NAME-LENGTH", "APPLE-PRIMARY-LANGUAGE-AND-PRICE"):
+            self.assertEqual("verified", rows[rule]["state"], rule)
+            self.assertIn("2026-12-07", rows[rule]["message"])
+        self.assertTrue(rows["APPLE-BUNDLE-ID-CHANGE"]["irreversible"] and rows["APPLE-SKU-FORMAT"]["irreversible"])
+        self.assertFalse(rows["APPLE-PRIMARY-LANGUAGE-AND-PRICE"]["irreversible"])
 
     def test_an_old_reading_is_marked_stale_and_a_future_one_is_not_trusted(self):
         entry = {"id": "X", "family": "apple", "field": "bundle_id", "status": "verified", "title": "t",

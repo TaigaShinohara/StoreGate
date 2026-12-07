@@ -66,29 +66,38 @@
       "id": "APPLE-APP-NAME-LENGTH",
       "family": "apple",
       "field": "store_name",
-      "status": "unverified",
+      "status": "verified",
       "title": "App Store app name length",
-      "requirement": "Not confirmed. The Add a new app page does not state a length limit; read the platform version information page before typing a long name.",
-      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information"
+      "requirement": "The localized app name must be at least two characters and no more than 30 characters. It can be edited until the app is submitted to App Review; later it can change when a new version is created or the version's status permits editing.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information",
+      "min_length": 2,
+      "max_length": 30,
+      "verified_on": "2026-12-07",
+      "source_note": "Read directly from App Store Connect Help (App and compliance information), the store operator's own page, on 2026-12-07."
     },
     {
       "id": "APPLE-SKU-FORMAT",
       "family": "apple",
       "field": "sku",
-      "status": "unverified",
+      "status": "verified",
       "title": "App Store Connect SKU format and whether it can change",
-      "requirement": "Not confirmed. The New App dialog asks for an SKU, but the Add a new app page does not state its format or whether it can be changed later. Read the official page before choosing one.",
-      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+      "requirement": "The SKU is an ID for internal tracking that is not visible to customers. It can contain letters, numbers, hyphens, periods and underscores, and cannot start with a hyphen, period or underscore. It cannot be changed after the app is added to the account.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information",
+      "irreversible": true,
+      "verified_on": "2026-12-07",
+      "source_note": "Read directly from App Store Connect Help (App and compliance information), the store operator's own page, on 2026-12-07."
     },
     {
       "id": "APPLE-BUNDLE-ID-CHANGE",
       "family": "apple",
       "field": "bundle_id",
-      "status": "unverified",
+      "status": "verified",
       "title": "Whether an App Store bundle ID can change after the app record exists",
-      "requirement": "Not confirmed. Decide it as if it cannot change, and read the official page to check.",
+      "requirement": "The bundle ID cannot be changed after a build is uploaded. It must match the bundle ID set in the Xcode project.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information",
       "irreversible": true,
-      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+      "verified_on": "2026-12-07",
+      "source_note": "Read directly from App Store Connect Help (App and compliance information), the store operator's own page, on 2026-12-07."
     },
     {
       "id": "GOOGLE-PLAY-FREE-TO-PAID",
@@ -127,11 +136,12 @@
       "id": "APPLE-PRIMARY-LANGUAGE-AND-PRICE",
       "family": "apple",
       "field": "default_language",
-      "status": "unverified",
-      "title": "App Store Connect primary language and price fields",
-      "requirement": "Not confirmed. StoreGate has not read whether the primary language can change after the app record exists, or whether a free app can later become paid. Read the official page before choosing.",
-      "irreversible": true,
-      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+      "status": "verified",
+      "title": "App Store Connect primary language",
+      "requirement": "The primary language is the default language for the metadata shown when no localized metadata exists for a country or region. It can be changed at any time. Whether a free app can later become paid was not read and is not claimed here.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information",
+      "verified_on": "2026-12-07",
+      "source_note": "Read directly from App Store Connect Help (App and compliance information), the store operator's own page, on 2026-12-07."
     }
   ]
 }

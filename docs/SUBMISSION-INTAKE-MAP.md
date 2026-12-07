@@ -60,9 +60,9 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 審査用ログイン情報の保存先も反映処理もない | そのとおりだった。2026-12-07 に対応（7 章の 3）。値は保存せず、環境変数から Apple へ反映する | `delivery/stores.py`、出典 AA |
 | Apple の反映はアプリ名・サブタイトル・プライバシーURL・カテゴリを送らない | そのとおり。`sync_draft` が送るのは説明、キーワード、サポートURL、マーケティングURL、プロモーション文、新機能だけ | `delivery/stores.py` の `sync_draft` |
 | 有料の価格は設定しない | そのとおり。無料だけ設定し、有料は公式画面へ案内する | `delivery/stores.py` の `sync_free_price` |
-| 日本語だけのアプリ名を `start` が拒否する | そのとおり。アプリ名から英数字の ID を作れないと拒否する | `delivery/start.py` の `slug` と `clean` |
-| Bundle ID は全ストア共通の1つ | そのとおり。1つの値を全ターゲットに入れる | `delivery/start.py` の `files` |
-| 掲載言語の既定は `ja` | そのとおり。`start` の「既定の言語」の回答は `locales` に使われない | `delivery/storegate.py` の `locales` |
+| 日本語だけのアプリ名を `start` が拒否する | そのとおりだった。2026-12-07 に対応（7 章の 4）。内部の ID は名前か Bundle ID の末尾から作る | `delivery/start.py` の `slug` と `clean` |
+| Bundle ID は全ストア共通の1つ | そのとおりだった。2026-12-07 に対応（7 章の 4）。両方のストアを選ぶと Android のパッケージ名を別に聞く | `delivery/start.py` の `files` |
+| 掲載言語の既定は `ja` | そのとおりだった。2026-12-07 に対応（7 章の 4）。`start` が掲載する言語を聞き、ストアごとのコードで `locales` に入れる | `delivery/storegate.py` の `locales` |
 
 追加で分かったこと:
 
@@ -92,14 +92,14 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
 | Apple: Platforms | 必須 | 対象ストア | P | ブラウザ（API にアプリ作成はない） | 可 | 済 | A3, AA |
-| Apple: Name（2〜30 文字、言語ごと） | 必須 | ストアに出すアプリ名（言語ごと） | M | 作成時はブラウザ。以後は API（`AppInfoLocalization.name`） | 可 | 一部（聞くが、日本語だけの名前を拒否する。反映しない） | A2, A3, AA |
-| Apple: Primary Language | 必須。いつでも変更できる | 既定の言語 | P | ブラウザ。以後は API（`primaryLocale`） | 可 | 一部（聞くが `locales` に使わない。「変更できるか未確認」と表示しているが、公式は変更可） | A2, AA |
-| Apple: Bundle ID | 必須。ビルドのアップロード後は変更できない | Bundle ID（ストアごとに分けるか） | P | ブラウザ | 可 | 一部（全ストア共通の1つだけ） | A2, A3 |
-| Apple: SKU | 必須。追加後は変更できない。顧客には見えない | SKU（既定値を提案） | P | ブラウザ | 不可 | 未（手順で「見せて確認」とあるが、値を聞いていない） | A2, A3 |
+| Apple: Name（2〜30 文字、言語ごと） | 必須 | ストアに出すアプリ名（言語ごと） | M | 作成時はブラウザ。以後は API（`AppInfoLocalization.name`） | 可 | 一部（日本語の名前も受け付ける。反映は 5 で扱う） | A2, A3, AA |
+| Apple: Primary Language | 必須。いつでも変更できる | 既定の言語 | P | ブラウザ。以後は API（`primaryLocale`） | 可 | 済（`locales` の先頭に入る。「いつでも変更できる」と案内する） | A2, AA |
+| Apple: Bundle ID | 必須。ビルドのアップロード後は変更できない | Bundle ID（ストアごとに分けるか） | P | ブラウザ | 可 | 済（Android のパッケージ名を別に持てる） | A2, A3 |
+| Apple: SKU | 必須。追加後は変更できない。顧客には見えない | SKU（既定値を提案） | P | ブラウザ | 不可 | 済（`sku` を聞き、形式を検査し、確認表に出す。入力はブラウザ） | A2, A3 |
 | Apple: User Access（Full / Limited） | 必須 | 聞かない（個人は Full を既定） | P | ブラウザ | 不可 | 未 | A3 |
-| Play: App name（30 文字） | 必須。後から変更できる | Apple と同じ質問を共用 | M | 作成時はブラウザ。以後は API（`edits.listings.title`） | 可 | 一部（同上。掲載文としては反映する） | G8, GA |
+| Play: App name（30 文字） | 必須。後から変更できる | Apple と同じ質問を共用 | M | 作成時はブラウザ。以後は API（`edits.listings.title`） | 可 | 済（日本語の名前も受け付ける。掲載文として反映する） | G8, GA |
 | Play: Package name | 必須。永続で再利用不可 | パッケージ名 | P | ブラウザ | 可 | 済 | G8 |
-| Play: Default language | 必須。後から変更できるかは未確認（ページ間で書き方が違う） | 既定の言語 | P | ブラウザ（API に `defaultLanguage` あり） | 可 | 一部（聞くが `locales` に使わない） | G8, G10, GA |
+| Play: Default language | 必須。後から変更できるかは未確認（ページ間で書き方が違う） | 既定の言語 | P | ブラウザ（API に `defaultLanguage` あり） | 可 | 済（`locales` の先頭に入る。日本語は `ja-JP`） | G8, G10, GA |
 | Play: App or game | 必須。後から変更できる | アプリかゲームか | P | ブラウザ | 可 | 済 | G8 |
 | Play: Free or paid | 必須。一度無料にすると有料にできない | 無料か有料か | P | ブラウザ | 不可 | 済 | G8, G11 |
 | Play: 作成時の連絡用メール | 必須 | 連絡先メールの方針 | S | ブラウザ（直前に本人から受け取る） | 不可 | 済（方針） | G8 |
@@ -110,7 +110,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
-| 掲載する言語 | Apple は言語ごとに原稿が要る。Play は翻訳の追加は任意 | 掲載する言語（複数可） | P（`locales`） | API | 可（アプリの対応言語から） | 未（既定 `ja`。`listing_languages` は下書きの言語で、`locales` に入らない） | A1, G10 |
+| 掲載する言語 | Apple は言語ごとに原稿が要る。Play は翻訳の追加は任意 | 掲載する言語（複数可） | P（`locales`） | API | 可（アプリの対応言語から） | 済（`locales` を聞く。原稿フォルダも言語ごとに作る） | A1, G10 |
 | Apple: Subtitle（30 文字） | 記載なし | 掲載文の書き手（下書きに含める） | M | API（`subtitle`） | 可（下書き） | 一部（監査はするが反映しない） | A2, AA |
 | Apple: Description（4000 文字） | 必須 | 同上 | M | API | 可（下書き） | 済 | A1, AA |
 | Apple: Keywords（100 バイト） | 必須 | 同上 | M | API | 可（下書き） | 済 | A1, AA |
@@ -224,8 +224,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 記号 | ページ | source_url | 読み方 |
 |---|---|---|---|
 | A1 | Platform version information | https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information | 一部要約 |
-| A2 | App and compliance information | https://developer.apple.com/help/app-store-connect/reference/app-information/app-information | 一部要約 |
-| A3 | Add a new app | https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app | 一部要約 |
+| A2 | App and compliance information | https://developer.apple.com/help/app-store-connect/reference/app-information/app-information | 本文（2026-12-07 に再読） |
+| A3 | Add a new app | https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app | 本文（2026-12-07 に再読） |
 | A4 | Submit an app | https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app | 一部要約 |
 | A5 | App privacy details | https://developer.apple.com/app-store/app-privacy-details/ | 全文 |
 | A6 | Manage app privacy | https://developer.apple.com/help/app-store-connect/manage-app-information/manage-app-privacy | 一部要約 |
@@ -301,6 +301,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。要否は申告の「審査での特別なアクセス」（`app_access`）です。値は環境変数 `STOREGATE_REVIEW_SIGNIN_NAME` と `STOREGATE_REVIEW_SIGNIN_PASSWORD` から読み、どこにも保存しません。Apple は `review-signin <ID>` と `draft` が API で反映します（不要なら `demoAccountRequired` を false にするだけで、環境変数は要りません）。Play は書き込む API がないので、`review-signin` が App access の手順と出典（G7）を返し、ブラウザで入力します。審査連絡先も `draft` が同じ経路（`STOREGATE_REVIEW_CONTACT_*`）で反映し、渡されていない値は変数名つきで `skipped` に出ます。`start` の手順には、連絡先の方針が決まった時点と、ログインが要ると答えた時点で、この渡し方が出ます。
    - 残り: パスワードは送るだけで、読み戻して照合しません（API が返すかを確認していないため）。結果には `password: sent_not_read_back` と出ます。ユーザー名と要否は読み戻します。パスワード管理の項目名を保存する方式は入れていません（`op run` などの認証ランナーで環境変数に渡す前提です）。連絡先の氏名と電話は質問せず、環境変数で受け取るだけです。Play の Sign-in details の入力と読み戻しは自動化していません。Apple の添付ファイルは未確認のままです。
 4. **掲載言語、アプリ名、ID の制約を外す。** 掲載する言語を聞いて `locales` に入れる。ストアに出す名前（日本語可）と内部の ID を分ける。Bundle ID とパッケージ名をストアごとに指定できるようにする。SKU を聞く。既定の言語は、Apple ではいつでも変更できると案内を直す。
+   - 対応済み（2026-12-07）。アプリ名は日本語だけでも受け付けます（30 文字まで。App Store を選ぶと 2 文字以上）。内部の ID は、名前に英数字があればそこから、なければ Bundle ID の末尾から作り、確認表に出します。両方のストアを選ぶと、Android のパッケージ名を別に聞きます（同じなら `same`）。分けた場合、上の欄は Apple の規則だけで検査します。Apple を選ぶと SKU を聞きます（英数字・ハイフン・ピリオド・アンダースコア、先頭は英数字）。掲載する言語を聞き、既定の言語を先頭にして `locales` に入れ、原稿フォルダも言語ごとに作ります。Google Play の日本語は `ja-JP` として登録します（出典 G10）。既定の言語は、App Store Connect ではいつでも変更できると案内します。Apple の規則 4 件（名前の長さ、SKU、Bundle ID の変更、既定の言語）は A2 を原文で読み直し、`data/store-id-rules.json` に確認済みとして記録しました。
+   - 残り: 内部の ID を自分で指定する質問はありません。言語コードの対応表は日本語と英語（米国）だけで、ほかの言語は書いたコードをそのまま両ストアに使います（ストアでコードが違う言語は、登録後にプロファイルの `locales` を直します）。Apple のロケールコードの一覧は公式ヘルプに載っておらず、API が受け取る `ja` と `en-US` を使っています。SKU の既定値の提案と、アプリの対応言語からの推定はまだありません。Play の既定の言語を後から変更できるかは未確認のままです。SKU と名前をストアへ入力するのはブラウザ操作です。
 5. **Apple の反映に、足りない項目を足す。** アプリ名、サブタイトル、プライバシーポリシー URL、カテゴリ、著作権表示、第三者コンテンツの申告。どれも API に項目があり、今は送っていません。
 6. **Play の反映に、足りない項目を足す。** 連絡先（メール、電話、サイト）、リリースノート、タブレットなどのスクリーンショット枠。Data safety は API の形式を確かめてから、API か CSV の取り込みかを決める。
 7. **API がない Play の申告を、D からブラウザ入力の台本にする。** レーティング質問票、対象年齢、広告、ログイン情報、カテゴリ、配信国、アカウント削除の URL。画面ごとに D のどの回答を入れるかを `docs/BROWSER-PROCEDURES.md` に書き、入力後に読み戻す。
