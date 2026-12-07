@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError, URLError
 
 from builds import digest
-from stores import Apple, Client, Google, StoreError
+from stores import (Apple, Client, Google, StoreError, PLAY_CONTACT_ENV, PLAY_SAFETY_HEADER,
+                    play_contact_from_env, play_safety_labels)
 
 BASE = "https://api.appstoreconnect.apple.com"
 
@@ -247,6 +248,9 @@ class FakePlay:
         self.sha = sha
         self.listings = {}
         self.images = []
+        self.tablets = []
+        self.details = {"defaultLanguage": "ja-JP"}
+        self.bodies = []
         self.tracks = {"track": "qa", "releases": []}
         self.writes = []
 
@@ -260,6 +264,17 @@ class FakePlay:
             if method == "POST":
                 self.images.append({"sha256": digest(media[0])})
             return {"images": list(self.images)}
+        if path.endswith("tenInchScreenshots"):
+            if method == "POST":
+                self.tablets.append({"sha256": digest(media[0])})
+            return {"images": list(self.tablets)}
+        if path.endswith("/details"):
+            if method == "PATCH":
+                self.details.update(data)
+            return dict(self.details)
+        if path.endswith("/dataSafety"):
+            self.bodies.append(data)
+            return {}
         if "/listings/" in path:
             if method == "PUT":
                 self.listings[path] = data
@@ -325,6 +340,88 @@ class GoogleStageTests(unittest.TestCase):
             self.stage()
         self.assertEqual(self.play.tracks, existing)
         self.assertFalse(any(path.endswith("/tracks/qa") for _, path in self.play.writes))
+
+
+    def test_release_notes_ride_on_the_draft_release_and_are_read_back(self):
+        notes = Path(self.release["metadata"]) / "ja" / "release_notes.txt"
+        notes.write_text("最初の版です。\n")
+        result = self.stage()
+        self.assertEqual(result["release_notes"], ["ja"])
+        self.assertEqual(self.play.tracks["releases"][0]["releaseNotes"], [{"language": "ja", "text": "最初の版です。"}])
+        notes.write_text("文言を直しました。")
+        self.stage()
+        self.assertEqual(self.play.tracks["releases"][0]["releaseNotes"][0]["text"], "文言を直しました。")
+        notes.write_text("あ" * 501)
+        writes = len(self.play.writes)
+        with self.assertRaisesRegex(StoreError, "500 文字以内"):
+            self.stage()
+        self.assertEqual(len(self.play.writes), writes)
+
+    def test_without_release_notes_the_draft_is_sent_as_before(self):
+        self.assertEqual(self.stage()["release_notes"], [])
+        self.assertNotIn("releaseNotes", self.play.tracks["releases"][0])
+
+    def test_contact_details_are_patched_read_back_and_only_named(self):
+        contact = {"contactEmail": "support@example.com", "contactWebsite": "https://example.com/help"}
+        result = self.adapter.stage_edit("e1", self.release, self.images, ["ja"], self.sha, contact)
+        self.assertEqual(result["contact"], ["contactEmail", "contactWebsite"])
+        self.assertEqual(self.play.details, {"defaultLanguage": "ja-JP", **contact})
+        self.assertNotIn("example.com", json.dumps(result))
+        self.assertTrue(self.play.writes[-1][1].endswith(":validate"))
+        with patch.object(self.play, "details", {"contactEmail": "other@example.com"}), \
+             patch.dict(self.play.__dict__, {"request": lambda path, method="GET", data=None, **_:
+                                             {"contactEmail": "other@example.com"} if path.endswith("/details")
+                                             else FakePlay.request(self.play, path, method, data)}):
+            with self.assertRaises(StoreError) as failure:
+                self.adapter.sync_contact("e1", contact)
+        self.assertNotIn("example.com", str(failure.exception))
+
+    def test_contact_values_come_only_from_the_environment_and_never_reach_an_error(self):
+        names = list(PLAY_CONTACT_ENV.values())
+        with patch.dict(os.environ, {}, clear=False):
+            for name in names:
+                os.environ.pop(name, None)
+            self.assertEqual(play_contact_from_env(), {})
+            os.environ[names[0]] = "support@example.com"
+            self.assertEqual(play_contact_from_env(), {"contactEmail": "support@example.com"})
+            for name, bad in ((names[0], "op://vault/item/email"), (names[0], "not-an-address"),
+                              (names[1], "call-me"), (names[2], "http://example.com")):
+                with self.subTest(bad=bad), patch.dict(os.environ, {name: bad}):
+                    with self.assertRaises(StoreError) as failure:
+                        play_contact_from_env()
+                    self.assertIn(name, str(failure.exception))
+                    self.assertNotIn(bad, str(failure.exception))
+
+    def test_tablet_screenshots_go_to_their_own_image_type(self):
+        shot = Path(self.release["metadata"]) / "tablet.png"
+        shot.write_bytes(b"tablet")
+        self.images.append({"locale": "ja", "slot": "tablet-10", "path": str(shot), "sha256": digest(shot)})
+        self.stage()
+        self.assertEqual(self.play.tablets, [{"sha256": digest(shot)}])
+        self.assertTrue(any(path.endswith("/listings/ja/tenInchScreenshots") for _, path in self.play.writes))
+
+    def test_data_safety_csv_is_checked_for_shape_and_sent_whole(self):
+        root = Path(self.release["metadata"])
+        with self.assertRaisesRegex(StoreError, "data_safety.csv"):
+            play_safety_labels(root)
+        header = ",".join(PLAY_SAFETY_HEADER)
+        good = (header + "\nPSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,FALSE,REQUIRED,Does your app collect?\n"
+                "PSL_DATA_TYPES_PERSONAL,PSL_NAME,,MULTIPLE_CHOICE,\"Personal info\nName\"\n")
+        for bad, message in ((good.replace(header, "Question,Response"), "見出し"),
+                             (good.replace(",FALSE,REQUIRED", ",,REQUIRED"), "必須"),
+                             (good.replace(",FALSE,", ",yes,"), "回答"),
+                             (good + "PSL_X,A,TRUE,SINGLE_CHOICE,x\nPSL_X,B,TRUE,SINGLE_CHOICE,x\n", "複数"),
+                             (header + "\nPSL_Y,,,OPTIONAL,x\n", "回答がありません")):
+            with self.subTest(message=message):
+                (root / "data_safety.csv").write_text(bad)
+                with self.assertRaisesRegex(StoreError, message):
+                    play_safety_labels(root)
+        (root / "data_safety.csv").write_text(good)
+        labels, counts = play_safety_labels(root)
+        self.assertEqual(counts, {"rows": 2, "answered": 1})
+        self.assertEqual(self.adapter.send_safety_labels(labels), {"state": "sent_not_read_back"})
+        self.assertEqual(self.play.bodies, [{"safetyLabels": good}])
+        self.assertEqual(self.play.writes[-1], ("POST", "/androidpublisher/v3/applications/com.example.app/dataSafety"))
 
 
 class GoogleReadTests(unittest.TestCase):

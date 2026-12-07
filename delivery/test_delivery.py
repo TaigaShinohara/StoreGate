@@ -137,6 +137,16 @@ class DeliveryTests(unittest.TestCase):
             images, issues = inspect_images(root, "android", ["ja"], "ja", {})
             self.assertEqual(issues, [])
             self.assertEqual([item["slot"] for item in images], ["feature", "icon", "phone", "phone"])
+            add("screenshots/google-play/tablet-10/frame-01.png", 1920, 1200, 2)
+            self.assertTrue(any("tablet-10" in issue for issue in inspect_images(root, "android", ["ja"], "ja", {})[1]))
+            images, issues = inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1})
+            self.assertEqual(issues, [])
+            self.assertEqual([item["slot"] for item in images], ["feature", "icon", "phone", "phone", "tablet-10"])
+            add("screenshots/google-play/tablet-7/frame-01.png", 800, 1280, 2)
+            self.assertTrue(any("frame-01" in issue for issue in
+                                inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1]))
+            entries.pop()
+            manifest.write_text(json.dumps({"images": entries}))
             shot.write_bytes(shot.read_bytes()[:-1] + b"\x00")
             self.assertTrue(inspect_images(root, "android", ["ja"], "ja", {})[1])
             self.assertEqual(inspect_images(root, "ios", ["ja"], "ja", {}), ([], []))
@@ -161,6 +171,34 @@ class DeliveryTests(unittest.TestCase):
                 store.assert_not_called()
             self.assertEqual(result["state"], "console_required")
             self.assertEqual(result["listing"]["ja-JP"]["title"], "Fixture")
+            self.assertEqual(result["release_notes"], {})
+
+    def test_play_test_draft_passes_contact_from_the_environment_and_names_what_it_left(self):
+        names = ("STOREGATE_PLAY_CONTACT_EMAIL", "STOREGATE_PLAY_CONTACT_PHONE", "STOREGATE_PLAY_CONTACT_WEBSITE")
+        with self.workspace() as (folder, db):
+            profile = {"id": "fixture", "targets": {"android": {"bundle": "org.example.app", "locales": ["ja-JP"],
+                                                             "play_staging": True}}}
+            release = {"id": "release", "app": "fixture", "platform": "android", "track": "internal",
+                       "metadata": str(folder), "version": "1.0.0", "build": "1"}
+            save_config(db, "profiles", profile)
+            save_config(db, "releases", release)
+            state = {"checks": [{"name": "artifact", "state": "pass", "sha256": "a" * 64}], "images": []}
+            staged = {"state": "uncommitted_edit_verified", "release_notes": [], "contact": ["contactEmail"]}
+            with patch("storegate.snapshot", return_value=(state, {})), patch("storegate.require_ready"), \
+                 patch("stores.Google") as store, patch.dict(os.environ, {}, clear=False):
+                for name in names:
+                    os.environ.pop(name, None)
+                os.environ[names[0]] = "support@example.com"
+                store.return_value.new_edit.return_value = "e1"
+                store.return_value.stage_edit.return_value = dict(staged)
+                result = execute(folder, db, argparse.Namespace(command="draft", id="release"))
+                self.assertEqual(store.return_value.stage_edit.call_args.args[-1], {"contactEmail": "support@example.com"})
+            self.assertEqual([item["item"] for item in result["skipped"]],
+                             ["play_contact_phone", "play_contact_website", "release_notes"])
+            self.assertIn(names[1], result["skipped"][0]["reason"])
+            stored = "".join(str(row) for table in ("releases", "profiles", "operations")
+                             for row in db.execute(f"select * from {table}").fetchall())
+            self.assertNotIn("support@example.com", stored + json.dumps(result))
 
     def test_test_rollout_preserves_availability_and_device_qa_history(self):
         with self.workspace() as (folder, db):

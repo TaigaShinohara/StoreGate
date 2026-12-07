@@ -66,7 +66,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 
 追加で分かったこと:
 
-- Play 側の反映（`stage_edit`）は、アプリ名・短い説明・詳しい説明・画像・AAB・トラックだけです。サポートメールなどの連絡先（API では `edits.details`）と Data safety（API では `applications.dataSafety`）は送っていません。
+- Play 側の反映（`stage_edit`）は、アプリ名・短い説明・詳しい説明・画像・AAB・トラックだけでした。2026-12-07 に連絡先、リリースノート、タブレット枠、Data safety の送信を追加しました（7 章の 6）。
 - Apple の審査連絡先は環境変数で渡す別コマンドで、`start` の「連絡先メールの方針」とつながっていません。
 
 ## 4. 対応表
@@ -128,19 +128,19 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Play: Full description（4000 文字） | 必須 | 同上 | M | API | 可（下書き） | 済 | G8, GA |
 | Play: App icon（512×512、PNG） | 必須 | 聞かない | 素材パック | API | 一部可（アプリのアイコンから作成） | 済 | G9 |
 | Play: Feature graphic（1024×500） | 必須 | 聞かない（作成が要ると最初に知らせる） | 素材パック | API | 不可 | 済 | G9 |
-| Play: Screenshots（端末種別を合わせて 2 枚以上。スマホは 2〜8 枚） | 必須 | 対応端末 | 素材パック | API | 不可 | 一部（スマホだけ。タブレットなどの枠は送らない） | G9 |
+| Play: Screenshots（端末種別を合わせて 2 枚以上。スマホは 2〜8 枚） | 必須 | 対応端末 | 素材パック | API | 不可 | 一部（スマホと 7・10 インチのタブレット。折りたたみ、TV、Wear などは送らない） | G9 |
 | Play: Preview video | 任意 | 聞かない | M | API（`video`） | 不可 | 未 | G9, GA |
 | Play: App category、Tags | 未確認（該当ページは未読） | カテゴリ（Apple と共用） | P | ブラウザ（API の目次に見当たらない） | 一部可（提案） | 未 | 未確認 |
-| Play: Contact details の Email | 必須。ストアに表示される | 連絡先メールの方針 | S | API（`edits.details.contactEmail`）かブラウザ | 不可 | 一部（方針は聞く。入力はブラウザの手順） | G8, GA |
-| Play: Contact details の Phone、Website | 任意 | 電話とサイトを載せるか | S（電話）、M（サイト） | API かブラウザ | 不可 | 未 | G8, GA |
-| Play: Release notes（言語ごとに 500 文字） | 記載なし | 掲載文の書き手 | M | API（`releaseNotes`） | 可（変更履歴から） | 未（トラックに名前と versionCode だけ送る） | G18, GA |
+| Play: Contact details の Email | 必須。ストアに表示される | 連絡先メールの方針 | S | API（`edits.details.contactEmail`）かブラウザ | 不可 | 一部（テストトラックの `draft` が環境変数の値を送る。本番はブラウザ） | G8, GA |
+| Play: Contact details の Phone、Website | 任意 | 電話とサイトを載せるか | S | API かブラウザ | 不可 | 一部（同上） | G8, GA |
+| Play: Release notes（言語ごとに 500 文字） | 記載なし | 掲載文の書き手 | M | API（`releaseNotes`） | 可（変更履歴から） | 一部（`release_notes.txt`。テストトラックは API、本番は `draft` が本文を返してブラウザ） | G18, GA |
 
 ### 4.4 申告（はい・いいえで答えるもの。D に集める）
 
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
 | Apple: App Privacy（収集の有無、データの種類、用途、ユーザーに紐づくか、トラッキングか） | 必須（新規と更新の提出に必要）。組み込んだ第三者のコードによる収集も対象 | データを端末の外に送るか。送るなら種類と用途。使っている SDK | D | ブラウザ（API は目次に見当たらない。未確認） | 可（依存関係とプライバシーマニフェストから下書き） | 一部（`data` を「端末内のみ／送る」の 2 択で聞くだけ。反映しない） | A5, A6, AA |
-| Play: Data safety（収集・共有の有無、転送中の暗号化、削除の依頼手段、データの種類、用途） | 必須（クローズド、オープン、製品版）。内部テストだけなら不要。収集がなくても提出とプライバシーポリシーが要る | 上と同じ回答を共用 | D | API（`applications.dataSafety` がある。形式は未確認）かブラウザ（CSV の取り込みあり） | 可（同上） | 一部（同上） | G2, GA |
+| Play: Data safety（収集・共有の有無、転送中の暗号化、削除の依頼手段、データの種類、用途） | 必須（クローズド、オープン、製品版）。内部テストだけなら不要。収集がなくても提出とプライバシーポリシーが要る | 上と同じ回答を共用 | D | API（`applications.dataSafety` に CSV の中身を送る）かブラウザ（CSV の取り込み） | 可（同上） | 一部（`data-safety` が CSV の形を検査して送る。回答の作成は手作業） | G2, GA |
 | Apple: Age Rating の質問票 | 必須。未設定のアプリは公開できない | 質問のカテゴリごとに「なし」を既定で示し、当てはまるものだけ選ぶ | D | API（`AgeRatingDeclaration`、32 属性） | 一部可（UGC、広告、Web 表示、チャットの有無） | 一部（`age` を 3 択で聞き、別に `apple_declarations.json` を手で書く二重入力） | A7, A8, AA |
 | Play: Content rating の質問票（メール、カテゴリ、質問） | 必須。未評価のアプリは削除されることがある | 上と同じ回答を共用。足りない質問だけ追加 | D。メールは S | ブラウザ（API の目次に見当たらない） | 一部可 | 一部（メールの方針だけ） | G1, G5, GA |
 | Play: Target audience and content（年齢層、複数可） | 必須。先に広告の申告、ログイン手順、プライバシーポリシーが要る | 対象の年齢層。子どもを含むか | D | ブラウザ | 不可 | 一部（`age` の 3 択。年齢層の区分と合っていない） | G1, G4 |
@@ -283,8 +283,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Play のニュース、行政、金融、健康のアプリ向けの申告 | G1 に項目としては出てこない。関連ページは未読 |
 | Play のバックグラウンド位置情報、フォアグラウンドサービスの申告 | answer/9799150、answer/13392821 は未読 |
 | Play の既定の言語を後から変更できるか | G8 と G10 で書き方が違い、確定できない |
-| Play の Data safety を API で送る形式 | メソッドがあることだけ確認 |
-| Play の画像の種類の一覧（タブレットなどの枠の名前） | API のページに一覧なし |
+| Play の Data safety の CSV の質問 ID の全一覧と、API で送ったあとの提出状態 | 形式と列は確認。API に読み取りがなく、送ったあとに自動で提出されるかは記載なし |
 | Play の組織アカウントの製品版までの待ち時間 | `data/store-lead-times.json` で `unverified` |
 
 ## 7. 優先して直す順番
@@ -307,6 +306,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。本番の `draft` が、言語ごとの `name.txt`、`subtitle.txt`、`privacy_url.txt` をアプリ情報（`AppInfoLocalization`）へ送り、読み戻します。Apple 側にまだない掲載言語は追加します（名前が要ります）。カテゴリは `start` の最後の回「App Storeのカテゴリと著作権表示」で ID を聞き（主・副の 2 つまで）、反映するときに `/v1/appCategories` が返す一覧と照合してから送ります。第三者コンテンツの申告は、申告の `rights` から決めます（自作・該当なしは使わない、第三者の許諾ありは使う）。著作権表示は、聞いた権利者名に反映時の年を付けます。`apple_declarations.json` の `copyright` があればそちらが優先です。送らなかった項目は `skipped` に理由つきで出ます。属性とエンドポイントは出典 AA を 2026-12-07 に読んで確認しました。
    - 残り: カテゴリの ID の一覧は API のリファレンスに載っておらず、質問の時点では形式だけ検査します（一覧との照合は反映のとき）。README からのカテゴリの提案、サブカテゴリ（ゲームとステッカー）、tvOS のプライバシーポリシー本文、`privacyChoicesUrl` は扱っていません。既定の言語（`primaryLocale`）の変更は送りません。実際の App Store Connect への送信は試しておらず、検証はモックです。
 6. **Play の反映に、足りない項目を足す。** 連絡先（メール、電話、サイト）、リリースノート、タブレットなどのスクリーンショット枠。Data safety は API の形式を確かめてから、API か CSV の取り込みかを決める。
+   - 対応済み（2026-12-07）。連絡先は環境変数 `STOREGATE_PLAY_CONTACT_EMAIL`、`_PHONE`、`_WEBSITE` から読み、`edits.details` へ送って読み戻します（値は保存せず、結果には項目名だけを出します）。渡していない項目は変えずに `skipped` に出します。リリースノートは言語ごとの `release_notes.txt`（500 文字まで）をトラックの下書きに付けて読み戻します。タブレットは素材パックの `screenshots/google-play/tablet-7`、`tablet-10` を、プロファイルの `slots` で枚数を指定した場合に送ります（各辺 1080〜7680px、最大 8 枚）。Data safety は API の形式を確かめ（`safetyLabels` に CSV ファイルの中身）、API で送る方式にしました。`data-safety <ID>` が `data_safety.csv`（Play Console の書き出し形式）の形を検査し、`--send` を付けたときだけ送ります。出典は [edits.details](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.details)、[edits.tracks](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks)、[AppImageType](https://developers.google.com/android-publisher/api-ref/rest/v3/AppImageType)、[applications.dataSafety](https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety)、G2、G9、G18（2026-12-07 に読んで確認）。
+   - 残り: `draft` が API で送るのは、`play_staging` を有効にしたテストトラックだけです（本番は今もブラウザ）。作った編集は検証まで行い、commit しないので、ストアにはまだ反映されません。Data safety の回答（CSV）は本人が Play Console から書き出して埋めます。申告の回答からの自動作成はありません。送ったあとは読み戻せないので、Play Console で確認します。折りたたみ、Chromebook、TV、Wear などの画像枠、掲載動画は扱っていません。実際の Play への送信は試しておらず、検証はモックです。
 7. **API がない Play の申告を、D からブラウザ入力の台本にする。** レーティング質問票、対象年齢、広告、ログイン情報、カテゴリ、配信国、アカウント削除の URL。画面ごとに D のどの回答を入れるかを `docs/BROWSER-PROCEDURES.md` に書き、入力後に読み戻す。
 8. **本人だけが行う手続きを、最初に一覧で見せる。** 契約、税、口座、支払いプロファイル、本人確認、DSA のトレーダー申告、Play の宣言への同意。有料か課金ありと答えた時点で、必要なものと所要の目安（確認できた範囲）を出す。
 9. **有料の価格と課金商品。** 基準の国と価格、商品の一覧を聞き、反映の方法を決める。有料アプリと課金は件数が少ないので後ろに置きますが、質問だけは 2 と同時に入れます。

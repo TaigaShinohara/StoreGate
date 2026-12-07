@@ -239,6 +239,28 @@ class IntakeTests(unittest.TestCase):
         self.assertIn("support.google.com", result["source"])
         self.assertTrue(any("5組" in step for step in result["steps"]))
 
+    def test_data_safety_is_checked_first_and_sent_only_on_request(self):
+        with self.assertRaisesRegex(ValueError, "Google Play"):
+            self.call("data-safety", send=False)
+        listing = self.repo / "listing"
+        listing.mkdir()
+        self.settings.update(platform="android", track="production", metadata=str(listing))
+        self.register()
+        with patch("stores.Google") as api:
+            with self.assertRaisesRegex(StoreError, "data_safety.csv"):
+                self.call("data-safety", send=True)
+            (listing / "data_safety.csv").write_text(
+                "Question ID (machine readable),Response ID (machine readable),Response value,Answer requirement,"
+                "Human-friendly question label\nPSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,FALSE,REQUIRED,Collects?\n")
+            checked = self.call("data-safety", send=False)
+            api.assert_not_called()
+            self.assertEqual((checked["state"], checked["rows"], checked["answered"]), ("checked", 1, 1))
+            api.return_value.send_safety_labels.return_value = {"state": "sent_not_read_back"}
+            sent = self.call("data-safety", send=True)
+            self.assertEqual(sent["state"], "sent_not_read_back")
+            self.assertIn("PSL_DATA_COLLECTION", api.return_value.send_safety_labels.call_args.args[0])
+            self.assertIn("developers.google.com", sent["source"])
+
     def test_ordinary_apple_draft_and_play_activation_have_distinct_boundaries(self):
         self.save({"age": "pending", "account_setup": "agreement"})
         with patch("storegate.require_ready") as requirements, patch("stores.Apple") as adapter:

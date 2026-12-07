@@ -774,6 +774,85 @@ def play_track_name(track):
     return "qa" if track == "internal" else track
 
 
+PLAY_IMAGE_TYPES = {"phone": "phoneScreenshots", "tablet-7": "sevenInchScreenshots",
+                    "tablet-10": "tenInchScreenshots", "feature": "featureGraphic", "icon": "icon"}
+PLAY_RELEASE_NOTES_FILE = "release_notes.txt"
+PLAY_RELEASE_NOTES_LIMIT = 500
+PLAY_CONTACT_ENV = {
+    "contactEmail": "STOREGATE_PLAY_CONTACT_EMAIL",
+    "contactPhone": "STOREGATE_PLAY_CONTACT_PHONE",
+    "contactWebsite": "STOREGATE_PLAY_CONTACT_WEBSITE",
+}
+PLAY_CONTACT_FORMAT = {
+    "contactEmail": r"[^@\s]+@[^@\s]+", "contactPhone": r"\+?[0-9][0-9 ()-]{3,30}", "contactWebsite": r"https://[^\s]+",
+}
+PLAY_SAFETY_FILE = "data_safety.csv"
+PLAY_SAFETY_HEADER = ["Question ID (machine readable)", "Response ID (machine readable)", "Response value",
+                      "Answer requirement", "Human-friendly question label"]
+PLAY_SAFETY_REQUIREMENTS = {"OPTIONAL", "REQUIRED", "MULTIPLE_CHOICE", "SINGLE_CHOICE", "MAYBE_REQUIRED"}
+
+
+def play_contact_from_env():
+    """The contact details Google Play shows to users, read from the environment only. Each one is optional here:
+    a variable that is not set is left untouched on the store. No value ever reaches an error message."""
+    contact = {field: os.environ.get(variable, "").strip() for field, variable in PLAY_CONTACT_ENV.items()}
+    contact = {field: value for field, value in contact.items() if value}
+    for field, value in contact.items():
+        if (not value.isprintable() or value.startswith("op://") or len(value) > 500
+                or not re.fullmatch(PLAY_CONTACT_FORMAT[field], value)):
+            raise StoreError(f"{PLAY_CONTACT_ENV[field]} の形式を確認してください。"
+                             "メールはアドレス、電話は数字（+・空白・ハイフン・かっこ可）、サイトは https:// で始めます。")
+    return contact
+
+
+def play_release_notes(metadata, locales):
+    """What's new for a Play release: release_notes.txt in each locale folder, at most 500 characters per language."""
+    notes = []
+    for locale in locales:
+        path = Path(metadata) / locale / PLAY_RELEASE_NOTES_FILE
+        text = path.read_text().strip() if path.is_file() else ""
+        if len(text) > PLAY_RELEASE_NOTES_LIMIT:
+            raise StoreError(f"{locale} のリリースノートは {PLAY_RELEASE_NOTES_LIMIT} 文字以内にしてください（現在 {len(text)} 文字）。")
+        if text:
+            notes.append({"language": locale, "text": text})
+    return notes
+
+
+def play_safety_labels(metadata):
+    """The Data safety answers as the CSV that Play Console exports. Only its shape is checked here:
+    the questions and their IDs are Google's, so the file must start from Play Console's own export or sample."""
+    import csv
+    import io
+    path = Path(metadata) / PLAY_SAFETY_FILE
+    if not path.is_file():
+        raise StoreError(f"Data safety の回答 {PLAY_SAFETY_FILE} を掲載原稿フォルダに置いてください。"
+                         "Play Console の App content > Data safety の Export to CSV で書き出した形式です。")
+    text = path.read_text(encoding="utf-8-sig")
+    if len(text.encode()) > 1024 * 1024:
+        raise StoreError(f"{PLAY_SAFETY_FILE} が大きすぎます。Play Console から書き出した形式か確認してください。")
+    rows = list(csv.reader(io.StringIO(text)))
+    if not rows or [cell.strip() for cell in rows[0]] != PLAY_SAFETY_HEADER:
+        raise StoreError(f"{PLAY_SAFETY_FILE} の見出し行が Play Console の書き出しと一致しません。")
+    answered, chosen, choices = 0, set(), set()
+    for number, row in enumerate(rows[1:], 2):
+        if len(row) != len(PLAY_SAFETY_HEADER) or not row[0].strip():
+            raise StoreError(f"{PLAY_SAFETY_FILE} の {number} 行目の列数または質問IDを確認してください。")
+        question, _, value, requirement = (cell.strip() for cell in row[:4])
+        if value not in {"", "TRUE", "FALSE"} or requirement not in PLAY_SAFETY_REQUIREMENTS:
+            raise StoreError(f"{PLAY_SAFETY_FILE} の {number} 行目の回答（TRUE・FALSE・空欄）または必須区分を確認してください。")
+        if requirement == "REQUIRED" and not value:
+            raise StoreError(f"{PLAY_SAFETY_FILE} の {number} 行目は必須の質問です。TRUE か FALSE を入れてください。")
+        if requirement == "SINGLE_CHOICE":
+            if value == "TRUE" and question in chosen:
+                raise StoreError(f"{PLAY_SAFETY_FILE} の {number} 行目: 1つだけ選ぶ質問に TRUE が複数あります。")
+            choices.add(question)
+            chosen.update({question} if value == "TRUE" else ())
+        answered += bool(value)
+    if not answered:
+        raise StoreError(f"{PLAY_SAFETY_FILE} に回答がありません。")
+    return text, {"rows": len(rows) - 1, "answered": answered}
+
+
 class Google:
     def __init__(self, target):
         if target.get("store_id") != target["bundle"] or not target.get("provider"):
@@ -809,9 +888,26 @@ class Google:
     def new_edit(self):
         return self.client.request(self.edits, "POST", {})["id"]
 
-    def stage_edit(self, edit, release, images, locales, artifact_sha):
+    def sync_contact(self, edit, contact):
+        """Save the user-visible contact details on the edit and read them back. Only field names are returned."""
+        if not contact:
+            return []
+        url = f"{self.edits}/{edit}/details"
+        self.client.request(url, "PATCH", dict(contact))
+        result = self.client.request(url)
+        if any(result.get(field) != value for field, value in contact.items()):
+            raise StoreError("Playから読み戻した連絡先が一致しません。Play ConsoleのStore settingsで確認してください。")
+        return sorted(contact)
+
+    def send_safety_labels(self, labels):
+        """Write the Data safety declaration. The API returns nothing and offers no read, so nothing is read back."""
+        self.client.request(f"/androidpublisher/v3/applications/{self.app}/dataSafety", "POST", {"safetyLabels": labels})
+        return {"state": "sent_not_read_back"}
+
+    def stage_edit(self, edit, release, images, locales, artifact_sha, contact=None):
         from builds import digest
 
+        notes = play_release_notes(release["metadata"], locales)
         base = f"{self.edits}/{edit}"
         artifact = Path(release["artifact"])
         if digest(artifact) != artifact_sha:
@@ -831,7 +927,7 @@ class Google:
             result = self.client.request(url)
             if any(result.get(key) != value for key, value in listing.items()):
                 raise StoreError("Playから読み戻した原稿が一致しません。")
-            for slot, image_type in {"phone": "phoneScreenshots", "feature": "featureGraphic", "icon": "icon"}.items():
+            for slot, image_type in PLAY_IMAGE_TYPES.items():
                 expected = [row for row in images if row["locale"] == locale and row["slot"] == slot]
                 if not expected:
                     continue
@@ -854,15 +950,27 @@ class Google:
         value = self.client.request(endpoint)
         drafts = value.get("releases", [])
         expected = {"versionCodes": [release["build"]], "name": release["version"], "status": "draft"}
-        if not drafts:
-            self.client.request(endpoint, "PUT", {"track": track, "releases": [expected]})
+        written = {**expected, **({"releaseNotes": notes} if notes else {})}
+
+        def same(row, texts=False):
+            return (all(row.get(key) == field for key, field in expected.items())
+                    and (not texts or not notes or {item.get("language"): item.get("text")
+                                                    for item in row.get("releaseNotes", [])}
+                         == {item["language"]: item["text"] for item in notes}))
+
+        # Our own draft of this build may be rewritten to carry the release notes; any other release is left alone.
+        if not drafts or (len(drafts) == 1 and same(drafts[0]) and not same(drafts[0], True)):
+            self.client.request(endpoint, "PUT", {"track": track, "releases": [written]})
         result = self.client.request(endpoint)
         rows = result.get("releases", [])
-        if (result.get("track") != track or len(rows) != 1
-                or any(rows[0].get(key) != field for key, field in expected.items())):
+        if result.get("track") != track or len(rows) != 1 or not same(rows[0]):
             raise StoreError("Playのトラックに別の配信があります。Play Consoleで差分を確認してください。")
+        if not same(rows[0], True):
+            raise StoreError("Playから読み戻したリリースノートが一致しません。")
+        saved = self.sync_contact(edit, contact)
         self.client.request(base + ":validate", "POST")
-        return {"state": "uncommitted_edit_verified", "edit": edit, "track": release["track"], "versionCode": release["build"]}
+        return {"state": "uncommitted_edit_verified", "edit": edit, "track": release["track"], "versionCode": release["build"],
+                "release_notes": [item["language"] for item in notes], "contact": saved}
 
     def describe(self, action, release, remote):
         if action == "submit" and release.get("first"):
