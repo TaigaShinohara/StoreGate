@@ -239,6 +239,31 @@ class IntakeTests(unittest.TestCase):
         self.assertIn("support.google.com", result["source"])
         self.assertTrue(any("5組" in step for step in result["steps"]))
 
+    def test_play_script_enters_only_what_the_answers_settle(self):
+        with self.assertRaisesRegex(ValueError, "Google Play"):
+            self.call("play-script")
+        listing = self.repo / "listing"
+        (listing / "ja").mkdir(parents=True)
+        self.settings.update(platform="android", track="production", metadata=str(listing))
+        self.register()
+        before = {item["screen"]: item for item in self.call("play-script")["screens"]}
+        self.assertEqual(before["ads"]["enter"], [])
+        self.assertTrue(before["ads"]["decide"])
+        (listing / "ja" / "privacy_url.txt").write_text("https://example.com/privacy\n")
+        self.save({"ads": "no", "app_access": "required", "age": "adults", "account_creation": "yes", "data": "local"})
+        result = self.call("play-script")["screens"]
+        screens = {item["screen"]: item for item in result}
+        value = lambda key: [row["value"] for row in screens[key]["enter"]]
+        self.assertEqual(value("privacy_policy"), ["https://example.com/privacy"])
+        self.assertEqual(value("ads"), ["No"])
+        self.assertEqual(value("target_audience"), ["18 and over"])
+        self.assertEqual(value("countries"), ["JP"])
+        self.assertTrue(any("account_deletion_url.txt" in item for item in screens["data_safety"]["decide"]))
+        self.assertTrue(all(item["source"].startswith("https://support.google.com/") and item["readback"] for item in result))
+        (listing / "account_deletion_url.txt").write_text("https://example.com/delete")
+        again = {item["screen"]: item for item in self.call("play-script")["screens"]}
+        self.assertIn({"field": "Account deletion URL", "value": "https://example.com/delete"}, again["data_safety"]["enter"])
+
     def test_data_safety_is_checked_first_and_sent_only_on_request(self):
         with self.assertRaisesRegex(ValueError, "Google Play"):
             self.call("data-safety", send=False)

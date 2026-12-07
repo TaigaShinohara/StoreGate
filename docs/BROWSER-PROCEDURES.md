@@ -71,6 +71,21 @@ The list below is what `start` prints as `procedures`, each with the store page 
 | Google Play | Create the app: name, package name, default language, app or game, free or paid | [Create and set up your app](https://support.google.com/googleplay/android-developer/answer/9859152) |
 | Both | The remaining listing and declaration inputs a review needs, one item at a time as `resume` names them | the page named by that item |
 
+## Play declarations without a write API
+
+Run `python3 delivery/storegate.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. Nothing it returns is recorded as done.
+
+| Order | Screen | Answers used |
+|---|---|---|
+| 1 | App content > Privacy Policy | `privacy_url.txt` |
+| 2 | App content > Ads | `ads` |
+| 3 | App content > Sign-in details | `app_access` (the account itself is passed at the moment of typing) |
+| 4 | App content > Target audience and content (after 1 to 3) | `age`; the age groups are the person's choice unless the app is for adults |
+| 5 | App content > Content ratings | `sensitive_content`, `ugc`, `ai` as grounds only; email, category and each answer are decided on the screen |
+| 6 | App content > Data safety | `data`, `account_creation`, `account_deletion_url.txt` |
+| 7 | Grow users > Store presence > Store settings | category and tags, the person's choice |
+| 8 | Test and release > Production > Countries / regions | the release's `regions` |
+
 ## Testers: whose addresses go in, and when
 
 `start` records the plan (A: the person's own account only, B: acquaintances and collaborators too), the head count and whether the addresses are ready. It never records an address.

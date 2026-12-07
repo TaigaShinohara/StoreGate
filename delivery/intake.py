@@ -97,6 +97,81 @@ def apple_declarations(values):
     return answers, reasons
 
 
+# Play Console screens that have no write API. Field names and menu paths were read from Play Console Help on 2026-12-07.
+PLAY_HELP = "https://support.google.com/googleplay/android-developer/answer/"
+APP_CONTENT = "Monitor and improve > Policy and programs > App content"
+
+
+def play_console_script(values, release, privacy_urls, deletion_url):
+    """What to enter on each Play Console screen, taken from the saved answers. `enter` holds only what the answers
+    settle; `decide` is what the person must still choose; `readback` is what to confirm on the screen after saving."""
+    def known(key):
+        value = values.get(key)
+        return value if value and value != PENDING else None
+
+    def screen(key, title, path, page, enter=(), decide=(), readback="保存した値が画面に表示されることを確認する"):
+        return {"screen": key, "title": title, "path": path, "source": PLAY_HELP + page,
+                "enter": [{"field": field, "value": value} for field, value in enter], "decide": list(decide),
+                "readback": readback}
+
+    screens = [screen("privacy_policy", "プライバシーポリシー", APP_CONTENT + " > Privacy Policy", "9859455",
+                      [("Privacy policy URL", url) for url in privacy_urls],
+                      [] if privacy_urls else ["公開したプライバシーポリシーのURL（原稿の privacy_url.txt）"])]
+    ads = known("ads")
+    screens.append(screen("ads", "広告", APP_CONTENT + " > Ads", "9859455",
+                          [("Does your app contain ads", "Yes" if ads == "yes" else "No")] if ads else [],
+                          [] if ads else ["広告の有無（申告「広告」が未回答）"]))
+    access = known("app_access")
+    screens.append(screen(
+        "sign_in", "審査用のログイン", APP_CONTENT + " > Sign-in details", "15748846",
+        [("制限", "ログインなどの制限がある。Add new instructions で手順を追加（最大5組・英語）")] if access == "required"
+        else [("制限", "制限された機能はない")] if access == "na" else [],
+        ["ユーザー名とパスワードは入力する直前に本人が渡す（保存しない）"] if access == "required"
+        else [] if access else ["審査にログインが要るか（申告が未回答）"],
+        "保存できたことだけを読み戻す。ユーザー名とパスワードは記録しない"))
+    age = known("age")
+    screens.append(screen(
+        "target_audience", "対象年齢", APP_CONTENT + " > Target audience and content", "9867159",
+        [("Target age", "18 and over")] if age == "adults" else [],
+        ["年齢層を本人が選ぶ（5歳以下、6-8、9-12、13-15、16-17、18歳以上から複数可。子どもを含むと Families ポリシーが適用される）"]
+        if age != "adults" else ["未成年の利用を制限する欄（Restrict Minor Access）を使うか"],
+        "要約画面の年齢層が回答と一致することを確認する。先に広告、ログイン、プライバシーポリシーを保存しておく"))
+    hints = [f"{title}: {label}" for title, label in (
+        ("年齢制限の質問に当てはまる内容", {"none": "なし", "some": "あり"}.get(known("sensitive_content"))),
+        ("利用者の投稿・共有", {"yes": "あり", "no": "なし"}.get(known("ugc"))),
+        ("生成AI", {"yes": "あり", "no": "なし"}.get(known("ai")))) if label]
+    screens.append(screen(
+        "content_rating", "コンテンツのレーティング", APP_CONTENT + " > Content ratings > Start", "9859655",
+        [("参考（質問票の回答の根拠）", hint) for hint in hints],
+        ["連絡先メール（IARCとの連絡用。入力の直前に本人が渡す）", "カテゴリ", "質問票の各回答（画面の質問文を読んで本人と確認する）"],
+        "Summary の判定を本人に見せてから Submit する"))
+    data = known("data")
+    account = known("account_creation")
+    safety = [("Data collection", {"local": "端末の外に送るデータはない", "transmitted": "端末の外に送るデータがある"}[data])] if data else []
+    if account == "yes":
+        safety.append(("Account deletion URL", deletion_url) if deletion_url else ("Account creation", "アプリ内でアカウントを作れる"))
+    elif account == "no":
+        safety.append(("Account creation", "アプリ内でアカウントを作れない"))
+    missing = [] if data else ["データを端末の外に送るか（申告が未回答）"]
+    if not account:
+        missing.append("アプリ内でアカウントを作れるか（申告が未回答）")
+    if account == "yes" and not deletion_url:
+        missing.append("アカウント削除を依頼できるWebページのURL（原稿フォルダの account_deletion_url.txt）")
+    screens.append(screen(
+        "data_safety", "データセーフティとアカウント削除", APP_CONTENT + " > Data safety", "13327111", safety,
+        missing + ["データの種類と用途（CSVを `data-safety <ID>` で送るか、画面で入力する）"],
+        "Data safety の要約と提出状態を確認する"))
+    screens.append(screen(
+        "category", "カテゴリとタグ", "Grow users > Store presence > Store settings > App category", "9859673", (),
+        ["アプリかゲームか、カテゴリ（Appleのカテゴリとは別の一覧）", "タグ（任意、最大5つ）"]))
+    regions = "全世界" if release.get("region_scope") == WORLDWIDE else ", ".join(release.get("regions") or [])
+    screens.append(screen(
+        "countries", "配信する国と地域", "Test and release > Production > Countries / regions", "7550024",
+        [("Add countries / regions", regions)] if regions else [], [] if regions else ["配信する国と地域"],
+        "選んだ国の数と一覧が回答と一致することを確認する（内部テストには適用されない）"))
+    return screens
+
+
 def questions(release):
     platform = release["platform"]
     production = release["track"] == "production"

@@ -279,7 +279,6 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Apple の App Privacy を設定する API | API の目次の最上位に見当たらない。下位の目次は未読。ないとは断定しない |
 | Apple の価格表と配信地域を設定する API の詳細 | 個別ページが 404。アプリのページの目次に価格表の作成はある |
 | Apple の DSA を申告しない場合の扱い | 公開ページに明記なし |
-| Play の App category と Tags | answer/9859673 は未読 |
 | Play のニュース、行政、金融、健康のアプリ向けの申告 | G1 に項目としては出てこない。関連ページは未読 |
 | Play のバックグラウンド位置情報、フォアグラウンドサービスの申告 | answer/9799150、answer/13392821 は未読 |
 | Play の既定の言語を後から変更できるか | G8 と G10 で書き方が違い、確定できない |
@@ -309,6 +308,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。連絡先は環境変数 `STOREGATE_PLAY_CONTACT_EMAIL`、`_PHONE`、`_WEBSITE` から読み、`edits.details` へ送って読み戻します（値は保存せず、結果には項目名だけを出します）。渡していない項目は変えずに `skipped` に出します。リリースノートは言語ごとの `release_notes.txt`（500 文字まで）をトラックの下書きに付けて読み戻します。タブレットは素材パックの `screenshots/google-play/tablet-7`、`tablet-10` を、プロファイルの `slots` で枚数を指定した場合に送ります（各辺 1080〜7680px、最大 8 枚）。Data safety は API の形式を確かめ（`safetyLabels` に CSV ファイルの中身）、API で送る方式にしました。`data-safety <ID>` が `data_safety.csv`（Play Console の書き出し形式）の形を検査し、`--send` を付けたときだけ送ります。出典は [edits.details](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.details)、[edits.tracks](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks)、[AppImageType](https://developers.google.com/android-publisher/api-ref/rest/v3/AppImageType)、[applications.dataSafety](https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety)、G2、G9、G18（2026-12-07 に読んで確認）。
    - 残り: `draft` が API で送るのは、`play_staging` を有効にしたテストトラックだけです（本番は今もブラウザ）。作った編集は検証まで行い、commit しないので、ストアにはまだ反映されません。Data safety の回答（CSV）は本人が Play Console から書き出して埋めます。申告の回答からの自動作成はありません。送ったあとは読み戻せないので、Play Console で確認します。折りたたみ、Chromebook、TV、Wear などの画像枠、掲載動画は扱っていません。実際の Play への送信は試しておらず、検証はモックです。
 7. **API がない Play の申告を、D からブラウザ入力の台本にする。** レーティング質問票、対象年齢、広告、ログイン情報、カテゴリ、配信国、アカウント削除の URL。画面ごとに D のどの回答を入れるかを `docs/BROWSER-PROCEDURES.md` に書き、入力後に読み戻す。
+   - 対応済み（2026-12-07）。`play-script <ID>` が、保存済みの回答から画面ごとの台本を返します（プライバシーポリシー、広告、ログイン情報、対象年齢、レーティング、Data safety とアカウント削除の URL、カテゴリ、配信国）。各画面に、メニューの場所、公式ページ、入力する値、本人が決めること、読み戻す内容が出ます。アカウント削除の URL は原稿フォルダの `account_deletion_url.txt` から読みます。手順は `docs/BROWSER-PROCEDURES.md` に追記しました。画面名は G1、G3、G4、G5、G12 と[カテゴリとタグ](https://support.google.com/googleplay/android-developer/answer/9859673)を 2026-12-07 に読んで確認しました。
+   - 残り: レーティングの質問文と回答は公式ヘルプに載っていないため、画面で本人と確認します。対象年齢の年齢層（成人向け以外）、カテゴリは本人が選びます。読み戻した結果を StoreGate に記録する機能はありません。実際の Play Console の画面では試していません。
 8. **本人だけが行う手続きを、最初に一覧で見せる。** 契約、税、口座、支払いプロファイル、本人確認、DSA のトレーダー申告、Play の宣言への同意。有料か課金ありと答えた時点で、必要なものと所要の目安（確認できた範囲）を出す。
 9. **有料の価格と課金商品。** 基準の国と価格、商品の一覧を聞き、反映の方法を決める。有料アプリと課金は件数が少ないので後ろに置きますが、質問だけは 2 と同時に入れます。
 10. **未確認の項目を読んで埋める。** 6 章の未確認の表を上から読み、確かめたものを `data/` の出典つきのファイルに移す。「一部要約」のページの必須・任意も、実装の前に原文で確かめ直す。
