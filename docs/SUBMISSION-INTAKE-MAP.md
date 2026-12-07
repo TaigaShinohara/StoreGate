@@ -55,8 +55,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | `intake` の広告・データ・年齢・権利・審査アクセスはストアに反映されない | そのとおり。再確認の判定（指紋）と承認前の一覧にだけ使われる | `delivery/storegate.py` の `contexts`（`DECLARATIONS` を指紋に足すだけ） |
 | 年齢と暗号化は `apple_declarations.json` に二重入力 | そのとおり。`intake` の `age`・`encryption` とは別に、このファイルの `ageRating`・`usesNonExemptEncryption` を読む。雛形と説明はない | `delivery/stores.py` の `apple_declarations_from_pack` |
 | 申告の未回答は `intake` を一度保存するまで指摘されない | そのとおり。`saved_at` があるときだけ未回答を数える | `delivery/storegate.py` の `snapshot` |
-| `start` が作る版の設定に `metadata` と `pack` がない | そのとおり | `delivery/start.py` の `files` |
-| `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおり。空の結果を返すだけで、警告もない | `delivery/storegate.py` |
+| `start` が作る版の設定に `metadata` と `pack` がない | そのとおりだった。7 章の 1 で対応済み | `delivery/start.py` の `files` |
+| `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおりだった。7 章の 1 で、設定しなかった項目と理由を `skipped` で返すようにした | `delivery/storegate.py` |
 | 審査用ログイン情報の保存先も反映処理もない | そのとおり。API には `demoAccountName` などがあるが、コードは使っていない | `delivery/stores.py`、出典 AA |
 | Apple の反映はアプリ名・サブタイトル・プライバシーURL・カテゴリを送らない | そのとおり。`sync_draft` が送るのは説明、キーワード、サポートURL、マーケティングURL、プロモーション文、新機能だけ | `delivery/stores.py` の `sync_draft` |
 | 有料の価格は設定しない | そのとおり。無料だけ設定し、有料は公式画面へ案内する | `delivery/stores.py` の `sync_free_price` |
@@ -292,6 +292,8 @@ description: App Store Connect と Google Play Console で審査提出までに�
 「提出画面で初めて気づく」ことを減らす効果が大きく、ほかの修正の前提になるものから並べています。
 
 1. **`start` の成果物に原稿フォルダと素材パックをつなぐ。** 版の設定に `metadata` と `pack` を入れ、原稿フォルダの雛形（言語ごとのファイル、`review_information/notes.txt`、申告票）を作る。今は `metadata` がないと Apple の公開方法・価格・年齢・暗号化・審査メモの反映が黙って何もしないので、これが残りすべての前提です。あわせて、何もしなかったときは理由を返すようにする。
+   - 対応済み（2026-12-07）。`start --finish` が `listing/<platform>/<言語>/*.txt` と Apple の `review_information/notes.txt`、`pack/` を作り、版の設定がそれを指します。既にあるファイルは上書きしません。`draft` は設定しなかった項目と理由を `skipped` で返します。
+   - 残り: 申告票（`apple_declarations.json`）の雛形は 2 で扱います。雛形の言語は既定の `ja` だけで、掲載する言語の質問は 4 で扱います。
 2. **申告票を 1 枚にまとめ、`start` で聞く。** 広告、データ、年齢、暗号化、権利、アカウント作成、ログインの要否、UGC、AI を D に集め、`apple_declarations.json` との二重入力をなくす。`intake` を保存する前でも未回答を指摘する。ソースから下書きを出し、本人は確認するだけにする。
 3. **審査用ログイン情報の経路を作る。** 要否を D に、値を S（環境変数の名前か、パスワード管理の項目名）に置き、Apple は API、Play はブラウザで反映する。ログインが要るアプリでは、これがないと審査で止まります。審査連絡先も同じ経路にそろえ、`start` の連絡先の方針とつなぐ。
 4. **掲載言語、アプリ名、ID の制約を外す。** 掲載する言語を聞いて `locales` に入れる。ストアに出す名前（日本語可）と内部の ID を分ける。Bundle ID とパッケージ名をストアごとに指定できるようにする。SKU を聞く。既定の言語は、Apple ではいつでも変更できると案内を直す。

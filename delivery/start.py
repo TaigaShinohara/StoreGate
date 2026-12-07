@@ -533,13 +533,61 @@ def files(values):
     profile = {"id": app, "name": values["name"], "repo": values["repo"], "targets": targets}
     releases = {}
     for platform in targets:
-        base = {"app": app, "platform": platform, "version": values["version"], "build": values["build"]}
+        base = {"app": app, "platform": platform, "version": values["version"], "build": values["build"],
+                "metadata": f"{LISTING_DIR}/{platform}", "pack": PACK_DIR}
         if method == "flutter" and platform in COMMANDS:
             base["artifact_pattern"] = str(Path(values["repo"]) / COMMANDS[platform][1])
         releases[f"release-{platform}-production.json"] = {**base, "track": "production"}
         if platform == "android" and values.get("play_account") != "organization":
             releases["release-android-closed.json"] = {**base, "track": "closed"}
     return app, profile, releases
+
+
+LISTING_DIR = "listing"
+PACK_DIR = "pack"
+DEFAULT_LOCALES = ("ja",)
+REVIEW_NOTES = "review_information/notes.txt"
+# One file per value the store draft takes. The names are the ones `stores.py` reads and `scripts/metadata-audit.py` audits.
+LISTING_FIELDS = {
+    "apple": (("name", "アプリ名（2〜30文字）"), ("subtitle", "サブタイトル（30文字まで）"),
+              ("description", "説明（4000文字まで）"), ("keywords", "キーワード（カンマ区切り、100バイトまで）"),
+              ("promotional_text", "プロモーション用テキスト（170文字まで、任意）"),
+              ("support_url", "サポートページの公開URL"), ("privacy_url", "プライバシーポリシーの公開URL"),
+              ("marketing_url", "マーケティングURL（任意）")),
+    "android": (("name", "アプリ名（30文字まで）"), ("short_description", "短い説明（80文字まで）"),
+                ("full_description", "詳しい説明（4000文字まで）"), ("privacy_url", "プライバシーポリシーの公開URL")),
+}
+NOT_COVERED = ("年齢・暗号化などの申告（`apple_declarations.json`）は、この雛形に含まれません。用意するまでストアへ反映されません。",
+               f"掲載画像は `{PACK_DIR}/` に、素材パック（`02_images/` と `07_submission/image-manifest.json`）として置きます。")
+
+
+def listing_files(values):
+    """Empty listing files for each chosen store, so the release records can name a listing folder from the start.
+    Paths are relative to the folder `start --finish` writes into. The caller never overwrites a file that exists."""
+    result = {}
+    for platform in platforms_of(values):
+        root = f"{LISTING_DIR}/{platform}"
+        for locale in DEFAULT_LOCALES:
+            for name, _ in LISTING_FIELDS[family(platform)]:
+                result[f"{root}/{locale}/{name}.txt"] = ""
+        if platform != "android":
+            result[f"{root}/{REVIEW_NOTES}"] = ""
+    result[f"{LISTING_DIR}/README.md"] = listing_readme(values)
+    return result
+
+
+def listing_readme(values):
+    lines = ["# 掲載原稿", "",
+             "`start --finish` が作った空の原稿です。各ファイルに値を1つずつ書きます。連絡先のメールや電話、認証情報は書きません。",
+             "書いたら `resume <ID> --prepare` で監査します。空のままのファイルは監査で指摘されます。", ""]
+    for platform in platforms_of(values):
+        lines += [f"## {platform}（`{platform}/<言語>/`）", ""]
+        lines += [f"- `{name}.txt` {title}" for name, title in LISTING_FIELDS[family(platform)]]
+        if platform != "android":
+            lines.append(f"- `{platform}/{REVIEW_NOTES}` 審査メモ（4000文字まで。初回の提出では必須）")
+        lines.append("")
+    lines += ["## この雛形に含まれないもの", "", *[f"- {item}" for item in NOT_COVERED], ""]
+    return "\n".join(lines)
 
 
 # Store-side IDs that only exist after the person has created the app record in the store.

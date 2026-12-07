@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import start as guide
-from storegate import database, execute, fetch, save_config
+from storegate import database, execute, fetch, save_config, snapshot
 
 
 class StartTests(unittest.TestCase):
@@ -236,9 +236,42 @@ class StartTests(unittest.TestCase):
         self.assertEqual("simple-timer", profile["id"])
         self.assertEqual("appbundle", profile["targets"]["android"]["build_command"][2])
         self.assertEqual({"profile.json", "release-android-production.json", "release-android-closed.json",
-                          "release-ios-production.json"}, {path.name for path in folder.iterdir()})
+                          "release-ios-production.json", "listing", "pack"}, {path.name for path in folder.iterdir()})
         with database(self.folder) as db:
             self.assertEqual([], db.execute("SELECT id FROM profiles").fetchall())
+
+    def test_finish_links_an_empty_listing_folder_and_keeps_what_the_person_wrote(self):
+        self.answer_all()
+        result = self.start(finish=True)
+        folder = Path(result["folder"])
+        for name in ("release-ios-production.json", "release-android-production.json", "release-android-closed.json"):
+            release = json.loads((folder / name).read_text())
+            self.assertEqual((f"listing/{release['platform']}", "pack"), (release["metadata"], release["pack"]))
+        self.assertEqual("", (folder / "listing/ios/ja/description.txt").read_text())
+        self.assertEqual("", (folder / "listing/ios/review_information/notes.txt").read_text())
+        self.assertTrue((folder / "listing/android/ja/short_description.txt").is_file())
+        self.assertFalse((folder / "listing/android/review_information").exists())
+        self.assertFalse((folder / "listing/ios/apple_declarations.json").exists())
+        self.assertIn("listing/ios/ja/name.txt", result["listing"]["created"])
+        self.assertTrue(any("apple_declarations.json" in item for item in result["listing"]["not_covered"]))
+        (folder / "listing/ios/ja/description.txt").write_text("書いた説明")
+        again = self.start(finish=True)
+        self.assertEqual("書いた説明", (folder / "listing/ios/ja/description.txt").read_text())
+        self.assertEqual([], again["listing"]["created"])
+
+    def test_registered_releases_point_at_the_listing_and_wait_for_images(self):
+        self.answer_all()
+        folder = Path(self.start(finish=True)["folder"])
+        self.start(register=True)
+        with database(self.folder) as db:
+            release = json.loads(db.execute("SELECT data FROM releases WHERE id = ?",
+                                            ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
+            profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
+            self.assertEqual(str((folder / "listing/ios").resolve()), release["metadata"])
+            with patch("storegate.git_source", return_value="src"):
+                checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
+        self.assertEqual("pending", checks["screenshots"]["state"])
+        self.assertIn("image-manifest.json", checks["screenshots"]["message"])
 
     def test_changing_an_answer_after_finish_requires_finishing_again(self):
         self.answer_all()

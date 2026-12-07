@@ -538,9 +538,15 @@ class DeliveryTests(unittest.TestCase):
             self.assertIsNone(pack_digest(release))
             self.assertIsNone(pack_digest({}))
             adapter = Mock()
-            self.assertEqual(sync_apple_pack(adapter, release), {})
-            adapter.assert_not_called()
+            self.assertEqual(["review_notes", "age_rating", "export_compliance"],
+                             [item["item"] for item in sync_apple_pack(adapter, release)["skipped"]])
+            no_listing = sync_apple_pack(adapter, {"build": "111"})["skipped"]
+            self.assertEqual(3, len(no_listing))
+            self.assertTrue(all("metadata" in item["reason"] for item in no_listing))
             Path(pack, "review_information").mkdir()
+            Path(pack, "review_information", "notes.txt").write_text("\n")
+            self.assertIn("review_notes", [item["item"] for item in sync_apple_pack(adapter, release)["skipped"]])
+            adapter.assert_not_called()
             Path(pack, "review_information", "notes.txt").write_text("Use the sample catalog.")
             Path(pack, "apple_declarations.json").write_text(json.dumps(
                 {"ageRating": {"gambling": False}, "usesNonExemptEncryption": False}))
@@ -1121,7 +1127,8 @@ class DeliveryTests(unittest.TestCase):
             adapter = Mock()
             adapter.sync_version_terms.return_value = {"state": "version_terms_verified"}
             adapter.sync_free_price.return_value = {"state": "price_verified"}
-            self.assertEqual(sync_apple_terms(adapter, {"publication": "manual"}), {})
+            self.assertEqual(["version_terms", "price"],
+                             [item["item"] for item in sync_apple_terms(adapter, {"publication": "manual"})["skipped"]])
             release = {"metadata": folder, "publication": "manual", "price": "Free"}
             self.assertEqual(sync_apple_terms(adapter, release),
                              {"version_terms": "version_terms_verified", "price": "price_verified"})
@@ -1134,7 +1141,10 @@ class DeliveryTests(unittest.TestCase):
             adapter.sync_version_terms.assert_called_with(release, "2026 Fixture")
             adapter.sync_free_price.assert_called_with(release, "JPN")
             adapter.reset_mock()
-            self.assertEqual(sync_apple_terms(adapter, {"metadata": folder, "price": "JPY 400"}), {})
+            left = sync_apple_terms(adapter, {"metadata": folder, "price": "JPY 400"})
+            self.assertEqual({"skipped"}, set(left))
+            self.assertEqual(["version_terms", "price"], [item["item"] for item in left["skipped"]])
+            self.assertIn("公式画面", left["skipped"][1]["reason"])
             adapter.sync_free_price.assert_not_called()
             adapter.sync_version_terms.assert_not_called()
 

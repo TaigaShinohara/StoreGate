@@ -17,7 +17,7 @@ from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assets import PLAY_COUNTS, SLOTS, inspect_images
+from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
 from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
@@ -738,7 +738,8 @@ def snapshot(db, profile, release):
     keys = contexts(profile, target, release, source, images, artifact)
     keys["finding_review"] = fingerprint([keys["source"], keys["checklist"], artifact.get("sha256")])
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
-    stages = [finding("screenshots", "pending" if not release.get("pack") else "blocked" if problems else "pass",
+    stages = [finding("screenshots", "pending" if not release.get("pack") or problems == [EMPTY_PACK]
+                      else "blocked" if problems else "pass",
                       "\n".join(problems) if problems else f"{len(images)} 枚の掲載画像を照合しました。"), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
@@ -1096,33 +1097,55 @@ def pack_digest(release):
     return found or None
 
 
+def skipped(item, reason):
+    return {"item": item, "reason": reason}
+
+
+NO_LISTING = "この版に掲載原稿フォルダ（metadata）が登録されていません。版の設定に metadata を指定して release をやり直してください。"
+
+
 def sync_apple_pack(adapter, release):
-    """Save the review notes and declarations that the owner wrote into the listing folder, if any."""
-    from stores import apple_declarations_from_pack, review_notes_from_pack
+    """Save the review notes and declarations that the owner wrote into the listing folder.
+    Whatever is not saved is named in `skipped` with the reason, so a quiet no-op cannot pass for done."""
+    from stores import DECLARATIONS_FILE, REVIEW_NOTES_FILE, apple_declarations_from_pack, review_notes_from_pack
     if not release.get("metadata"):
-        return {}
-    folder, done = Path(release["metadata"]), {}
-    if (folder / PACK_FILES[0]).is_file():
+        return {"skipped": [skipped(name, NO_LISTING) for name in ("review_notes", "age_rating", "export_compliance")]}
+    folder, done, left = Path(release["metadata"]), {}, []
+    notes = folder / PACK_FILES[0]
+    if notes.is_file() and notes.read_text().strip():
         done["review_notes"] = adapter.sync_review_notes(release, review_notes_from_pack(release))["state"]
+    else:
+        left.append(skipped("review_notes", f"審査メモの原稿 {REVIEW_NOTES_FILE} がないか、空です。書くと反映します。"))
     if (folder / PACK_FILES[1]).is_file():
         answers = apple_declarations_from_pack(release)
         done["age_rating"] = adapter.sync_age_rating(release, answers["ageRating"])["state"]
         done["export_compliance"] = adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])["state"]
-    return done
+    else:
+        reason = f"申告の回答 {DECLARATIONS_FILE} が掲載原稿フォルダにありません。年齢制限と暗号化はApp Store Connectで未設定のままです。"
+        left += [skipped("age_rating", reason), skipped("export_compliance", reason)]
+    return {**done, **({"skipped": left} if left else {})}
 
 
 def sync_apple_terms(adapter, release):
-    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched."""
+    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched.
+    Whatever is not set is named in `skipped` with the reason."""
     from stores import RELEASE_TYPES, apple_declarations_from_pack
     if not release.get("metadata"):
-        return {}
+        return {"skipped": [skipped(name, NO_LISTING) for name in ("version_terms", "price")]}
     answers = apple_declarations_from_pack(release) if (Path(release["metadata"]) / PACK_FILES[1]).is_file() else {}
-    done = {}
+    done, left = {}, []
     if release.get("publication") in RELEASE_TYPES:
         done["version_terms"] = adapter.sync_version_terms(release, answers.get("copyright"))["state"]
-    if str(release.get("price") or "").strip().lower() == "free":
+    else:
+        left.append(skipped("version_terms", "公開方式（manual か automatic）が未定です。"))
+    price = str(release.get("price") or "").strip().lower()
+    if price == "free":
         done["price"] = adapter.sync_free_price(release, answers.get("baseTerritory"))["state"]
-    return done
+    elif price:
+        left.append(skipped("price", "無料以外の価格は自動で設定しません。App Store Connectの公式画面で設定してください。"))
+    else:
+        left.append(skipped("price", "価格が未定です。"))
+    return {**done, **({"skipped": left} if left else {})}
 
 
 REVIEW_STAGES = (("rejected", REVIEW_REJECTED), ("in_review", {"IN_REVIEW"}), ("waiting", REVIEW_WAIT),
@@ -1909,10 +1932,22 @@ def execute(folder, db, args, *, already_locked=False):
                 (target_folder / "profile.json").write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n")
                 for name, release in releases.items():
                     (target_folder / name).write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n")
+                # 掲載原稿の雛形。本人が書いた原稿を消さないよう、すでにあるファイルは上書きしない。
+                created = []
+                for name, text in guide.listing_files(draft["answers"]).items():
+                    path = target_folder / name
+                    if not path.exists():
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(text)
+                        created.append(name)
+                (target_folder / guide.PACK_DIR).mkdir(exist_ok=True)
                 draft = {**draft, "written": app}
                 save_config(db, "settings", draft)
                 return {"start": {**guide.report(draft), "state": "files_ready", "folder": str(target_folder),
                                   "files": ["profile.json", *releases],
+                                  "listing": {"folder": str(target_folder / guide.LISTING_DIR),
+                                              "pack": str(target_folder / guide.PACK_DIR), "created": created,
+                                              "not_covered": list(guide.NOT_COVERED)},
                                   "next": "内容を確認し、問題なければ `start --register` を実行してください。"}}
             if draft["written"] != app:
                 raise ValueError("回答が変わりました。もう一度 --finish で登録用ファイルを作り直してください。")
@@ -2330,7 +2365,9 @@ def execute(folder, db, args, *, already_locked=False):
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})
             if release["track"] == "production":
-                result = {**result, **sync_apple_terms(adapter, release), **sync_apple_pack(adapter, release)}
+                terms, pack = sync_apple_terms(adapter, release), sync_apple_pack(adapter, release)
+                left = [*terms.pop("skipped", []), *pack.pop("skipped", [])]
+                result = {**result, **terms, **pack, **({"skipped": left} if left else {})}
             return result
         if command == "review-draft":
             if release["platform"] == "android":
