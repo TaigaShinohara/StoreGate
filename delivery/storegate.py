@@ -1262,7 +1262,7 @@ def sync_apple_info(adapter, release, target):
     if categories:
         done["categories"] = adapter.sync_categories(release, *categories)["state"]
     else:
-        left.append(skipped("categories", "カテゴリが未定です。`start` の「App Storeのカテゴリ」か、プロファイルの categories で決めます。"))
+        left.append(skipped("categories", "カテゴリが未定です（主カテゴリは審査提出に必須）。`start` の「App Storeのカテゴリ」か、プロファイルの categories で決めます。"))
     answer = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}.get("rights")
     if answer in CONTENT_RIGHTS:
         done["content_rights"] = adapter.sync_content_rights(release, CONTENT_RIGHTS[answer])["state"]

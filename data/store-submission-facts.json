@@ -1,0 +1,286 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-07",
+  "description": "What the store operators' own pages state about the items docs/SUBMISSION-INTAKE-MAP.md had left open. A verified entry names the page and the day it was read; an unverified one states no fact, only the open question.",
+  "facts": [
+    {
+      "id": "APPLE-ENROLL-REQUIREMENTS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "An individual needs an Apple Account with two-factor authentication, legal age, legal name and address. An organization needs legal entity status, binding authority, a D-U-N-S number (government excepted), a domain email and a public website. The fee is 99 USD a year, differs by region, and some organizations can ask for a waiver.",
+      "source_url": "https://developer.apple.com/help/account/membership/program-enrollment/",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-ENROLL-DUNS-TIME",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Receiving a D-U-N-S number takes up to five business days, plus up to two for Apple to receive it.",
+      "source_url": "https://developer.apple.com/help/account/membership/D-U-N-S/",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-ENROLL-REVIEW-TIME",
+      "store": "apple",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://developer.apple.com/programs/enroll/",
+      "open_question": "No page read states how long the enrollment review takes."
+    },
+    {
+      "id": "APPLE-ENCRYPTION-KEYS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Info.plist takes ITSAppUsesNonExemptEncryption (Boolean) and, when it is YES, ITSEncryptionExportComplianceCode (the code Apple issues after reviewing documents).",
+      "source_url": "https://developer.apple.com/tutorials/data/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the JSON of Apple's own reference page."
+    },
+    {
+      "id": "APPLE-CONTENT-RIGHTS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Content Rights is required to submit and is not marked as editable at any time.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/required-localizable-and-editable-properties",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-MADE-FOR-KIDS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Made for Kids is optional, only for a 4+ or 9+ rating, and cannot be changed after App Review approves it.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/manage-app-information/set-an-app-age-rating",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-REQUIRED-APP-INFORMATION",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Required to submit: Name, Age Rating, Bundle ID, SKU, Content Rights, Primary Language, Primary Category, DSA Status, Support URL, Version Number, Copyright, App Review information, Version Release Settings, App Availability, Price, Privacy Policy URL and Data Types. Secondary Category is optional.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/required-localizable-and-editable-properties",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-REQUIRED-VERSION-INFORMATION",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Screenshots, Description, Keywords, Support URL and Copyright are required. What's New is required from the second version. App previews and Marketing URL are optional. A sign-in is required only when the app needs one.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-IAP-REVIEW-ASSETS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "An in-app purchase and a subscription require a Reference Name and an App Review screenshot. Review Notes are optional.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/required-localizable-and-editable-properties",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-REVIEW-ATTACHMENT",
+      "store": "apple",
+      "status": "verified",
+      "fact": "App Review takes supporting documents as attachments, and the required-property list has no row for them.",
+      "source_url": "https://developer.apple.com/distribute/app-review/",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-REVIEW-ATTACHMENT-FORMAT",
+      "store": "apple",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://developer.apple.com/distribute/app-review/",
+      "open_question": "No page read states which file formats an attachment may have."
+    },
+    {
+      "id": "APPLE-APP-PRIVACY-API",
+      "store": "apple",
+      "status": "verified",
+      "fact": "The App Store Connect API index, followed into its sub-groups, lists no endpoint for the App Privacy data-use answers. Apple's help describes them as web steps only.",
+      "source_url": "https://developer.apple.com/tutorials/data/documentation/appstoreconnectapi",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the JSON of Apple's own reference page."
+    },
+    {
+      "id": "APPLE-PRICE-AVAILABILITY-API",
+      "store": "apple",
+      "status": "verified",
+      "fact": "POST /v1/appPriceSchedules needs app, baseTerritory and manualPrices. POST /v2/appAvailabilities needs availableInNewTerritories, app and territoryAvailabilities, and its page describes it for pre-orders.",
+      "source_url": "https://developer.apple.com/tutorials/data/documentation/appstoreconnectapi",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the JSON of Apple's own reference page."
+    },
+    {
+      "id": "APPLE-PRICE-REPOST-EFFECT",
+      "store": "apple",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://developer.apple.com/tutorials/data/documentation/appstoreconnectapi",
+      "open_question": "No page read says whether posting a price schedule for a live app replaces or adds to the planned changes, or whether the availability endpoint changes a released app."
+    },
+    {
+      "id": "APPLE-AVAILABILITY-REQUIRED",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Availability must be set before submission; a later change takes up to 24 hours.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/manage-availability-for-your-app-on-the-app-store",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-DSA-MISSING-STATUS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Since 17 February 2025, apps without a trader status are removed from the App Store in the EU until the status is given and verified.",
+      "source_url": "https://developer.apple.com/news/?id=einwn76m",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "APPLE-CUSTOM-EULA",
+      "store": "apple",
+      "status": "verified",
+      "fact": "A custom license agreement is optional; without one Apple's standard EULA applies.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/manage-app-information/provide-a-custom-license-agreement",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary."
+    },
+    {
+      "id": "PLAY-FINANCIAL-DECLARATION",
+      "store": "android",
+      "status": "verified",
+      "fact": "Every published app, closed and open testing included, completes the Financial features declaration, also when it has none.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/13849271",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-HEALTH-DECLARATION",
+      "store": "android",
+      "status": "verified",
+      "fact": "Every published app, closed and open testing included, completes the Health apps declaration, also when it has no health feature.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/14738291",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-GOVERNMENT-DECLARATION",
+      "store": "android",
+      "status": "verified",
+      "fact": "Developers complete the Government apps declaration; the page states no exemption.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9514050",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-NEWS-DECLARATION",
+      "store": "android",
+      "status": "verified",
+      "fact": "Only in-scope news and magazine apps submit the News and magazine apps declaration.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/16189314",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-BACKGROUND-LOCATION",
+      "store": "android",
+      "status": "verified",
+      "fact": "Background location needs a permissions declaration, a demo video, a prominent in-app disclosure and a privacy policy.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9799150",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-FOREGROUND-SERVICE",
+      "store": "android",
+      "status": "verified",
+      "fact": "An app targeting Android 14 or later declares each foreground service type with a description, the user impact, a video and a use case.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/13392821",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-DEFAULT-LANGUAGE-CHANGE",
+      "store": "android",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859152",
+      "open_question": "The help pages read do not say whether the default language can change after the app is created."
+    },
+    {
+      "id": "PLAY-DATA-SAFETY-WHO",
+      "store": "android",
+      "status": "verified",
+      "fact": "Apps published on closed, open or production tracks complete Data safety, also when they collect nothing; internal-testing-only apps need not.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/10787469",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-DATA-SAFETY-API-STATE",
+      "store": "android",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety",
+      "open_question": "Neither page says in which submission state an API upload leaves the form, and the page body lists only example question IDs."
+    },
+    {
+      "id": "PLAY-ORGANIZATION-TESTING",
+      "store": "android",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/14151465",
+      "open_question": "The closed-testing requirement is stated for new personal accounts. No page read says organization accounts are exempt or states a wait for them."
+    },
+    {
+      "id": "PLAY-ORGANIZATION-ONLY-APPS",
+      "store": "android",
+      "status": "verified",
+      "fact": "Financial, health, VPN and government apps need an organization account.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/13634885",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "PLAY-CATEGORY-REQUIRED",
+      "store": "android",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859673",
+      "open_question": "Choosing a category is listed as a setup task and up to five tags can be added; neither is labelled mandatory or optional."
+    },
+    {
+      "id": "PLAY-UGC-AI-DECLARATION",
+      "store": "android",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9876937",
+      "open_question": "The policy pages set in-app requirements and describe no separate UGC or generative-AI declaration."
+    },
+    {
+      "id": "PLAY-ONE-TIME-PRODUCT-ID-LENGTH",
+      "store": "android",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts",
+      "open_question": "No page read states a maximum length for a one-time product ID."
+    },
+    {
+      "id": "PLAY-DEVICE-VERIFICATION",
+      "store": "android",
+      "status": "verified",
+      "fact": "A new personal account verifies a non-rooted physical Android 10 or later device in the Play Console mobile app before publishing.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/14316361",
+      "verified_on": "2026-12-07",
+      "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    }
+  ]
+}

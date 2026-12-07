@@ -226,6 +226,7 @@ def main():
     validate_lead_times()
     validate_pages_hosting()
     validate_store_contacts()
+    validate_submission_facts()
     validate_id_rules()
     validate_update_checks()
     check_versions()
@@ -445,6 +446,44 @@ def validate_update_checks():
                 warnings.append(f"update check '{did}' source was last read {(today - day).days} days ago. Re-read {d['source_url']}")
 
 
+SUBMISSION_FACTS = os.environ.get("SUBMISSION_FACTS_FILE", os.path.join(ROOT, "data", "store-submission-facts.json"))
+
+
+def validate_submission_facts():
+    """A verified fact carries what was read and when; an unverified one states no fact, only the open question."""
+    try:
+        with open(SUBMISSION_FACTS, encoding="utf-8") as f:
+            entries = json.load(f)["facts"]
+    except Exception as e:
+        errors.append(f"Failed to parse store-submission-facts.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"submission fact '{did}' is listed twice")
+        seen_ids.add(did)
+        if d.get("store") not in ("apple", "android"):
+            errors.append(f"submission fact '{did}' has store '{d.get('store')}', must be apple or android")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"submission fact '{did}' has a source_url that is not an https address")
+        status = d.get("status")
+        if status == "unverified":
+            if d.get("fact") or "verified_on" in d or not str(d.get("open_question") or "").strip():
+                errors.append(f"submission fact '{did}' is unverified: state only the open question")
+        elif status != "verified":
+            errors.append(f"submission fact '{did}' has status '{status}', must be verified or unverified")
+        else:
+            if not str(d.get("fact") or "").strip() or not str(d.get("source_note") or "").strip():
+                errors.append(f"submission fact '{did}' needs a fact and a source_note")
+            day = parse_day(d.get("verified_on"))
+            if not day or day > today:
+                errors.append(f"submission fact '{did}' needs verified_on as YYYY-MM-DD, not in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"submission fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
 def check_versions():
     """VERSION, both data files and CITATION.cff must name the same release."""
     vfile = os.environ.get("VERSION_FILE", os.path.join(ROOT, "VERSION"))
@@ -454,7 +493,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

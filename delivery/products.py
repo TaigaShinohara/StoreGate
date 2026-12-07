@@ -131,7 +131,7 @@ def script(release, target):
             note = root / item["id"] / "review_note.txt" if root else None
             if note and note.is_file() and note.read_text().strip():
                 enter.append(("Review Notes", note.read_text().strip()))
-            decide += ["Reference Name（64文字以内。利用者には見えない）", "審査用のスクリーンショット（必須かは未確認）"]
+            decide += ["Reference Name（64文字以内。利用者には見えない）", "審査用のスクリーンショット（必須）"]
             if subscription:
                 decide.append("サブスクリプショングループとその表示名")
         else:

@@ -75,7 +75,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
-| Apple: Developer Program への加入 | 未確認（加入ページは未読） | 加入済みか | P | 本人 | 不可 | 済（`apple_account`） | 未確認 |
+| Apple: Developer Program への加入 | 必須。組織は D-U-N-S が必要。年 99 USD（地域で異なる）。審査の日数は未確認 | 加入済みか | P | 本人 | 不可 | 済（`apple_account`） | F |
 | Apple: 最新の契約への同意 | 必須。Account Holder が同意するまでアプリを追加できない | 同意済みか（Account Holder は誰か） | X | 本人 | 不可 | 一部（`intake` の `account_setup` で版ごとに聞く。`start` では手順の表示だけ） | A3 |
 | Apple: Paid Apps Agreement、税務、銀行口座 | 条件付き（有料アプリかアプリ内課金がある場合）。同意は Account Holder だけ | 有料または課金の予定があるか。あるなら契約・税・口座は済みか | X | 本人 | 不可 | 未 | A10, A12 |
 | Apple: DSA のトレーダー申告 | 必須（EU に配信しなくても申告が要る）。トレーダーなら住所・電話・メール | トレーダーか、そうでないか、未定か | P（区分だけ）。連絡先は S | 本人（申告）、ブラウザ（確認） | 不可 | 未 | A13 |
@@ -119,7 +119,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Apple: Support URL | 必須。実際の連絡先に至るURL | ページの置き場所 | M | API | 不可 | 一部（置き場所は聞く。URL を M に書く段取りが `start` の成果物にない） | A1, AA |
 | Apple: Marketing URL | 記載なし | 聞かない（任意） | M | API | 不可 | 済 | A1, AA |
 | Apple: Privacy Policy URL | 必須（iOS と macOS） | ページの置き場所 | M | API（`privacyPolicyUrl`） | 不可 | 済（`privacy_url.txt` を反映） | A2, A5, AA |
-| Apple: Category（Primary、Secondary） | 記載なし（必須かは未確認） | カテゴリ（候補から選ぶ） | P | API（`primaryCategory` ほか） | 一部可（提案） | 済（`start` で ID を聞き、Apple が返す一覧と照合して反映。サブカテゴリは未対応） | A2, AA |
+| Apple: Category（Primary、Secondary） | 主カテゴリは必須、副は任意 | カテゴリ（候補から選ぶ） | P | API（`primaryCategory` ほか） | 一部可（提案） | 済（`start` で ID を聞き、Apple が返す一覧と照合して反映。サブカテゴリは未対応） | A2, AA, F |
 | Apple: Copyright | 必須。取得年と権利者名 | 権利者名（年は自動） | M | API（`copyright`） | 一部可（LICENSE から） | 済（権利者名を `start` で聞き、年を付けて反映。`apple_declarations.json` が優先） | A1, AA |
 | Apple: Screenshots | 必須 | 対応端末（枚数の計画） | 素材パック | API | 不可（撮影が要る） | 済（照合と反映） | A1 |
 | Apple: App Preview | 任意（最大 3 件） | 聞かない | 素材パック | API | 不可 | 未 | A1 |
@@ -130,7 +130,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Play: Feature graphic（1024×500） | 必須 | 聞かない（作成が要ると最初に知らせる） | 素材パック | API | 不可 | 済 | G9 |
 | Play: Screenshots（端末種別を合わせて 2 枚以上。スマホは 2〜8 枚） | 必須 | 対応端末 | 素材パック | API | 不可 | 一部（スマホと 7・10 インチのタブレット。折りたたみ、TV、Wear などは送らない） | G9 |
 | Play: Preview video | 任意 | 聞かない | M | API（`video`） | 不可 | 未 | G9, GA |
-| Play: App category、Tags | 未確認（該当ページは未読） | カテゴリ（Apple と共用） | P | ブラウザ（API の目次に見当たらない） | 一部可（提案） | 未 | 未確認 |
+| Play: App category、Tags | 初期設定の作業。必須かの明言はない（未確認）。タグは最大 5 個 | カテゴリ（Apple と共用） | P | ブラウザ（API の目次に見当たらない） | 一部可（提案） | 未 | F |
 | Play: Contact details の Email | 必須。ストアに表示される | 連絡先メールの方針 | S | API（`edits.details.contactEmail`）かブラウザ | 不可 | 一部（テストトラックの `draft` が環境変数の値を送る。本番はブラウザ） | G8, GA |
 | Play: Contact details の Phone、Website | 任意 | 電話とサイトを載せるか | S | API かブラウザ | 不可 | 一部（同上） | G8, GA |
 | Play: Release notes（言語ごとに 500 文字） | 記載なし | 掲載文の書き手 | M | API（`releaseNotes`） | 可（変更履歴から） | 一部（`release_notes.txt`。テストトラックは API、本番は `draft` が本文を返してブラウザ） | G18, GA |
@@ -149,11 +149,11 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Apple: 年齢質問の Advertising | 年齢質問票の一部 | 上と共用 | D | API | 可 | 一部 | A8, AA |
 | Play: 広告 ID（Android 13 以上を対象にするなら `AD_ID` 権限の宣言） | 条件付き。Play Console に入力欄はない | 聞かない | ビルド | ビルド | 可（マニフェスト） | 済（ソース監査） | G19 |
 | Apple: 輸出コンプライアンス（暗号化の使用） | 条件付き（暗号化を使う場合）。書類が要るかは質問への回答で決まる | 独自または標準外の暗号を使うか | D | API（`usesNonExemptEncryption`。免除の回答だけ自動化） | 可（暗号ライブラリの有無） | 一部（`encryption` と `apple_declarations.json` の二重入力） | A9, AA |
-| Apple: Content Rights（第三者のコンテンツ） | 記載なし（詳細は未確認） | 第三者のコンテンツを含むか。含むなら権利があるか | D | API（`contentRightsDeclaration`） | 不可 | 済（`rights` の回答から反映） | A2, AA |
+| Apple: Content Rights（第三者のコンテンツ） | 必須 | 第三者のコンテンツを含むか。含むなら権利があるか | D | API（`contentRightsDeclaration`） | 不可 | 済（`rights` の回答から反映） | AA, F |
 | アカウント削除（Apple: アプリ内から削除を始められること。Play: アプリ内の導線と Web の削除依頼リンク） | 条件付き（アプリ内でアカウントを作れる場合）。Play は Data safety の Data deletion の質問が全員に出る | アプリ内でアカウントを作れるか。作れるなら削除の導線と削除用 URL はあるか | D。URL は M | ビルド（導線）、ブラウザか API（Play の URL） | 可（認証の実装の有無） | 未 | A15, G3 |
 | Play: Permissions declaration form（SMS、通話履歴などの高リスクの権限。動画での説明が必須） | 条件付き | 聞かない（マニフェストから検出して、該当時だけ聞く） | D。動画の URL は M | ブラウザ | 可（マニフェスト） | 一部（ソース監査で権限は見る。申告の準備はない） | G6 |
-| Play: バックグラウンド位置情報、フォアグラウンドサービスの種類などの個別の申告 | 未確認（該当ページは未読） | 同上 | D | ブラウザ | 可 | 未 | 未確認 |
-| Play: ニュース、行政、金融、健康のアプリ向けの申告 | 未確認（該当ページは未読） | アプリの分野 | D | ブラウザ | 一部可 | 未 | 未確認 |
+| Play: バックグラウンド位置情報、フォアグラウンドサービスの種類などの個別の申告 | 条件付き（背景の位置情報、Android 14 以上を対象にした FGS）。申告と動画が要る | 同上 | D | ブラウザ | 可 | 未 | F |
+| Play: ニュース、行政、金融、健康のアプリ向けの申告 | 金融と健康は公開する全アプリで必須（「なし」も申告）。行政も申告が要る。ニュースは対象アプリだけ。`play-script` が画面を示す | アプリの分野 | D | ブラウザ | 一部可 | 未 | F |
 | Apple: Regulated Medical Devices、韓国・中国本土・ベトナムの個別要件 | 条件付き（地域とカテゴリによる） | 配信地域とカテゴリから該当時だけ聞く | D | ブラウザ | 不可 | 未 | A2 |
 | UGC、AI 機能 | Apple は年齢質問票の User-Generated Content など。Play の個別の申告は未確認 | ユーザーの投稿があるか。生成 AI を使うか | D | Apple は API。Play は未確認 | 可 | 未 | A8, AA |
 
@@ -165,7 +165,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | Play: Sign-in details（ユーザー名、パスワード、手順。最大 5 組、英語、2 段階認証を避けられること） | 条件付き（ログインや会員で制限がある場合。有料の壁の内側も対象） | 上と共用 | D（要否）。値は S。手順は M | ブラウザ | 可 | 一部（`review-signin` が手順を返す。入力はブラウザ） | G1, G7 |
 | Apple: Contact（氏名、メール、電話は国番号つき） | 必須かは記載なし。いつでも編集できる | 連絡先メールの方針 | S | API | 不可 | 済（`draft` と `review-contact`。値は環境変数。`start` の手順に渡し方が出る） | A1, AA |
 | Apple: Notes（4000 バイト） | 記載なし | 審査員に伝える手順があるか | M（`review_information/notes.txt`） | API | 一部可（下書き） | 一部（ファイルがあれば反映。聞いていない） | A1, AA |
-| Apple: Attachment | 未確認（読めなかった） | 聞かない | 素材パック | 未確認 | 不可 | 未 | 未確認 |
+| Apple: Attachment | 必須の一覧にない。ファイル形式は未確認 | 聞かない | 素材パック | 未確認 | 不可 | 未 | F |
 
 ### 4.6 価格、地域、公開
 
@@ -266,24 +266,24 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | G19 | Advertising ID | https://support.google.com/googleplay/android-developer/answer/6048248 | 本文 |
 | GA | Google Play Developer API の REST リファレンス | https://developers.google.com/android-publisher/api-ref/rest | 目次と一部のリソース |
 
+### 優先順位 10 で読んだ項目（F）
+
+F は `data/store-submission-facts.json` です。項目ごとに、読んだページ、日付、事実を持ちます。前回「一部要約」だった A1、A4、A6 から A14、A16、G2 は、2026-12-07 に原文で読み直しました（上の表の「読み方」は最初の取得のときのものです）。
+
 ### 未確認（読めなかった、または読んだページに書かれていなかった）
 
 | 項目 | 状況 |
 |---|---|
-| Apple Developer Program の加入手続きと日数 | 未読。`data/store-lead-times.json` でも `unverified` |
-| 暗号化の申告に使う Info.plist のキー名 | 読んだ 2 ページに記載なし |
-| Apple の Content Rights と Made for Kids の詳細 | 専用ページを読めていない。A2 の要約だけ |
-| Apple の Category が必須かどうか | A2 に必須の記載なし。提出に必要な項目の一覧ページ（Required, localizable, and editable properties）は未読 |
-| Apple の課金商品の Reference Name、審査用スクリーンショット、審査メモ | A14 に記載なし |
-| Apple の App Review の Attachment | A1 の読めた範囲に記載なし |
-| Apple の App Privacy を設定する API | API の目次の最上位に見当たらない。下位の目次は未読。ないとは断定しない |
-| Apple の価格表と配信地域を設定する API の詳細 | 個別ページが 404。アプリのページの目次に価格表の作成はある |
-| Apple の DSA を申告しない場合の扱い | 公開ページに明記なし |
-| Play のニュース、行政、金融、健康のアプリ向けの申告 | G1 に項目としては出てこない。関連ページは未読 |
-| Play のバックグラウンド位置情報、フォアグラウンドサービスの申告 | answer/9799150、answer/13392821 は未読 |
-| Play の既定の言語を後から変更できるか | G8 と G10 で書き方が違い、確定できない |
-| Play の Data safety の CSV の質問 ID の全一覧と、API で送ったあとの提出状態 | 形式と列は確認。API に読み取りがなく、送ったあとに自動で提出されるかは記載なし |
-| Play の組織アカウントの製品版までの待ち時間 | `data/store-lead-times.json` で `unverified` |
+| Apple Developer Program の加入審査の日数 | 記載なし（D-U-N-S の受け取り日数は確認） |
+| Apple の App Review の Attachment のファイル形式 | 記載なし |
+| Apple の App Privacy を設定する API | 目次を下位までたどって見当たらない。ないと明言した文はない |
+| 公開中アプリの価格表や配信地域を API で送った場合の扱い | 記載なし |
+| Play の既定の言語を後から変更できるか | 記載なし |
+| Play の Data safety の CSV の質問 ID の全一覧と、API で送ったあとの提出状態 | 記載なし。サンプル CSV は開いていない |
+| Play の組織アカウントのテスト要件と待ち時間 | 要件は個人アカウント向けと書かれ、組織の免除の明言はない |
+| Play のカテゴリとタグが必須かどうか | 明言なし |
+| Play の UGC と生成 AI の専用の申告 | 読んだページに記載なし |
+| Play の一回限りの商品 ID の最大長 | 記載なし |
 
 ## 7. 優先して直す順番
 
@@ -317,5 +317,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
    - 対応済み（2026-12-07）。`start` は有料なら基準の国と価格を、課金ありなら商品の一覧（ID、種類、価格、定期購入の期間）を聞き、選んだストアの ID と期間の規則に合わないものを断ります。反映の方法は次のとおりです。Apple のアプリ価格は、価格が未設定のアプリに限り `draft` が API で設定して読み戻します（設定済みの価格は変えません）。Play のアプリ価格は `play-script`、課金商品は両ストアとも `product-script` の台本でブラウザ入力します。商品 ID は変更も再利用もできないため、API では作りません。表示名と説明は `listing/products/` の原稿に書きます。規則は Apple と Google のページを 2026-12-07 に読んで確認しました。
    - 残り: Apple の審査用スクリーンショットとレビューメモが必須か、Play の一回限りの商品 ID の最大長は未確認です。公開中アプリの価格表を API で作り直したときの反映のされ方も未確認のため、変更はしません。コードの Product ID との照合、商品の作成状況の記録はありません。実際のストアの画面と API では試していません。
 10. **未確認の項目を読んで埋める。** 6 章の未確認の表を上から読み、確かめたものを `data/` の出典つきのファイルに移す。「一部要約」のページの必須・任意も、実装の前に原文で確かめ直す。
+   - 対応済み（2026-12-07）。確かめた事実と残った疑問を `data/store-submission-facts.json` に移し、`scripts/validate.py` が出典と日付を検査します。分かったことのうち実装に影響するものを直しました。`play-script` に金融機能、健康アプリ、行政アプリの申告を追加し、課金商品の審査用スクリーンショットを必須と表示し、本人の手続きに Apple の D-U-N-S の日数と Play の端末の確認を追加しました。
+   - 残り: 6 章の未確認の表の項目は、公式ページに記載がありません。申告の回答の質問（金融、健康、行政、ニュース、背景の位置情報、FGS）は `start` に足していないので、画面で本人と確認します。
 
 1 から 3 までで、無料・ログインあり・課金なしのアプリは、提出画面での追加の確認がほぼなくなる見込みです。有料と課金ありのアプリは 9 まで要ります。
