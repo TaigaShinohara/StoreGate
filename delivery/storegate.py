@@ -21,7 +21,7 @@ from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
 from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
-from intake import (APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
+from intake import (play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, registration_matches, save_answers,
                     unresolved as unanswered)
 import fixplan
@@ -1160,7 +1160,7 @@ def sync_apple_pack(adapter, release, target=None):
 
 
 PLAY_SIGNIN_STEPS = (
-    "Play Console の App content > App access で、制限がある旨を選び、Sign-in details を追加する。",
+    "Play Console の App content > Sign-in details（以前の App access）で、制限がある旨を選び、手順を追加する。",
     "ユーザー名・パスワード・手順は、入力する直前に本人から受け取り、ブラウザで入力する。値はファイル・ログ・コミットに書かない。",
     "手順は英語で書く。登録できるのは最大5組。2段階認証や位置の制限を審査で避けられるアカウントにする。",
     "保存できたことだけを読み戻す。Playにはこの欄を書き込むAPIがないため、ここからは反映しません。",
@@ -1185,6 +1185,19 @@ def play_contact():
     return contact, [skipped(names[field], f"{variable} が渡されていないため、Playの値はそのままです。"
                              "認証ランナーから渡すか、Play ConsoleのStore settingsで入力してください。")
                      for field, variable in PLAY_CONTACT_ENV.items() if field not in contact]
+
+
+def play_listing_urls(release, target):
+    """The public URLs a Play declaration screen asks for, read from the listing folder."""
+    folder = release.get("metadata")
+
+    def read(*parts):
+        path = Path(folder).joinpath(*parts) if folder else None
+        text = path.read_text().strip() if path and path.is_file() else ""
+        return text if re.fullmatch(r"https://\S+", text) else ""
+
+    privacy = [read(locale, "privacy_url.txt") for locale in target.get("locales", [])]
+    return list(dict.fromkeys(url for url in privacy if url)), read("account_deletion_url.txt")
 
 
 def review_access(release, target):
@@ -1978,6 +1991,7 @@ def parse():
     safety = commands.add_parser("data-safety", help="Play ConsoleのCSV形式のData safety回答を検査し、--sendでPlayへ送る")
     safety.add_argument("id")
     safety.add_argument("--send", action="store_true", help="検査のあと Play へ送る（フォームの回答を置き換える）")
+    commands.add_parser("play-script", help="APIのないPlayの申告を、保存済みの回答からブラウザ入力の台本にする").add_argument("id")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
@@ -2369,6 +2383,15 @@ def execute(folder, db, args, *, already_locked=False):
                         "next": "--send を付けると Play のData safetyの回答をこのCSVで置き換えます。読み戻しはできません。"}
             return {**Google(target).send_safety_labels(labels), **report,
                     "next": "Play Console の App content > Data safety で内容と提出状態を確認してください。"}
+        if command == "play-script":
+            if release["platform"] != "android":
+                raise ValueError("Google Playの対象版を選んでください。")
+            values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
+            for key, value in (target.get("declarations") or {}).items():
+                values.setdefault(key, value)
+            return {"screens": play_console_script(values, release, *play_listing_urls(release, target)),
+                    "rule": "画面を公式ページと照合し、違う場合は止めて報告する。保存後に readback を確認するまで完了にしない。"
+                            "申告の同意と審査への送信は本人が行う。"}
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
