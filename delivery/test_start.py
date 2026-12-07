@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 import start as guide
-from storegate import database, execute, fetch, save_config
+from intake import checklist
+from storegate import apple_answers, database, execute, fetch, save_config, snapshot
 
 
 class StartTests(unittest.TestCase):
@@ -39,7 +40,9 @@ class StartTests(unittest.TestCase):
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
                   "version": "1.0.0", "build": "1", "default_language": "ja", "app_type": "app",
                   "price_type": "free", "apple_account": "have", "play_account": "personal", "mac": "no",
-                  "pages_place": "github_pages", "pages_connect": "later", "pages_status": "planned", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later"}
+                  "pages_place": "github_pages", "pages_connect": "later", "pages_status": "planned", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later",
+                  "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
+                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt"}
         return self.start({**values, **extra})
 
     def basics_draft(self, platforms):
@@ -100,7 +103,7 @@ class StartTests(unittest.TestCase):
         self.start(finish=True)
         written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
         self.assertEqual(("en-US", "game", "paid"), tuple(written["targets"]["android"][k] for k in ("default_language", "app_type", "price_type")))
-        self.assertEqual({"bundle", "build_method", "build_command", "default_language"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy"})
+        self.assertEqual({"bundle", "build_method", "build_command", "default_language"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations"})
         self.assertEqual("registered", self.start(register=True)["state"])
 
     def test_a_basics_answer_outside_the_choices_is_refused(self):
@@ -198,6 +201,21 @@ class StartTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.start(finish=True)
 
+    def test_a_review_sign_in_gets_a_route_per_store_and_no_value_is_asked(self):
+        plain = " ".join(step["text"] for step in self.answer_all()["procedures"])
+        self.assertNotIn("STOREGATE_REVIEW_SIGNIN_NAME", plain)
+        self.assertNotIn("STOREGATE_REVIEW_CONTACT_FIRST_NAME", plain)
+        report = self.answer_all(app_access="required", contact_public="shared", contact_private="same", contact_ready="ready")
+        self.assertTrue(any("STOREGATE_REVIEW_CONTACT_FIRST_NAME" in step["text"] for step in report["procedures"]))
+        steps = report["procedures"]
+        self.assertTrue(any(step["who"] == "person" and "審査用のアカウントを用意" in step["text"] for step in steps))
+        apple = next(step for step in steps if "STOREGATE_REVIEW_SIGNIN_NAME" in step["text"])
+        self.assertIn("パスワードは送るだけで読み戻さない", apple["text"])
+        play = next(step for step in steps if "Sign-in details" in step["text"])
+        self.assertEqual(("browser", "https://support.google.com/googleplay/android-developer/answer/15748846"),
+                         (play["who"], play["official_page"]))
+        self.assertFalse(any(item["key"].startswith("review_signin") for item in report.get("questions", [])))
+
     def test_every_console_step_names_who_does_it_and_the_agent_uses_the_browser(self):
         report = self.answer_all(pages_status="planned")
         who = {step["who"] for step in report["procedures"]}
@@ -236,9 +254,75 @@ class StartTests(unittest.TestCase):
         self.assertEqual("simple-timer", profile["id"])
         self.assertEqual("appbundle", profile["targets"]["android"]["build_command"][2])
         self.assertEqual({"profile.json", "release-android-production.json", "release-android-closed.json",
-                          "release-ios-production.json"}, {path.name for path in folder.iterdir()})
+                          "release-ios-production.json", "listing", "pack"}, {path.name for path in folder.iterdir()})
         with database(self.folder) as db:
             self.assertEqual([], db.execute("SELECT id FROM profiles").fetchall())
+
+    def test_finish_links_an_empty_listing_folder_and_keeps_what_the_person_wrote(self):
+        self.answer_all()
+        result = self.start(finish=True)
+        folder = Path(result["folder"])
+        for name in ("release-ios-production.json", "release-android-production.json", "release-android-closed.json"):
+            release = json.loads((folder / name).read_text())
+            self.assertEqual((f"listing/{release['platform']}", "pack"), (release["metadata"], release["pack"]))
+        self.assertEqual("", (folder / "listing/ios/ja/description.txt").read_text())
+        self.assertEqual("", (folder / "listing/ios/review_information/notes.txt").read_text())
+        self.assertTrue((folder / "listing/android/ja/short_description.txt").is_file())
+        self.assertFalse((folder / "listing/android/review_information").exists())
+        self.assertFalse((folder / "listing/ios/apple_declarations.json").exists())
+        self.assertIn("listing/ios/ja/name.txt", result["listing"]["created"])
+        self.assertTrue(any("apple_declarations.json" in item for item in result["listing"]["not_covered"]))
+        (folder / "listing/ios/ja/description.txt").write_text("書いた説明")
+        again = self.start(finish=True)
+        self.assertEqual("書いた説明", (folder / "listing/ios/ja/description.txt").read_text())
+        self.assertEqual([], again["listing"]["created"])
+
+    def test_registered_releases_point_at_the_listing_and_wait_for_images(self):
+        self.answer_all()
+        folder = Path(self.start(finish=True)["folder"])
+        self.start(register=True)
+        with database(self.folder) as db:
+            release = json.loads(db.execute("SELECT data FROM releases WHERE id = ?",
+                                            ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
+            profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
+            self.assertEqual(str((folder / "listing/ios").resolve()), release["metadata"])
+            with patch("storegate.git_source", return_value="src"):
+                checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
+        self.assertEqual("pending", checks["screenshots"]["state"])
+        self.assertIn("image-manifest.json", checks["screenshots"]["message"])
+
+    def test_declarations_asked_in_start_reach_the_release_checklist_and_the_apple_answers(self):
+        report = self.answer_all(ugc="pending")
+        self.assertTrue(any("申告が未定" in note and "投稿" in note for note in report["notes"]))
+        folder = Path(self.start(finish=True)["folder"])
+        profile = json.loads((folder / "profile.json").read_text())
+        self.assertEqual("exempt", profile["targets"]["ios"]["declarations"]["encryption"])
+        self.assertNotIn("encryption", profile["targets"]["android"]["declarations"])
+        self.assertNotIn("ugc", profile["targets"]["ios"]["declarations"])
+        self.start(register=True)
+        with database(self.folder) as db:
+            release = json.loads(db.execute("SELECT data FROM releases WHERE id = ?",
+                                            ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
+            profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
+            target = profile["targets"]["ios"]
+            fields = {item["key"]: item for item in checklist(release, target)["fields"]}
+            self.assertEqual(("no", "prefilled"), (fields["ads"]["value"], fields["ads"]["state"]))
+            self.assertEqual("missing", fields["ugc"]["state"])
+            with patch("storegate.git_source", return_value="src"):
+                checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
+            self.assertIn("ユーザーが投稿・共有する内容", checks["intake_production"]["message"])
+            self.assertNotIn("広告", checks["intake_production"]["message"])
+            answers, reasons = apple_answers(release, target)
+            self.assertEqual({"usesNonExemptEncryption": False}, answers)
+            self.assertIn("未回答", reasons["age_rating"])
+            target["declarations"]["ugc"] = "no"
+            answers, reasons = apple_answers(release, target)
+            self.assertEqual({}, reasons)
+            self.assertEqual("NONE", answers["ageRating"]["violenceRealistic"])
+            self.assertEqual((False, False), (answers["ageRating"]["advertising"], answers["ageRating"]["userGeneratedContent"]))
+            self.assertEqual(26, len(answers["ageRating"]))
+            target["declarations"]["sensitive_content"] = "some"
+            self.assertIn("apple_declarations.json", apple_answers(release, target)[1]["age_rating"])
 
     def test_changing_an_answer_after_finish_requires_finishing_again(self):
         self.answer_all()

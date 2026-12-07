@@ -11,7 +11,7 @@ import re
 import subprocess
 
 from idrules import bundle_problem, id_rules
-from intake import PENDING, question
+from intake import APP_DECLARATIONS, PENDING, declaration_questions, question
 from leadtimes import lead_times
 import contacts
 import listing_copy
@@ -45,6 +45,10 @@ def only(item, platforms):
     """Mark a question as asked only when one of these platforms is chosen."""
     return {**item, "only": list(platforms)}
 
+
+DECLARE = declaration_questions()
+DECLARE_HINT = ("ストアの申告（App Privacy・Data safety・年齢・広告・審査用ログインなど）に使います。"
+                "ここで答えると、版ごとの確認リストに最初から入ります。")
 
 ROUNDS = (
     ("platforms", "対象とアプリ", (
@@ -101,6 +105,10 @@ ROUNDS = (
                       (("personal", "個人"), ("organization", "組織"), ("none", "未作成"), ("na", "Androidは対象外"))), ANDROID),
         only(question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
                       (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))), APPLE))),
+    ("declare_data", "申告：データ・広告・対象年齢", (DECLARE["data"], DECLARE["ads"], DECLARE["age"])),
+    ("declare_content", "申告：内容", (DECLARE["sensitive_content"], DECLARE["ugc"], DECLARE["ai"])),
+    ("declare_access", "申告：アカウントと審査", (DECLARE["account_creation"], DECLARE["app_access"], DECLARE["rights"])),
+    ("declare_export", "申告：暗号化", (only(DECLARE["encryption"], APPLE),)),
 )
 FIELDS = {item["key"]: item for _, _, items in ROUNDS for item in items}
 REQUIRED = ("platforms", "name", "framework", "repo", "bundle", "bundle_confirm", "version", "build")
@@ -277,6 +285,7 @@ PLAY_TESTING = "https://support.google.com/googleplay/android-developer/answer/1
 PLAY_SUPPORT = "https://support.google.com/googleplay/android-developer/answer/113477"
 PLAY_RATING = "https://support.google.com/googleplay/android-developer/answer/9859655"
 APPLE_REVIEW = "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information"
+PLAY_SIGNIN = "https://support.google.com/googleplay/android-developer/answer/15748846"
 
 
 def procedures(values):
@@ -322,7 +331,20 @@ def procedures(values):
                           "入力後は、アドレスを記録せず、保存できたことだけを読み戻す", PLAY_RATING))
             steps.append((BROWSER, "Play Console の Store settings > Store listing contact details に、サポートメールを入力する（ストアに表示される）", PLAY_SUPPORT))
         if {"ios", "macos"} & set(platforms):
-            steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前", APPLE_REVIEW))
+            steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前。"
+                          "認証ランナーから STOREGATE_REVIEW_CONTACT_FIRST_NAME・LAST_NAME・PHONE・EMAIL を渡せば、"
+                          "`draft` と `review-contact` がAPIで保存して読み戻す（値は保存しない）", APPLE_REVIEW))
+    if values.get("app_access") == "required":
+        steps.append((PERSON, "審査用のアカウントを用意する（審査中に失効しないもの。2段階認証を審査で避けられること）。"
+                      "ユーザー名とパスワードは、質問票・ファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+        if {"ios", "macos"} & set(platforms):
+            steps.append((BROWSER, "App Store Connect の App Review 情報の Sign-in required に、審査用アカウントを入れる。"
+                          "認証ランナーから STOREGATE_REVIEW_SIGNIN_NAME・STOREGATE_REVIEW_SIGNIN_PASSWORD を渡せば、"
+                          "`draft` と `review-signin` がAPIで保存する（ユーザー名は読み戻す。パスワードは送るだけで読み戻さない）", APPLE_REVIEW))
+        if "android" in platforms:
+            steps.append((BROWSER, "Play Console の App content > App access の Sign-in details に、審査用アカウントと英語の手順を入力する"
+                          "（最大5組。書き込むAPIがないためブラウザで行う）。値は入力する直前にあなたから受け取り、保存できたことだけを読み戻す",
+                          PLAY_SIGNIN))
     chosen_listing = listing_copy.decision(values)["choice"]
     if chosen_listing == "draft":
         steps.append((BROWSER, "掲載文（アプリ名・短い説明・詳しい説明・新機能）の下書きを、アプリのREADME・ソース・既存資料だけを根拠に作る。"
@@ -416,6 +438,8 @@ def notes(values, number):
         result += contacts.notes(values, slug(values.get("name", "")) if values.get("name") != PENDING else "")
     if "listing_copy" in values or number == 99:
         result += listing_copy.notes(values)
+    if "data" in values or number == 99:
+        result += declaration_notes(values)
     if values.get("pages_place") in ("later", PENDING):
         result.append(pages.summary(values)["message"])
     if values.get("pages_place") == "github_pages":
@@ -428,6 +452,23 @@ def notes(values, number):
         if method is not None and method != "later":
             problems = pages.connection_problems(method, pages.connection_signals(repo if repo not in (None, PENDING) else None))
             result += [item["message"] for item in problems if item["code"] != "push_and_pages_unverified"]
+    return result
+
+
+def declaration_notes(values):
+    asked = [key for key in APP_DECLARATIONS if applies(FIELDS[key], values)]
+    open_items = [FIELDS[key]["title"] for key in asked if values.get(key, PENDING) == PENDING]
+    result = []
+    if open_items:
+        result.append("申告が未定です: " + "、".join(open_items) + "。未定のままでも登録できますが、提出前の確認リストに残ります。")
+    if values.get("account_creation") == "yes":
+        result.append("アプリ内でアカウントを作れる場合、アプリ内の削除の導線と、削除を依頼できるWebページが両ストアで必要です。")
+    if values.get("app_access") == "required":
+        result.append("審査用のログイン情報は、ここにもファイルにも書きません。Appleは認証ランナーの環境変数から `review-signin` で、"
+                      "Playはストア画面に入力する直前にあなたから受け取ってブラウザで反映します。")
+    if {"ios", "macos"} & set(platforms_of(values)) and (values.get("sensitive_content") == "some" or values.get("ugc") == "yes"
+                                                           or values.get("age") == "children"):
+        result.append("Appleの年齢制限の回答は自動では作れません。掲載原稿フォルダの apple_declarations.json に ageRating を書きます。")
     return result
 
 
@@ -524,6 +565,11 @@ def files(values):
         for key in ("contact_public", "contact_private", "contact_ready"):
             if values.get(key) not in (None,):
                 target[key] = values[key]
+    for platform, target in targets.items():
+        declared = {key: values[key] for key in APP_DECLARATIONS if values.get(key, PENDING) != PENDING
+                    and (key != "encryption" or platform != "android")}
+        if declared:
+            target["declarations"] = declared
     chosen = pages.decision(values)
     for target in targets.values():
         target["public_pages"] = chosen["place"]
@@ -533,13 +579,62 @@ def files(values):
     profile = {"id": app, "name": values["name"], "repo": values["repo"], "targets": targets}
     releases = {}
     for platform in targets:
-        base = {"app": app, "platform": platform, "version": values["version"], "build": values["build"]}
+        base = {"app": app, "platform": platform, "version": values["version"], "build": values["build"],
+                "metadata": f"{LISTING_DIR}/{platform}", "pack": PACK_DIR}
         if method == "flutter" and platform in COMMANDS:
             base["artifact_pattern"] = str(Path(values["repo"]) / COMMANDS[platform][1])
         releases[f"release-{platform}-production.json"] = {**base, "track": "production"}
         if platform == "android" and values.get("play_account") != "organization":
             releases["release-android-closed.json"] = {**base, "track": "closed"}
     return app, profile, releases
+
+
+LISTING_DIR = "listing"
+PACK_DIR = "pack"
+DEFAULT_LOCALES = ("ja",)
+REVIEW_NOTES = "review_information/notes.txt"
+# One file per value the store draft takes. The names are the ones `stores.py` reads and `scripts/metadata-audit.py` audits.
+LISTING_FIELDS = {
+    "apple": (("name", "アプリ名（2〜30文字）"), ("subtitle", "サブタイトル（30文字まで）"),
+              ("description", "説明（4000文字まで）"), ("keywords", "キーワード（カンマ区切り、100バイトまで）"),
+              ("promotional_text", "プロモーション用テキスト（170文字まで、任意）"),
+              ("support_url", "サポートページの公開URL"), ("privacy_url", "プライバシーポリシーの公開URL"),
+              ("marketing_url", "マーケティングURL（任意）")),
+    "android": (("name", "アプリ名（30文字まで）"), ("short_description", "短い説明（80文字まで）"),
+                ("full_description", "詳しい説明（4000文字まで）"), ("privacy_url", "プライバシーポリシーの公開URL")),
+}
+NOT_COVERED = ("Appleの年齢制限と暗号化は、`start` の申告の回答から作ります（当てはまる内容がない場合）。当てはまる内容がある場合や、"
+               "基準の地域・著作権表示を指定する場合は、`apple_declarations.json` を各ストアの原稿フォルダに書きます。",
+               f"掲載画像は `{PACK_DIR}/` に、素材パック（`02_images/` と `07_submission/image-manifest.json`）として置きます。")
+
+
+def listing_files(values):
+    """Empty listing files for each chosen store, so the release records can name a listing folder from the start.
+    Paths are relative to the folder `start --finish` writes into. The caller never overwrites a file that exists."""
+    result = {}
+    for platform in platforms_of(values):
+        root = f"{LISTING_DIR}/{platform}"
+        for locale in DEFAULT_LOCALES:
+            for name, _ in LISTING_FIELDS[family(platform)]:
+                result[f"{root}/{locale}/{name}.txt"] = ""
+        if platform != "android":
+            result[f"{root}/{REVIEW_NOTES}"] = ""
+    result[f"{LISTING_DIR}/README.md"] = listing_readme(values)
+    return result
+
+
+def listing_readme(values):
+    lines = ["# 掲載原稿", "",
+             "`start --finish` が作った空の原稿です。各ファイルに値を1つずつ書きます。連絡先のメールや電話、認証情報は書きません。",
+             "書いたら `resume <ID> --prepare` で監査します。空のままのファイルは監査で指摘されます。", ""]
+    for platform in platforms_of(values):
+        lines += [f"## {platform}（`{platform}/<言語>/`）", ""]
+        lines += [f"- `{name}.txt` {title}" for name, title in LISTING_FIELDS[family(platform)]]
+        if platform != "android":
+            lines.append(f"- `{platform}/{REVIEW_NOTES}` 審査メモ（4000文字まで。初回の提出では必須）")
+        lines.append("")
+    lines += ["## この雛形に含まれないもの", "", *[f"- {item}" for item in NOT_COVERED], ""]
+    return "\n".join(lines)
 
 
 # Store-side IDs that only exist after the person has created the app record in the store.

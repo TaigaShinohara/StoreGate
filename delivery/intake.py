@@ -7,7 +7,11 @@ PENDING = "pending"
 WORLDWIDE = "worldwide"
 WORLDWIDE_LABEL = "全世界"
 BASE = ("first", "price", "regions", "purchases", "publication")
-DECLARATIONS = ("ads", "data", "age", "rights", "encryption", "app_access", "support", "public_support")
+DECLARATIONS = ("ads", "data", "age", "sensitive_content", "ugc", "ai", "account_creation", "rights", "encryption",
+                "app_access", "support", "public_support")
+# Asked once in `start` and kept on the profile target, so a release starts with them answered.
+APP_DECLARATIONS = ("data", "ads", "age", "sensitive_content", "ugc", "ai", "account_creation", "app_access", "rights",
+                    "encryption")
 DISTRIBUTION = ("tester_group", "tester_roster", "delivery_method")
 REUSABLE = {"price", "regions", "publication", "supported_devices", "support", "public_support", "delivery_method"}
 DEVICE_KEYS = ("iphone", "ipad", "android_phone", "android_tablet", "mac")
@@ -30,6 +34,69 @@ SUPPORT = (("reply", "返信のみ・対応完了後30日以内に削除"),
            ("documented", "別の確定済み運用を既存の公開ポリシー／申告根拠で参照"), *NA)
 
 
+AGES = (("children", "子どもを対象に含む"), ("general", "子どもを対象に指定しない"), ("adults", "成人向け"))
+SENSITIVE_HINT = ("次のどれか1つでも当てはまれば「あり」: 暴力・武器、性的な内容、下品な表現、酒・たばこ・薬物、医療・治療の情報、健康の話題、"
+                  "恐怖、成人向けのテーマ、賭け事・模擬の賭け事・懸賞・ルートボックス、制限のないWeb閲覧、SNS機能、メッセージ・チャット、"
+                  "位置情報の共有、出会い、保護者による制限や年齢確認の機能。どれもなければ「なし」")
+
+
+def declaration_questions():
+    """The app-level declarations, shared by `start` and the per-release checklist so the wording and values stay one."""
+    return {
+        "ads": question("ads", "広告", "例　第三者広告の表示なし。自社の他アプリの宣伝も広告に含みます", YES_NO, "declarations"),
+        "data": question("data", "データの扱い", "例　端末内に保存し、問い合わせ・SDKの通信も含めて確認",
+                         (("local", "端末内のみ"), ("transmitted", "端末外へ送るデータあり")), "declarations"),
+        "age": question("age", "対象年齢", "例　成人向け。ストアの年齢レーティング質問と合わせて照合", AGES, "declarations"),
+        "sensitive_content": question("sensitive_content", "年齢制限の質問に当てはまる内容", SENSITIVE_HINT,
+                                      (("none", "なし"), ("some", "あり")), "declarations"),
+        "ugc": question("ugc", "ユーザーが投稿・共有する内容", "例　利用者が書いた文章や画像を、ほかの利用者が見られる", YES_NO, "declarations"),
+        "ai": question("ai", "生成AIの機能", "例　文章や画像を生成する機能、外部のAIサービスへの送信", YES_NO, "declarations"),
+        "account_creation": question("account_creation", "アプリ内でのアカウント作成",
+                                     "作れる場合は、アプリ内の削除の導線と、削除を依頼できるWebページが必要です", YES_NO, "declarations"),
+        "rights": question("rights", "掲載・配信するコンテンツの権利", "例　第三者の素材は配信許諾取得済み",
+                           (("owned", "自作・権利保有"), ("licensed", "第三者の配信許諾取得済み"), *NA), "declarations"),
+        "app_access": question("app_access", "審査での特別なアクセス", "例　ログイン不要。必要な場合は審査用の専用設定を参照",
+                               (("required", "審査用アカウント・手順あり"), *NA), "declarations"),
+        "encryption": question("encryption", "暗号化・輸出申告の判断", "例　既存の輸出コンプライアンス根拠を参照",
+                               (("exempt", "非該当・免除の根拠あり"), ("declaration", "申告する根拠あり")), "declarations"),
+    }
+
+
+# App Store Connect API, AgeRatingDeclaration attributes and their types. Read on 2026-12-07 from
+# https://developer.apple.com/documentation/appstoreconnectapi/ageratingdeclaration (its JSON form). kidsAgeBand, the
+# overrides, the Korea number and the info URL are left out: they are not "nothing applies" answers.
+APPLE_AGE_LEVELS = ("alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons",
+                    "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity",
+                    "sexualContentOrNudity", "horrorOrFearThemes", "matureOrSuggestiveThemes", "violenceCartoonOrFantasy",
+                    "violenceRealisticProlongedGraphicOrSadistic", "violenceRealistic")
+APPLE_AGE_FLAGS = ("gambling", "healthOrWellnessTopics", "lootBox", "messagingAndChat", "parentalControls", "ageAssurance",
+                   "socialMedia", "socialMediaAgeRestricted", "sharedLocation", "datingAndRelationships",
+                   "unrestrictedWebAccess", "userGeneratedContent")
+
+
+def apple_declarations(values):
+    """Apple's questionnaire answers that follow from the declarations, and a reason for each one that does not.
+    The age rating is derived only when nothing applies; anything else is the owner's to write in apple_declarations.json."""
+    answers, reasons = {}, {}
+    wanted = {key: values.get(key) or PENDING for key in ("sensitive_content", "ugc", "ads", "age")}
+    if PENDING in wanted.values():
+        reasons["age_rating"] = "年齢制限の判断に使う申告（対象年齢、広告、投稿、当てはまる内容）に未回答があります。"
+    elif wanted["sensitive_content"] != "none" or wanted["ugc"] != "no" or wanted["age"] == "children":
+        reasons["age_rating"] = ("年齢制限の質問に当てはまる内容、利用者の投稿、または子ども向けの指定があります。"
+                                 "回答を apple_declarations.json の ageRating に書いてください。")
+    else:
+        answers["ageRating"] = {**dict.fromkeys(APPLE_AGE_LEVELS, "NONE"), **dict.fromkeys(APPLE_AGE_FLAGS, False),
+                                "advertising": wanted["ads"] == "yes"}
+    encryption = values.get("encryption") or PENDING
+    if encryption == "exempt":
+        answers["usesNonExemptEncryption"] = False
+    elif encryption == "declaration":
+        reasons["export_compliance"] = "非免除の暗号化を使う申告は、書類が必要です。App Store Connectの公式画面で申告してください。"
+    else:
+        reasons["export_compliance"] = "暗号化・輸出申告の判断が未回答です。"
+    return answers, reasons
+
+
 def questions(release):
     platform = release["platform"]
     production = release["track"] == "production"
@@ -49,22 +116,16 @@ def questions(release):
             "macos": (("mac", "Mac"),),
         }
         yield question("supported_devices", "掲載・配信の対象端末", "例　iPhone・iPadの両方に対応", pairs[platform])
-        yield question("ads", "広告", "例　第三者広告の表示なし", YES_NO, "declarations")
-        yield question("data", "データの扱い", "例　端末内に保存し、問い合わせ・SDKの通信も含めて確認",
-                       (("local", "端末内のみ"), ("transmitted", "端末外へ送るデータあり")), "declarations")
-        ages = (("children", "子どもを対象に含む"), ("general", "子どもを対象に指定しない"),
-                ("adults", "成人向け"))
-        yield question("age", "対象年齢", "例　成人向け。ストアの年齢レーティング質問と合わせて照合", ages, "declarations")
+        asked = declaration_questions()
+        for key in ("ads", "data", "age", "sensitive_content", "ugc", "ai", "account_creation"):
+            yield asked[key]
         yield question("support", "問い合わせ・診断データの運用", "例　問い合わせへの返信と不具合調査に使い、対応完了後30日以内に削除", SUPPORT, "declarations")
         yield question("public_support", "公開する問い合わせ窓口", "例　既存の公開用メールまたはサポートURLを案件の設定から参照",
                        (("configured", "公開用の窓口は確定済み"), *NA), "declarations")
-        yield question("rights", "掲載・配信するコンテンツの権利", "例　第三者の素材は配信許諾取得済み",
-                       (("owned", "自作・権利保有"), ("licensed", "第三者の配信許諾取得済み"), *NA), "declarations")
-        yield question("app_access", "審査での特別なアクセス", "例　ログイン不要。必要な場合は審査用の専用設定を参照",
-                       (("required", "審査用アカウント・手順あり"), *NA), "declarations")
+        yield asked["rights"]
+        yield asked["app_access"]
     if platform != "android":
-        yield question("encryption", "暗号化・輸出申告の判断", "例　既存の輸出コンプライアンス根拠を参照",
-                       (("exempt", "非該当・免除の根拠あり"), ("declaration", "申告する根拠あり")), "declarations")
+        yield declaration_questions()["encryption"]
     if testing:
         groups = (("self", "自分の端末のみ"), ("invited", "指名済みテスター"), ("closed", "製品版アクセス条件のあるクローズドテスト"))
         if platform == "ios":
@@ -116,6 +177,9 @@ def prefill(release, target):
         values["regions"] = ", ".join(release["regions"])
     if release.get("test_plan"):
         values["test_plan"] = plan_text(release["test_plan"])
+    # What `start` already asked for the app. An answer saved with this release wins.
+    for key, value in (target.get("declarations") or {}).items():
+        values.setdefault(key, value)
     return values, current if valid_scope else {}
 
 

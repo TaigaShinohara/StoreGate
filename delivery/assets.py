@@ -15,6 +15,8 @@ SLOTS = {
     "macos": {"screenshots/apple/mac": "mac"},
 }
 PLAY_COUNTS = {"phone": (2, 8), "feature": (1, 1), "icon": (1, 1)}
+MANIFEST = "07_submission/image-manifest.json"
+EMPTY_PACK = f"素材パックに掲載画像と {MANIFEST} を置いてください。"
 ORDER = re.compile(r"-(\d+)(?:-|$)")
 
 
@@ -54,8 +56,10 @@ def inspect_images(pack, platform, locales, default_locale, expected_slots):
     if platform == "android":
         expected_slots = {**{slot: limits[0] for slot, limits in PLAY_COUNTS.items()}, **expected_slots}
     root = Path(pack).resolve()
+    if not (root / MANIFEST).exists():
+        return [], [EMPTY_PACK]
     try:
-        manifest = json.loads((root / "07_submission/image-manifest.json").read_text())
+        manifest = json.loads((root / MANIFEST).read_text())
         items = manifest["images"]
         if not isinstance(items, list) or manifest.get("count", len(items)) != len(items):
             raise ValueError()

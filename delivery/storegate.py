@@ -17,12 +17,13 @@ from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assets import PLAY_COUNTS, SLOTS, inspect_images
+from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
 from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
-from intake import (BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity as intake_identity,
-                    open_questions, registration_matches, save_answers, unresolved as unanswered)
+from intake import (APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
+                    declaration_questions, identity as intake_identity, open_questions, registration_matches, save_answers,
+                    unresolved as unanswered)
 import fixplan
 from idrules import bundle_problem
 from jdk import resolve_jdk
@@ -121,7 +122,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -134,6 +135,14 @@ def profile_from(source):
                               ("price_type", {"free", "paid"})):
             if name in target and (target[name] not in allowed or name != "default_language" and platform != "android"):
                 raise ValueError(f"{name} の値を確認してください。")
+        if "declarations" in target:
+            asked = declaration_questions()
+            declared = target["declarations"]
+            if (not isinstance(declared, dict) or declared.keys() - set(APP_DECLARATIONS)
+                    or platform == "android" and "encryption" in declared
+                    or any(value not in {option["value"] for option in asked[key]["options"]} - {"pending"}
+                           for key, value in declared.items())):
+                raise ValueError("declarations の値を確認してください。")
         for name, allowed in (("public_pages", pages.PLACE_KEYS), ("public_pages_status", pages.STATUS_KEYS),
                               ("public_pages_connect", pages.CONNECT_KEYS)):
             if name in target and target[name] not in allowed:
@@ -387,8 +396,12 @@ def contexts(profile, target, release, source, images, artifact):
         "qa": [identity, artifact_digest, target.get("qa_command")],
         "publication": [store, terms],
     }
+    # 版に保存した回答と、`start` で答えて版にまだ保存していない申告の両方を、再確認の判定に入れる。
     answers = {item["key"]: item["value"] for item in checklist(release, target)["fields"]
-               if item["state"] == "saved" and item["key"] not in (*BASE, "test_plan")} if release.get("intake") else {}
+               if item["key"] not in (*BASE, "test_plan") and (
+                   item["state"] == "saved" and release.get("intake")
+                   or item["state"] == "prefilled" and item["key"] in DECLARATIONS)
+               } if release.get("intake") or target.get("declarations") else {}
     declarations = {key: answers[key] for key in DECLARATIONS if key in answers}
     if declarations:
         for name in ("declaration_plan", "declarations", "checklist"):
@@ -738,7 +751,8 @@ def snapshot(db, profile, release):
     keys = contexts(profile, target, release, source, images, artifact)
     keys["finding_review"] = fingerprint([keys["source"], keys["checklist"], artifact.get("sha256")])
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
-    stages = [finding("screenshots", "pending" if not release.get("pack") else "blocked" if problems else "pass",
+    stages = [finding("screenshots", "pending" if not release.get("pack") or problems == [EMPTY_PACK]
+                      else "blocked" if problems else "pass",
                       "\n".join(problems) if problems else f"{len(images)} 枚の掲載画像を照合しました。"), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
@@ -755,8 +769,9 @@ def snapshot(db, profile, release):
         conditions = "価格・地域・支援購入・公開方式・初回扱いを確定してください。"
     stages.append(finding("conditions", "pass" if terms_set else "pending", conditions))
     report = checklist(release, target)
-    if report["saved_at"] and release["track"] == "production":
-        pending = unanswered(report, (*BASE, *DECLARATIONS, "supported_devices"))
+    if release["track"] == "production":
+        # 確認リストを保存する前でも、申告の未回答は指摘する。価格や地域は、上の配信条件が指摘する。
+        pending = unanswered(report, (*BASE, *DECLARATIONS, "supported_devices") if report["saved_at"] else DECLARATIONS)
         if pending:
             stages.append(finding("intake_production", "pending", "開始時の確認リストで確認する項目\n" + "、".join(pending),
                                   category="decision"))
@@ -1096,33 +1111,108 @@ def pack_digest(release):
     return found or None
 
 
-def sync_apple_pack(adapter, release):
-    """Save the review notes and declarations that the owner wrote into the listing folder, if any."""
-    from stores import apple_declarations_from_pack, review_notes_from_pack
+def skipped(item, reason):
+    return {"item": item, "reason": reason}
+
+
+NO_LISTING = "この版に掲載原稿フォルダ（metadata）が登録されていません。版の設定に metadata を指定して release をやり直してください。"
+
+
+def apple_answers(release, target=None):
+    """Apple's questionnaire answers for this release, and a reason for each one that cannot be given.
+    apple_declarations.json in the listing folder wins. Without it they follow from the declarations asked in `start`."""
+    from stores import DECLARATIONS_FILE, apple_declarations_from_pack
+    folder = release.get("metadata")
+    if folder and (Path(folder) / PACK_FILES[1]).is_file():
+        return apple_declarations_from_pack(release), {}
+    if target is None:
+        reason = f"申告の回答 {DECLARATIONS_FILE} が掲載原稿フォルダにありません。年齢制限と暗号化はApp Store Connectで未設定のままです。"
+        return {}, {"age_rating": reason, "export_compliance": reason}
+    return apple_declarations({item["key"]: item["value"] for item in checklist(release, target)["fields"]})
+
+
+def sync_apple_pack(adapter, release, target=None):
+    """Save the review notes and declarations that the owner wrote into the listing folder.
+    Whatever is not saved is named in `skipped` with the reason, so a quiet no-op cannot pass for done."""
+    from stores import REVIEW_NOTES_FILE, review_notes_from_pack
     if not release.get("metadata"):
-        return {}
-    folder, done = Path(release["metadata"]), {}
-    if (folder / PACK_FILES[0]).is_file():
+        return {"skipped": [skipped(name, NO_LISTING) for name in ("review_notes", "age_rating", "export_compliance")]}
+    folder, done, left = Path(release["metadata"]), {}, []
+    notes = folder / PACK_FILES[0]
+    if notes.is_file() and notes.read_text().strip():
         done["review_notes"] = adapter.sync_review_notes(release, review_notes_from_pack(release))["state"]
-    if (folder / PACK_FILES[1]).is_file():
-        answers = apple_declarations_from_pack(release)
+    else:
+        left.append(skipped("review_notes", f"審査メモの原稿 {REVIEW_NOTES_FILE} がないか、空です。書くと反映します。"))
+    answers, reasons = apple_answers(release, target)
+    if "ageRating" in answers:
         done["age_rating"] = adapter.sync_age_rating(release, answers["ageRating"])["state"]
+    if "usesNonExemptEncryption" in answers:
         done["export_compliance"] = adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])["state"]
-    return done
+    left += [skipped(name, reason) for name, reason in reasons.items()]
+    return {**done, **({"skipped": left} if left else {})}
+
+
+PLAY_SIGNIN_STEPS = (
+    "Play Console の App content > App access で、制限がある旨を選び、Sign-in details を追加する。",
+    "ユーザー名・パスワード・手順は、入力する直前に本人から受け取り、ブラウザで入力する。値はファイル・ログ・コミットに書かない。",
+    "手順は英語で書く。登録できるのは最大5組。2段階認証や位置の制限を審査で避けられるアカウントにする。",
+    "保存できたことだけを読み戻す。Playにはこの欄を書き込むAPIがないため、ここからは反映しません。",
+)
+PLAY_SIGNIN_SOURCE = "https://support.google.com/googleplay/android-developer/answer/15748846"
+
+
+def review_access(release, target):
+    """Whether review needs a sign-in, from the declaration asked in `start`: True, False, or None while undecided."""
+    answer = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}.get("app_access")
+    return {"required": True, "na": False}.get(answer)
+
+
+def sync_apple_review(adapter, release, target):
+    """Save the review contact and the review sign-in on the store draft, from the environment only.
+    A value that was not handed over is named in `skipped` with the variables to set; no value is returned or stored."""
+    from stores import REVIEW_CONTACT_ENV, REVIEW_SIGNIN_ENV, StoreError, review_contact_from_env, review_signin_from_env
+    done, left = {}, []
+    try:
+        contact = review_contact_from_env()
+    except StoreError as error:
+        left.append(skipped("review_contact", f"{error} 変数: {'、'.join(REVIEW_CONTACT_ENV.values())}"))
+    else:
+        done["review_contact"] = adapter.sync_review_contact(release, contact)["state"]
+    required = review_access(release, target)
+    if required is None:
+        left.append(skipped("review_signin", "審査にログインが要るか（申告の「審査での特別なアクセス」）が未定です。"))
+    elif not required:
+        done["review_signin"] = adapter.sync_review_signin(release, False)["state"]
+    else:
+        try:
+            signin = review_signin_from_env()
+        except StoreError as error:
+            left.append(skipped("review_signin", f"{error} 変数: {'、'.join(REVIEW_SIGNIN_ENV.values())}"))
+        else:
+            done["review_signin"] = adapter.sync_review_signin(release, True, signin)["state"]
+    return {**done, **({"skipped": left} if left else {})}
 
 
 def sync_apple_terms(adapter, release):
-    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched."""
+    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched.
+    Whatever is not set is named in `skipped` with the reason."""
     from stores import RELEASE_TYPES, apple_declarations_from_pack
     if not release.get("metadata"):
-        return {}
+        return {"skipped": [skipped(name, NO_LISTING) for name in ("version_terms", "price")]}
     answers = apple_declarations_from_pack(release) if (Path(release["metadata"]) / PACK_FILES[1]).is_file() else {}
-    done = {}
+    done, left = {}, []
     if release.get("publication") in RELEASE_TYPES:
         done["version_terms"] = adapter.sync_version_terms(release, answers.get("copyright"))["state"]
-    if str(release.get("price") or "").strip().lower() == "free":
+    else:
+        left.append(skipped("version_terms", "公開方式（manual か automatic）が未定です。"))
+    price = str(release.get("price") or "").strip().lower()
+    if price == "free":
         done["price"] = adapter.sync_free_price(release, answers.get("baseTerritory"))["state"]
-    return done
+    elif price:
+        left.append(skipped("price", "無料以外の価格は自動で設定しません。App Store Connectの公式画面で設定してください。"))
+    else:
+        left.append(skipped("price", "価格が未定です。"))
+    return {**done, **({"skipped": left} if left else {})}
 
 
 REVIEW_STAGES = (("rejected", REVIEW_REJECTED), ("in_review", {"IN_REVIEW"}), ("waiting", REVIEW_WAIT),
@@ -1818,6 +1908,7 @@ def parse():
     packet.add_argument("--baseline", action="store_true", help="現在の確認票を差分比較用に保存する")
     commands.add_parser("test-status", help="対象版のテストの記録を表示する").add_argument("id")
     commands.add_parser("review-contact", help="審査連絡先を環境変数からAppleの下書きへ保存する").add_argument("id")
+    commands.add_parser("review-signin", help="審査用ログインの要否と審査用アカウントを環境変数からAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
@@ -1909,10 +2000,22 @@ def execute(folder, db, args, *, already_locked=False):
                 (target_folder / "profile.json").write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n")
                 for name, release in releases.items():
                     (target_folder / name).write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n")
+                # 掲載原稿の雛形。本人が書いた原稿を消さないよう、すでにあるファイルは上書きしない。
+                created = []
+                for name, text in guide.listing_files(draft["answers"]).items():
+                    path = target_folder / name
+                    if not path.exists():
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(text)
+                        created.append(name)
+                (target_folder / guide.PACK_DIR).mkdir(exist_ok=True)
                 draft = {**draft, "written": app}
                 save_config(db, "settings", draft)
                 return {"start": {**guide.report(draft), "state": "files_ready", "folder": str(target_folder),
                                   "files": ["profile.json", *releases],
+                                  "listing": {"folder": str(target_folder / guide.LISTING_DIR),
+                                              "pack": str(target_folder / guide.PACK_DIR), "created": created,
+                                              "not_covered": list(guide.NOT_COVERED)},
                                   "next": "内容を確認し、問題なければ `start --register` を実行してください。"}}
             if draft["written"] != app:
                 raise ValueError("回答が変わりました。もう一度 --finish で登録用ファイルを作り直してください。")
@@ -2172,6 +2275,18 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("Appleの本番トラックの対象版を選んでください。")
             contact = review_contact_from_env()
             return Apple(target).sync_review_contact(release, contact)
+        if command == "review-signin":
+            from stores import Apple, review_signin_from_env
+            if release["track"] != "production":
+                raise ValueError("本番トラックの対象版を選んでください。")
+            required = review_access(release, target)
+            if required is None:
+                raise ValueError("審査にログインが要るかが未定です。申告の「審査での特別なアクセス」を intake で決めてください。")
+            if release["platform"] == "android":
+                return {"state": "browser" if required else "not_required", "source": PLAY_SIGNIN_SOURCE,
+                        "steps": list(PLAY_SIGNIN_STEPS) if required else
+                        ["Play Console の App content > App access で、すべての機能を制限なく使える旨を選ぶ。"]}
+            return Apple(target).sync_review_signin(release, required, review_signin_from_env() if required else None)
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
@@ -2185,12 +2300,18 @@ def execute(folder, db, args, *, already_locked=False):
         if command == "record-rejection":
             return record_rejection(db, release, args.guideline, args.note)
         if command == "apple-declarations":
-            from stores import Apple, apple_declarations_from_pack
+            from stores import Apple
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
                 raise ValueError("Appleの本番トラックの対象版を選んでください。")
-            answers, adapter = apple_declarations_from_pack(release), Apple(target)
-            return {"age_rating": adapter.sync_age_rating(release, answers["ageRating"]),
-                    "export_compliance": adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])}
+            answers, reasons = apple_answers(release, target)
+            if not answers:
+                raise ValueError("\n".join(reasons.values()))
+            adapter, result = Apple(target), {}
+            if "ageRating" in answers:
+                result["age_rating"] = adapter.sync_age_rating(release, answers["ageRating"])
+            if "usesNonExemptEncryption" in answers:
+                result["export_compliance"] = adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])
+            return {**result, **({"skipped": [skipped(name, reason) for name, reason in reasons.items()]} if reasons else {})}
         if command == "defer-test-qa":
             return {"testing": record_qa_gap(db, target, release, args)}
         if command in ("test-link", "record-test"):
@@ -2330,7 +2451,10 @@ def execute(folder, db, args, *, already_locked=False):
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})
             if release["track"] == "production":
-                result = {**result, **sync_apple_terms(adapter, release), **sync_apple_pack(adapter, release)}
+                terms, pack = sync_apple_terms(adapter, release), sync_apple_pack(adapter, release, target)
+                review = sync_apple_review(adapter, release, target)
+                left = [*terms.pop("skipped", []), *pack.pop("skipped", []), *review.pop("skipped", [])]
+                result = {**result, **terms, **pack, **review, **({"skipped": left} if left else {})}
             return result
         if command == "review-draft":
             if release["platform"] == "android":
