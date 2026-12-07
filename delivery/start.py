@@ -422,6 +422,8 @@ PLAY_SIGNIN = "https://support.google.com/googleplay/android-developer/answer/15
 OWNER_VERIFIED = "2026-12-07"
 APPLE_AGREEMENTS = "https://developer.apple.com/help/app-store-connect/manage-agreements/sign-and-update-agreements"
 APPLE_PRICE = "https://developer.apple.com/help/app-store-connect/manage-app-pricing/set-a-price"
+APPLE_ENROLL = "https://developer.apple.com/help/account/membership/program-enrollment/"
+PLAY_DEVICE = "https://support.google.com/googleplay/android-developer/answer/14316361"
 APPLE_TRADER = ("https://developer.apple.com/help/app-store-connect/manage-compliance-information/"
                 "manage-european-union-digital-services-act-trader-requirements")
 PLAY_IDENTITY = "https://support.google.com/googleplay/android-developer/answer/13634888"
@@ -443,7 +445,8 @@ def owner_steps(values):
     paid = sells(values)
     if set(APPLE) & set(platforms):
         if values.get("apple_account") == "none":
-            steps.append(("Apple Developer Program に加入する（本人確認・支払い・規約は本人。審査や日数は未確認）", ""))
+            steps.append(("Apple Developer Program に加入する（本人確認・支払い・規約は本人。組織は D-U-N-S が必要で、受け取りに最大5営業日、"
+                          "Apple への反映にさらに最大2営業日。加入審査の日数は未確認）", APPLE_ENROLL))
         steps.append(("App Store Connect の最新の契約に、アカウントホルダーが同意する（同意するまでアプリを追加できません）", APPLE_CREATE))
         steps.append(("DSA のトレーダー区分を申告する（Business の Compliance。アカウントホルダーか管理者）。EUに配信しなくても申告が必要です。"
                       "トレーダーの場合は、住所・電話・メールが製品ページに表示され、確認書類と支払い口座の情報も求められます。日数は未確認",
@@ -455,6 +458,9 @@ def owner_steps(values):
     if "android" in platforms:
         if values.get("play_account") == "none":
             steps.append(("Play Console の開発者アカウントを作成する（個人か組織かは作成時に決まる）", ""))
+        if values.get("play_account") in ("personal", "none"):
+            steps.append(("新しい個人アカウントは、公開前に Play Console のモバイルアプリで端末を確認する（root化していない Android 10 以上の実機）",
+                          PLAY_DEVICE))
         organization = values.get("play_account") in ("organization", "none", None, PENDING)
         steps.append(("Play の開発者アカウントの本人確認（氏名・住所・連絡先の確認）を済ませ、最新に保つ。確認できないとアプリが削除されることがあります。"
                       + ("組織は D-U-N-S 番号が必要です（無料の発行は30日の枠として案内されています）。" if organization else "")

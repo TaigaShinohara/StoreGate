@@ -6,6 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `data/store-submission-facts.json` records what the store operators' pages state about the items that were still open, and what they do not state. `play-script` gains the Financial features, Health apps and Government apps declarations, and the owner steps gain the D-U-N-S time and the Play device verification.
 - `start` asks the base territory and price of a paid app and the list of in-app products. The Apple price of an app with no price yet is saved through the API, `play-script` gains the Play price screen, and the new `product-script` lists what to type for each product.
 - `start` now lists what only the account owner can do before anything else (`owner_steps`): membership and the latest agreement, identity verification, the trader declaration and the Create app declarations. It asks free or paid for both stores and whether there are in-app purchases; either one adds the paid agreement, tax and bank details and the payments profile. Waiting periods no official page stated are marked unconfirmed.
 - A `play-script <ID>` command turns the saved declarations into a browser input script for the Play Console screens that have no write API (privacy policy, ads, sign-in details, target audience, content rating, data safety and account deletion, category, countries): the menu path, the official page, what to enter, what the person still decides and what to read back.

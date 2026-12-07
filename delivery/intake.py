@@ -167,6 +167,13 @@ def play_console_script(values, release, privacy_urls, deletion_url):
         "data_safety", "データセーフティとアカウント削除", APP_CONTENT + " > Data safety", "13327111", safety,
         missing + ["データの種類と用途（CSVを `data-safety <ID>` で送るか、画面で入力する）"],
         "Data safety の要約と提出状態を確認する"))
+    for key, title, path, page, decide in (
+            ("financial_features", "金融機能の申告", "Financial features", "13849271", "金融の機能があるか（なくても「なし」を申告する）"),
+            ("health", "健康アプリの申告", "Health apps", "14738291", "健康の機能があるか（なくても「なし」を申告する）"),
+            ("government", "行政アプリの申告", "Government apps", "9514050", "政府・行政機関のアプリか")):
+        screens.append(screen(key, title, APP_CONTENT + " > " + path, page, (),
+                              [decide, "ニュース・雑誌のアプリなら News and magazine apps も申告する"] if key == "government" else [decide],
+                              "申告の状態が完了になることを確認する"))
     screens.append(screen(
         "category", "カテゴリとタグ", "Grow users > Store presence > Store settings > App category", "9859673", (),
         ["アプリかゲームか、カテゴリ（Appleのカテゴリとは別の一覧）", "タグ（任意、最大5つ）"]))
