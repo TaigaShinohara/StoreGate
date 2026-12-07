@@ -31,6 +31,7 @@ from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
                        local_checks, probe_store, signing_inputs, tool_checks)
 import pages
+import products as catalog
 import start as guide
 import contacts
 import listing_copy
@@ -122,7 +123,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations sku categories copyright_holder")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations sku categories copyright_holder base_territory products")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -135,6 +136,10 @@ def profile_from(source):
                               ("price_type", {"free", "paid"})):
             if name in target and (target[name] not in allowed or name == "app_type" and platform != "android"):
                 raise ValueError(f"{name} の値を確認してください。")
+        if "base_territory" in target and not re.fullmatch(r"[A-Z]{3}", str(target["base_territory"])):
+            raise ValueError("base_territory には JPN のような3文字の地域IDを指定してください。")
+        if "products" in target:
+            catalog.check(target["products"], [platform])
         if "declarations" in target:
             asked = declaration_questions()
             declared = target["declarations"]
@@ -1267,7 +1272,7 @@ def sync_apple_info(adapter, release, target):
 
 
 def sync_apple_terms(adapter, release, target=None):
-    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched.
+    """Set the release method, copyright and price on the store draft. An existing price is never changed.
     The copyright is the one written in apple_declarations.json, otherwise this year and the holder asked in `start`.
     Whatever is not set is named in `skipped` with the reason."""
     from stores import RELEASE_TYPES, apple_declarations_from_pack
@@ -1284,11 +1289,20 @@ def sync_apple_terms(adapter, release, target=None):
         done["version_terms"] = adapter.sync_version_terms(release, answers.get("copyright"))["state"]
     else:
         left.append(skipped("version_terms", "公開方式（manual か automatic）が未定です。"))
-    price = str(release.get("price") or "").strip().lower()
-    if price == "free":
-        done["price"] = adapter.sync_free_price(release, answers.get("baseTerritory"))["state"]
+    price = str(release.get("price") or "").strip()
+    territory = answers.get("baseTerritory") or (target or {}).get("base_territory")
+    if price.lower() == "free":
+        done["price"] = adapter.sync_free_price(release, territory)["state"]
+    elif price and territory:
+        from stores import StoreError
+        try:
+            done["price"] = adapter.sync_paid_price(release, territory)["state"]
+        except StoreError as error:
+            if error.uncertain:
+                raise
+            left.append(skipped("price", str(error)))
     elif price:
-        left.append(skipped("price", "無料以外の価格は自動で設定しません。App Store Connectの公式画面で設定してください。"))
+        left.append(skipped("price", "基準の国が未定です。`start` の「基準の国」で決めるか、apple_declarations.json の baseTerritory に書きます。"))
     else:
         left.append(skipped("price", "価格が未定です。"))
     return {**done, **({"skipped": left} if left else {})}
@@ -1992,6 +2006,7 @@ def parse():
     safety.add_argument("id")
     safety.add_argument("--send", action="store_true", help="検査のあと Play へ送る（フォームの回答を置き換える）")
     commands.add_parser("play-script", help="APIのないPlayの申告を、保存済みの回答からブラウザ入力の台本にする").add_argument("id")
+    commands.add_parser("product-script", help="課金商品を、保存済みの回答と原稿からストア画面の入力台本にする").add_argument("id")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
@@ -2392,6 +2407,8 @@ def execute(folder, db, args, *, already_locked=False):
             return {"screens": play_console_script(values, release, *play_listing_urls(release, target)),
                     "rule": "画面を公式ページと照合し、違う場合は止めて報告する。保存後に readback を確認するまで完了にしない。"
                             "申告の同意と審査への送信は本人が行う。"}
+        if command == "product-script":
+            return catalog.script(release, target)
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":

@@ -573,8 +573,8 @@ class Apple:
             raise StoreError("App Store Connectから読み戻した公開方式・著作権が一致しません。")
         return {"state": "version_terms_verified", "changed": sorted(patch)}
 
-    def free_price_state(self):
-        """(base territory, whether every manual price is free) for the app's price schedule; (None, None) if unset."""
+    def price_state(self):
+        """(base territory, the manual price amounts) of the app's price schedule; (None, None) if unset."""
         try:
             schedule = self.client.request(f"/v1/apps/{self.app}/appPriceSchedule", params={"include": "baseTerritory"})["data"]
         except StoreError as exc:
@@ -590,16 +590,32 @@ class Apple:
             included = {(item["type"], item["id"]): item["attributes"] for item in page.get("included", [])}
             for item in page["data"]:
                 point = item["relationships"]["appPricePoint"]["data"]
-                amounts.append(included[("appPricePoints", point["id"])]["customerPrice"])
-        return base, (all(float(amount) == 0 for amount in amounts) if amounts else None)
+                amounts.append(float(included[("appPricePoints", point["id"])]["customerPrice"]))
+        return base, amounts
+
+    def free_price_state(self):
+        """(base territory, whether every manual price is free); (None, None) if unset."""
+        base, amounts = self.price_state()
+        return base, (all(amount == 0 for amount in amounts) if amounts else None)
+
+    def require_price_draft(self, release):
+        if self.status(release).get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+
+    def create_price_schedule(self, territory, point):
+        temporary = "${price-0}"
+        self.client.request("/v1/appPriceSchedules", "POST", {
+            "data": {"type": "appPriceSchedules", "attributes": {},
+                     "relationships": {"app": ref("apps", self.app), "baseTerritory": ref("territories", territory),
+                                       "manualPrices": {"data": [{"type": "appPrices", "id": temporary}]}}},
+            "included": [{"type": "appPrices", "id": temporary, "attributes": {"startDate": None},
+                          "relationships": {"appPricePoint": ref("appPricePoints", point["id"])}}]})
 
     def sync_free_price(self, release, base_territory=None):
         """Make the app free. A priced app is never overwritten; that decision stays with the owner."""
         if str(release.get("price") or "").strip().lower() != "free":
-            raise StoreError("無料以外の価格はApp Store Connectの公式画面で設定してください。")
-        remote = self.status(release)
-        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
-            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+            raise StoreError("無料以外の価格は、ここでは扱いません。")
+        self.require_price_draft(release)
         base, free = self.free_price_state()
         if free:
             return {"state": "price_verified"}
@@ -611,17 +627,41 @@ class Apple:
         points = [row for row in self.client.elements(f"/v1/apps/{self.app}/appPricePoints", {
             "filter[territory]": territory, "fields[appPricePoints]": "customerPrice", "limit": 200})
             if float(row["attributes"]["customerPrice"]) == 0]
-        point = get_one(points, f"{territory} の無料の価格ポイントを一意に特定できません。")
-        temporary = "${price-0}"
-        self.client.request("/v1/appPriceSchedules", "POST", {
-            "data": {"type": "appPriceSchedules", "attributes": {},
-                     "relationships": {"app": ref("apps", self.app), "baseTerritory": ref("territories", territory),
-                                       "manualPrices": {"data": [{"type": "appPrices", "id": temporary}]}}},
-            "included": [{"type": "appPrices", "id": temporary, "attributes": {"startDate": None},
-                          "relationships": {"appPricePoint": ref("appPricePoints", point["id"])}}]})
+        self.create_price_schedule(territory, get_one(points, f"{territory} の無料の価格ポイントを一意に特定できません。"))
         base, free = self.free_price_state()
         if free is not True or base != territory:
             raise StoreError("App Store Connectから読み戻した価格が無料になっていません。")
+        return {"state": "price_verified", "base_territory": territory}
+
+    def sync_paid_price(self, release, territory):
+        """Set the first price of an app that has no price schedule yet. An existing price is never changed.
+        The amount must be one of Apple's price points for the territory, in that territory's currency."""
+        currency, _, text = str(release.get("price") or "").partition(" ")
+        if not re.fullmatch(r"[A-Z]{3}", currency) or not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,2})?", text) or not float(text):
+            raise StoreError("価格は JPY 500 のように、通貨コードと金額で指定してください。")
+        if not territory or not re.fullmatch(r"[A-Z]{3}", territory):
+            raise StoreError("基準の国(3文字の地域ID)が未定です。")
+        amount = float(text)
+        self.require_price_draft(release)
+        points, currencies = [], set()
+        for page in self.client.pages(f"/v1/apps/{self.app}/appPricePoints", {
+                "filter[territory]": territory, "include": "territory", "fields[appPricePoints]": "customerPrice,territory",
+                "fields[territories]": "currency", "limit": 200}):
+            currencies |= {item["attributes"]["currency"] for item in page.get("included", [])
+                           if item["type"] == "territories" and item["id"] == territory}
+            points += [row for row in page["data"] if float(row["attributes"]["customerPrice"]) == amount]
+        if currencies != {currency}:
+            raise StoreError(f"{territory} の通貨を {currency} と確認できません。基準の国と通貨を確認してください。")
+        base, amounts = self.price_state()
+        if base is not None or amounts:
+            if base == territory and amounts and all(value == amount for value in amounts):
+                return {"state": "price_verified", "base_territory": territory}
+            raise StoreError("すでに別の価格が設定されています。価格の変更は公式画面で確認してください。")
+        self.create_price_schedule(territory, get_one(points, f"{territory} に {currency} {text} の価格ポイントがありません。"
+                                                              "App Store Connectの価格一覧にある金額を指定してください。"))
+        base, amounts = self.price_state()
+        if base != territory or not amounts or any(value != amount for value in amounts):
+            raise StoreError("App Store Connectから読み戻した価格が指定と一致しません。")
         return {"state": "price_verified", "base_territory": territory}
 
     def sync_age_rating(self, release, answers):

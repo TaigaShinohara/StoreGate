@@ -16,6 +16,7 @@ from leadtimes import lead_times
 import contacts
 import listing_copy
 import pages
+import products
 import testers
 from preflight import tool_checks
 
@@ -85,6 +86,13 @@ ROUNDS = (
         question("price_type", "無料か有料か", "有料や課金があると、本人が行う契約などが増えます。" + FREE_PAID,
                  (("free", "無料"), ("paid", "有料"))),
         question("purchases", "アプリ内課金・サブスクリプション", "アプリ内で支払いがあるかを選びます。あれば、本人が行う手続きが増えます", YES_NO))),
+    ("money", "価格と課金商品", (
+        {**question("base_territory", "価格の基準の国",
+                    "App Store Connectの3文字の地域ID。日本は JPN、米国は USA。他の国の価格はストアがこの価格から決めます", group="start"),
+         "when": {"key": "price_type", "is": "paid"}},
+        {**question("base_price", "基準の価格", "基準の国の通貨で、JPY 500 の形で書きます", group="start"),
+         "when": {"key": "price_type", "is": "paid"}},
+        {**question("products", "課金商品の一覧", products.HINT, group="start"), "when": {"key": "purchases", "is": "yes"}})),
     ("identity", "確認表の確定と題材", (
         question("bundle_confirm", "下の確認表の値で確定しますか",
                  "アプリ名・パッケージ名・既定の言語・アプリ/ゲーム・無料/有料の表を見て、はいを選びます。" + IRREVERSIBLE, YES_NO),
@@ -207,7 +215,7 @@ def clean(key, value, values=None):
     values = values or {}
     if isinstance(value, list) and key == "platforms":
         value = ",".join(str(item) for item in value)
-    if not isinstance(value, str) or len(value) > 300 or any(not c.isprintable() for c in value):
+    if not isinstance(value, str) or len(value) > (2000 if key == "products" else 300) or any(not c.isprintable() for c in value):
         raise ValueError("回答の形式を確認してください。")
     value = value.strip()
     if key.startswith("contact_") and contacts.check_text(value):
@@ -247,6 +255,14 @@ def clean(key, value, values=None):
     elif key == "copyright_holder":
         if SECRET_LIKE.search(value) or len(value) > 100:
             raise ValueError("権利者名は100文字以内で、連絡先やURLを入れないでください。")
+    elif key == "base_territory":
+        value = value.upper()
+        if not re.fullmatch(r"[A-Z]{3}", value):
+            raise ValueError("基準の国は JPN のような3文字の地域IDで入力してください。")
+    elif key == "base_price":
+        value = products.price(value)
+    elif key == "products":
+        value = products.encode(products.parse(value, platforms_of(values)))
     elif key == "sku":
         if not SKU.match(value):
             raise ValueError("SKUは英数字で始め、英数字・ハイフン・ピリオド・アンダースコアだけにしてください（100字以内）。")
@@ -306,7 +322,7 @@ def blockers(values):
     return missing
 
 
-EARLY_ROUNDS = ("platforms", "ids", "basics")
+EARLY_ROUNDS = ("platforms", "ids", "basics", "money")
 
 
 def label_of(key, value):
@@ -455,6 +471,12 @@ def owner_steps(values):
     return steps
 
 
+def paid_answer(values, key):
+    """An answer from the money round, only while the question that leads to it still holds."""
+    value = values.get(key, PENDING)
+    return value if value != PENDING and applies(FIELDS[key], values) else None
+
+
 def procedures(values):
     """Store-screen steps and who does each. The agent does the console steps through browser use; only what needs the
     person (sign-in, agreements, payments, secrets, final approval) is theirs. See docs/BROWSER-PROCEDURES.md."""
@@ -468,6 +490,12 @@ def procedures(values):
         steps.append((BROWSER, "Play Console で Create app を実行する。入力する前に、確認表（アプリ名、パッケージ名、既定の言語、アプリかゲームか、無料か有料か）を本人に見せ、はいを得てから、表の値をそのまま入力する", PLAY_CREATE))
         if values.get("play_account") in ("personal", None, PENDING):
             steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
+    if "android" in platforms and values.get("price_type") == "paid":
+        steps.append((BROWSER, "Play Console の Monetize with Play > Products > App pricing で、アプリの価格を設定する。"
+                      "入力する前に金額を本人に見せる（`play-script <ID>`）", PLAY_PRICES))
+    if values.get("purchases") == "yes":
+        steps.append((BROWSER, "課金商品をストア画面に作る。`product-script <ID>` の値を使い、Product ID は入力する前に本人が確定する"
+                      "（保存後は変更も再利用もできません）", ""))
     plan = values.get("tester_plan")
     if plan in (testers.PLAN_SELF, testers.PLAN_OTHERS) and {"android", "ios"} & set(platforms):
         who = "自分のアカウントだけ" if plan == testers.PLAN_SELF else "自分と知人・協力者"
@@ -722,6 +750,12 @@ def files(values):
         for key in ("default_language", "app_type", "price_type"):
             if values.get(key, PENDING) != PENDING and (platform == "android" or key != "app_type"):
                 target[key] = values[key]
+        if paid_answer(values, "base_territory"):
+            target["base_territory"] = values["base_territory"]
+        if paid_answer(values, "products"):
+            chosen_products = products.for_store(products.parse(values["products"], platforms_of(values)), platform)
+            if chosen_products:
+                target["products"] = chosen_products
         targets[platform] = target
     for target in targets.values():
         for key in ("tester_plan", "tester_count", "tester_emails"):
@@ -754,6 +788,9 @@ def files(values):
         if method == "flutter" and platform in COMMANDS:
             base["artifact_pattern"] = str(Path(values["repo"]) / COMMANDS[platform][1])
         asked = {"purchases": values["purchases"] == "yes"} if values.get("purchases") in ("yes", "no") else {}
+        price = "free" if values.get("price_type") == "free" else paid_answer(values, "base_price")
+        if price:
+            asked["price"] = price
         releases[f"release-{platform}-production.json"] = {**base, "track": "production", **asked}
         if platform == "android" and values.get("play_account") != "organization":
             releases["release-android-closed.json"] = {**base, "track": "closed"}
@@ -791,6 +828,10 @@ def listing_files(values):
                 result[f"{root}/{locale}/{name}.txt"] = ""
         if platform != "android":
             result[f"{root}/{REVIEW_NOTES}"] = ""
+        if paid_answer(values, "products"):
+            items = products.parse(values["products"], platforms_of(values))
+            for name in products.text_files(items, platform, locales_of(values, platform)):
+                result[f"{LISTING_DIR}/{name}"] = ""
     result[f"{LISTING_DIR}/README.md"] = listing_readme(values)
     return result
 

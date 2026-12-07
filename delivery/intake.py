@@ -117,6 +117,12 @@ def play_console_script(values, release, privacy_urls, deletion_url):
     screens = [screen("privacy_policy", "プライバシーポリシー", APP_CONTENT + " > Privacy Policy", "9859455",
                       [("Privacy policy URL", url) for url in privacy_urls],
                       [] if privacy_urls else ["公開したプライバシーポリシーのURL（原稿の privacy_url.txt）"])]
+    price = str(release.get("price") or "")
+    if price and price.lower() != "free":
+        screens.append(screen(
+            "app_price", "アプリの価格", "Monetize with Play > Products > App pricing", "6334373", [("基準の価格", price)],
+            ["入力する前に金額を本人に見せる。一度無料で提供したアプリは有料にできません"],
+            "価格と国ごとの一覧を読み戻す"))
     ads = known("ads")
     screens.append(screen("ads", "広告", APP_CONTENT + " > Ads", "9859455",
                           [("Does your app contain ads", "Yes" if ads == "yes" else "No")] if ads else [],

@@ -152,6 +152,35 @@ class AppleWriteTests(unittest.TestCase):
         self.assertEqual(adapter.sync_free_price(RELEASE), {"state": "price_verified"})
         self.assertEqual(adapter.writes, [])
 
+    def paid_adapter(self, states, currency="JPY"):
+        adapter = apple()
+        adapter.status = Mock(return_value={"state": "PREPARE_FOR_SUBMISSION"})
+        adapter.price_state = Mock(side_effect=states)
+        adapter.client.pages = Mock(return_value=[{
+            "data": [{"id": "p500", "attributes": {"customerPrice": "500"}},
+                     {"id": "p600", "attributes": {"customerPrice": "600"}}],
+            "included": [{"type": "territories", "id": "JPN", "attributes": {"currency": currency}}]}])
+        adapter.client.request = Mock(return_value={})
+        return adapter
+
+    def test_a_first_paid_price_is_set_from_the_matching_price_point(self):
+        adapter = self.paid_adapter([(None, None), ("JPN", [500.0])])
+        self.assertEqual("price_verified", adapter.sync_paid_price({**RELEASE, "price": "JPY 500"}, "JPN")["state"])
+        body = adapter.client.request.call_args.args[2]
+        self.assertEqual("p500", body["included"][0]["relationships"]["appPricePoint"]["data"]["id"])
+
+    def test_an_existing_price_or_an_unknown_amount_is_never_written(self):
+        for states, price, currency in (([("JPN", [0.0])], "JPY 500", "JPY"), ([("USA", [500.0])], "JPY 500", "JPY"),
+                                        ([(None, None)], "JPY 550", "JPY"), ([(None, None)], "USD 500", "JPY"),
+                                        ([(None, None)], "free", "JPY")):
+            adapter = self.paid_adapter(states, currency)
+            with self.assertRaises(StoreError):
+                adapter.sync_paid_price({**RELEASE, "price": price}, "JPN")
+            adapter.client.request.assert_not_called()
+        adapter = self.paid_adapter([("JPN", [500.0])])
+        self.assertEqual("price_verified", adapter.sync_paid_price({**RELEASE, "price": "JPY 500"}, "JPN")["state"])
+        adapter.client.request.assert_not_called()
+
     def test_free_price_uses_the_single_zero_price_point(self):
         adapter = apple()
         adapter.status = Mock(return_value=DRAFT)
