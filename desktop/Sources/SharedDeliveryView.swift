@@ -408,6 +408,7 @@ struct SharedDeliveryView: View {
                 // 空のときは、右側の主ボタン1つにする。
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty {
                     Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
+                        .tint(.primary)
                         .disabled(busy)
                 }
                 if delivery.loadProblem != nil || delivery.saveProblem != nil {
@@ -457,6 +458,7 @@ struct SharedDeliveryView: View {
                     }
                 }
                 .fixedSize()
+                .tint(.primary)
                 .disabled(busy)
             }
             .padding(16)
@@ -465,7 +467,8 @@ struct SharedDeliveryView: View {
             VStack(spacing: 0) {
             // スクロールしても同じ場所で開閉できるようにする。
             Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
-                .buttonStyle(.link)
+                .buttonStyle(.borderless)
+                .tint(.secondary)
                 .storeGateCheckID("journey-toggle")
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 16)
@@ -486,7 +489,7 @@ struct SharedDeliveryView: View {
                         Text("いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
                             .foregroundStyle(.secondary)
                         Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
-                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
+                            .buttonStyle(.borderedProminent).tint(.storeGateFill).controlSize(.large).disabled(busy)
                     } else {
                         Text("左の一覧からアプリを選んでください").foregroundStyle(.secondary)
                     }
@@ -549,7 +552,7 @@ struct SharedDeliveryView: View {
                     Button("この内容で実行") {
                         pending = nil
                         perform(item.arguments + ["--approve", item.digest])
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.borderedProminent).tint(.storeGateFill)
                 }
             }
             .padding(22)
@@ -584,7 +587,7 @@ struct SharedDeliveryView: View {
                         perform(["attest", selectedID, evidenceCheck, "--note=\(evidenceNote)"] + scope)
                         showEvidence = false
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .disabled(evidenceNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -663,7 +666,7 @@ struct SharedDeliveryView: View {
                                      "--version=\(appVersion)", "--build=\(appBuild)", "--note=\(appEvidence)"])
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .disabled(([deviceAlias] + (deviceMode == "connected" ? [deviceIdentifier] : [appVersion, appBuild, appEvidence]))
                         .contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
@@ -691,7 +694,7 @@ struct SharedDeliveryView: View {
                         perform(["review-finding", item.release, item.id, "--outcome", findingOutcome,
                                  "--note=\(findingReason)", "--evidence=\(findingEvidence)"])
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .disabled([findingOutcome, findingReason, findingEvidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
             }
@@ -826,7 +829,7 @@ struct SharedDeliveryView: View {
             if askIntake, let intake = release.intake {
                 Text("最初の質問に答える").font(.title3.bold())
                 Button("質問に答える…") { openIntake(intake, release: release) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill).controlSize(.large)
                     .storeGateCheckID("intake-edit")
             } else if let step {
                 Text([stepTitle(step), step.device].compactMap { $0 }.joined(separator: " · ")).font(.title3.bold())
@@ -853,6 +856,16 @@ struct SharedDeliveryView: View {
     }
 
     /// 理由コードごとに、その場で進められる操作を1つ出す。
+    @ViewBuilder private func storeButtons(_ release: SharedRelease, phase: String?) -> some View {
+        if let phase {
+            Button("ストアの状態を確認") { perform(["resume", release.id, "--phase", phase, "--store"]) }
+            if release.platform != "macos" {
+                Button("端末のバージョンを確認…") { openDeviceRead(release, phase: phase) }
+            }
+        }
+        if let console = release.console { Link("公式画面を開く", destination: console) }
+    }
+
     @ViewBuilder private func primaryButton(_ release: SharedRelease, phase: String?, step: HandoffStep) -> some View {
         let command = step.command ?? []
         let runLabel = ["qa": "登録したテストを実行", "draft": "下書きを作成・保存", "review-draft": "審査の下書きを用意",
@@ -892,7 +905,7 @@ struct SharedDeliveryView: View {
                 Button("詳細と操作を開く") { showDetails = true }
             }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.borderedProminent).tint(.storeGateFill)
         .controlSize(.large)
     }
 
@@ -953,14 +966,10 @@ struct SharedDeliveryView: View {
         }
         Divider()
         detailSection("ストアと端末の状態", id: "section-store") {
-            HStack {
-                if let phase {
-                    Button("ストアの状態を確認") { perform(["resume", release.id, "--phase", phase, "--store"]) }
-                    if release.platform != "macos" {
-                        Button("端末のバージョンを確認…") { openDeviceRead(release, phase: phase) }
-                    }
-                }
-                if let console = release.console { Link("公式画面を開く", destination: console) }
+            // 幅が足りないときは縦に並べ、ボタンの文字を切らない。
+            ViewThatFits(in: .horizontal) {
+                HStack { storeButtons(release, phase: phase) }.fixedSize()
+                VStack(alignment: .leading) { storeButtons(release, phase: phase) }
             }
             .disabled(busy)
         }

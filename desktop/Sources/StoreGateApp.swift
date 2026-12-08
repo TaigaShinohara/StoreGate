@@ -97,6 +97,7 @@ struct StoreGateApp: App {
                            workspace: Self.workspaceFile().deletingLastPathComponent())
                 .frame(minWidth: 820, minHeight: 580)
                 .tint(.storeGate)
+                .toggleStyle(StoreGateCheckbox())
                 .onAppear { applicationDelegate.store = delivery }
         }
         .defaultSize(width: 980, height: 690)
@@ -215,10 +216,6 @@ private struct StoreGateEntry: View {
         _ = onboarding.restart(at: page)
         showingOnboarding = true
     }
-}
-
-private extension Color {
-    static let storeGate = Color(red: 0.07, green: 0.42, blue: 0.37)
 }
 
 private struct ReleaseWindow: View {
@@ -352,11 +349,11 @@ private struct ReleaseWindow: View {
             HStack(spacing: 12) {
                 if step == .archive {
                     Button("アーカイブを選ぶ…", systemImage: "folder") { store.chooseArchive() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     Button("サンプルで照合") { store.checkSampleArchive() }
                 } else {
                     Button(step == .publication ? "サンプルの公開を確認" : "確認して次へ") { store.confirm(step) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     if step == .publication {
                         Button("差し戻しを試す…") { showChanges = true }
                     }

@@ -75,7 +75,7 @@ struct StoreIdsPane: View {
                 Spacer()
                 Button("閉じる", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存") { save() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .disabled(busy || given().isEmpty)
             }
         }
