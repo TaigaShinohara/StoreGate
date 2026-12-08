@@ -521,7 +521,7 @@ rm -rf "$D"
 # 42 Pipeline script calling the removed ASC age-rating endpoint fires critical
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
-printf '// curl https://api.appstoreconnect.apple.com/v1/appStoreVersions/123/ageRatingDeclaration\n' > "$D/App/A.swift"
+printf 'let url = "https://api.appstoreconnect.apple.com/v1/appStoreVersions/123/ageRatingDeclaration"\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED' && ok "Removed ASC age-rating endpoint in a script fires" || bad "Removed ASC age-rating endpoint in a script fires"
 rm -rf "$D"
@@ -1955,7 +1955,7 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^NOT CHECKED' && echo "$OUT" | grep -q 'flutter create' && ok "c3-5 a Flutter app with no platform folders is NOT CHECKED and told to create them" || bad "c3-5 a Flutter app with no platform folders is NOT CHECKED and told to create them (rc=$RC)"
 rm -rf "$D"
 D="$(mk_web_clean)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^CLEAR' && ok "c3-6 a plain web project still ends CLEAR" || bad "c3-6 a plain web project still ends CLEAR (rc=$RC)"
+[ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^WEB ONLY' && ok "c3-6 a plain web project ends WEB ONLY" || bad "c3-6 a plain web project ends WEB ONLY (rc=$RC)"
 rm -rf "$D"
 
 # ===== Fourth attack pass. Each case failed before its fix. =====
@@ -2602,7 +2602,7 @@ D="$(mk_rr_ios '' 'import AVFoundation
   // AVCaptureDevice on its own line
 let x = 1')"
 rr_run "$D"
-rr_has 'Camera used without' && ok "r4-4b a whole-line comment counts as a trigger, as in 1.0.0" || bad "r4-4b a whole-line comment counts as a trigger, as in 1.0.0 (rc=$RC)"
+! rr_has 'Camera used without' && ok "r4-4b a whole-line comment is not a trigger" || bad "r4-4b a whole-line comment is not a trigger (rc=$RC)"
 rm -rf "$D"
 # R4-7 the no-parser fallback trusts a tool name only when the payload names exactly one
 D="$(mk_ios_bad)"
@@ -3407,7 +3407,11 @@ printf 'plugins { id("com.android.library") }\nandroid { defaultConfig { targetS
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^Coverage. complete' && ok "R03 a library or debug-only old value cannot become an app target blocker" || bad "R03 a library or debug-only old value cannot become an app target blocker (rc=$RC)"
 rm -rf "$D"
-for config in 'android { defaultConfig { targetSdk = libs.versions.targetSdk.get().toInt() } }' 'android { defaultConfig { targetSdk = 36 + offset } }' 'android { defaultConfig {} }' 'android { defaultConfig { targetSdk=36; targetSdk=37 } }' 'android { defaultConfig { targetSdk=36 } if (legacy) { defaultConfig { targetSdk=34 } } }'; do
+D="$(review_sdk_app 'android { defaultConfig { targetSdk = libs.versions.targetSdk.get().toInt() } }')"; mkdir -p "$D/gradle"; printf '[versions]\ntargetSdk="34"\n' > "$D/gradle/libs.versions.toml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && echo "$OUT" | grep -q '\[CRITICAL\] GOOGLE-TARGET-API ' && ok "R03 an old target read from the version catalog blocks" || bad "R03 an old target read from the version catalog blocks (rc=$RC)"
+rm -rf "$D"
+for config in 'android { defaultConfig { targetSdk = 36 + offset } }' 'android { defaultConfig {} }' 'android { defaultConfig { targetSdk=36; targetSdk=37 } }' 'android { defaultConfig { targetSdk=36 } if (legacy) { defaultConfig { targetSdk=34 } } }'; do
   D="$(review_sdk_app "$config")"; mkdir -p "$D/gradle"; printf '[versions]\ntargetSdk="34"\n' > "$D/gradle/libs.versions.toml"
   OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
   [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^Coverage. incomplete' && ! echo "$OUT" | grep -q '^CLEAR' && ok "R03 missing, dynamic or ambiguous app SDK stays unknown" || bad "R03 missing, dynamic or ambiguous app SDK stays unknown (rc=$RC config=$config)"

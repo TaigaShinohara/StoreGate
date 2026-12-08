@@ -73,7 +73,7 @@ elif [ "$#" -ge 1 ] && [ ! -d "$1" ]; then
 elif [ ! -t 0 ]; then
   STDIN_JSON="$(cat 2>/dev/null || true)"    # hook mode, payload on stdin
   # An empty hook payload has no command to judge; falling back to scanning the working directory can take minutes.
-  [ -z "$STDIN_JSON" ] && { echo "app-store-compliance-guard: no project path and no hook payload. Nothing was scanned." >&2; exit 0; }
+  [ -z "$STDIN_JSON" ] && exit 0
 fi
 # Cursor beforeShellExecution reads a permission object on stdout, prose there is a schema error (cursor.com/docs/hooks).
 IS_CURSOR=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
@@ -501,10 +501,10 @@ fi
 # Every text file once, into one blob, so a hundred grep_has calls read one file instead of every file
 # each (issue #612). The empty pattern keeps every line, -I drops binaries as before, the end marker proves a complete write.
 BLOB_END="~~ascg~blob~end~$$~${RANDOM}~~"
-uncommented_lines() {  # every text line of the file list, minus whole-line // comments in source files
+uncommented_lines() {  # every text line of the file list, minus whole-line // comments (a line with */ or an interpolation stays)
   grep -Ev "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIh -e '' 2>/dev/null
   grep -E "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIh -e '' 2>/dev/null \
-    | awk '!/^[ \t]*\/\// || /\*\//'
+    | awk '!/^[ \t]*\/\// || /\*\/|\\\(|\$\{/'
 }
 SRC_EXT_RE='\.(swift|m|mm|h|kt|kts|java|js|jsx|ts|tsx|dart|cs|rs)$'
 build_blob() {
