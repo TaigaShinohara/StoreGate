@@ -141,6 +141,7 @@ private struct SharedRelease: Decodable, Identifiable, Sendable {
     var checks: [SharedCheck]?
     let images: [SharedImage]?
     let console: URL?
+    let repo: String?
     var operations: [SharedOperation]?
     var testing: SharedTesting?
     var workflow: ReleaseHandoff?
@@ -292,6 +293,9 @@ struct SharedDeliveryView: View {
     @State private var showPacket = false
     @State private var showStartGuide = false
     @State private var storeIdsApp: StoreIdsTarget?
+    @State private var aliases: ReleaseAliases
+    @State private var aliasTarget: AliasTarget?
+    @State private var icons: [String: NSImage] = [:]
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
     @State private var jump = Jump()
@@ -312,6 +316,70 @@ struct SharedDeliveryView: View {
 
     private struct StoreIdsTarget: Identifiable {
         let id: String
+    }
+
+    private struct AliasTarget: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    private struct IconSource: Hashable {
+        let folder: String
+        let platform: String
+        var key: String { "\(platform):\(folder)" }
+    }
+
+    init(workspace: URL, delivery: DeliveryStore, startAdding: Binding<Bool>, openMac: @escaping (DeliveryProject.ID?) -> Void,
+         newMacProject: @escaping () -> Void, openOnboarding: @escaping () -> Void, openSample: @escaping () -> Void) {
+        self.workspace = workspace
+        self.delivery = delivery
+        _startAdding = startAdding
+        self.openMac = openMac
+        self.newMacProject = newMacProject
+        self.openOnboarding = openOnboarding
+        self.openSample = openSample
+        _aliases = State(initialValue: ReleaseAliases(url: workspace.appendingPathComponent("list-aliases.json")))
+    }
+
+    private var iconSources: Set<IconSource> {
+        Set(releases.compactMap { release in release.repo.map { IconSource(folder: $0, platform: release.platform) } }
+            + delivery.workspace.projects.map { IconSource(folder: $0.folder, platform: "macos") })
+    }
+
+    private func loadIcons() async {
+        let sources = iconSources
+        let found = await Task.detached {
+            sources.compactMap { source in
+                AppIconFinder.find(folder: source.folder, platform: source.platform).map { (source.key, $0) }
+            }
+        }.value
+        icons = Dictionary(uniqueKeysWithValues: found.compactMap { key, url in NSImage(contentsOf: url).map { (key, $0) } })
+    }
+
+    private func status(_ release: SharedRelease) -> (label: String, symbol: String, tone: ReleaseTone) {
+        if let workflow = release.workflow, let phase = workflow.default_phase, let flight = workflow.flight?[phase] {
+            return (flight.label, flight.symbol, ReleaseTone(flightState: flight.state, label: flight.label))
+        }
+        return ("状況を読み取れません", "questionmark.circle", .attention)
+    }
+
+    private func status(_ project: DeliveryProject) -> (label: String, symbol: String, tone: ReleaseTone) {
+        let tone = ReleaseTone(progress: project.phase)
+        let symbol = switch tone {
+        case .published: "sparkles"
+        case .attention: "exclamationmark.circle.fill"
+        case .waiting: "clock"
+        case .approval: "flag.fill"
+        default: "wrench.and.screwdriver"
+        }
+        return (project.phase.title, symbol, tone)
+    }
+
+    /// 別名があるときは、元のアプリ名を対象の行に残す。
+    private func row(id: String, app: String, detail: String, source: IconSource?,
+                     status: (label: String, symbol: String, tone: ReleaseTone)) -> ReleaseRow {
+        ReleaseRow(name: aliases[id] ?? app, detail: aliases[id] == nil ? detail : "\(app) · \(detail)",
+                   icon: source.flatMap { icons[$0.key] }, status: status)
     }
 
     private struct IntakePresentation: Identifiable {
@@ -350,34 +418,26 @@ struct SharedDeliveryView: View {
                         Button {
                             selectedID = release.id
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(release.app).font(.headline)
-                                Text("\(release.platformTitle) · \(release.version) (\(release.build))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if let workflow = release.workflow, let phase = workflow.default_phase,
-                                   let flight = workflow.flight?[phase] {
-                                    Label(flight.label, systemImage: flight.symbol)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            row(id: release.id, app: release.app,
+                                detail: "\(release.platformTitle) · \(release.version) (\(release.build))",
+                                source: release.repo.map { IconSource(folder: $0, platform: release.platform) },
+                                status: status(release))
                         }
                         .buttonStyle(.plain)
                         .tag(release.id)
+                        .contextMenu { Button("別名を付ける…") { aliasTarget = AliasTarget(id: release.id, name: release.app) } }
                         .storeGateCheckID("release-\(release.id)")
                     }
                     ForEach(delivery.workspace.projects) { project in
                         Button { openMac(project.id) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(project.name).font(.headline)
-                                Text(["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            row(id: project.id.uuidString, app: project.name,
+                                detail: ["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · "),
+                                source: IconSource(folder: project.folder, platform: "macos"), status: status(project))
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("別名を付ける…") { aliasTarget = AliasTarget(id: project.id.uuidString, name: project.name) }
+                        }
                     }
                 }
                 .scrollContentBackground(.hidden)
@@ -451,6 +511,10 @@ struct SharedDeliveryView: View {
                 .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
         }
         .task { perform(["list"]) }
+        .task(id: iconSources) { await loadIcons() }
+        .sheet(item: $aliasTarget) { target in
+            AliasSheet(original: target.name, save: { aliases.set($0, for: target.id) }, alias: aliases[target.id] ?? "")
+        }
         .onChange(of: startAdding, initial: true) { _, start in
             if start { showStartGuide = true; startAdding = false }
         }
@@ -720,8 +784,12 @@ struct SharedDeliveryView: View {
     }
 
     @ViewBuilder private func details(_ release: SharedRelease) -> some View {
-        Text(release.app).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            .storeGateCheckID("release-detail-\(release.id)")
+        HStack(alignment: .firstTextBaseline) {
+            Text(aliases[release.id] ?? release.app).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                .storeGateCheckID("release-detail-\(release.id)")
+            Button("別名を付ける…", systemImage: "pencil") { aliasTarget = AliasTarget(id: release.id, name: release.app) }
+                .labelStyle(.iconOnly).buttonStyle(.borderless).help("別名を付ける")
+        }
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
             .foregroundStyle(.secondary)
         let phase = currentPhase(release)

@@ -895,7 +895,7 @@ def snapshot(db, profile, release):
         blocked = "予定地域で対象版の公開を確認しました。"
     state = {"id": release["id"], "app": profile["name"], "platform": target["platform"], "store": store,
             "console": console, "bundle": target["bundle"], "store_id": target.get("store_id"),
-            "version": release["version"], "build": release["build"], "track": release["track"],
+            "repo": profile["repo"], "version": release["version"], "build": release["build"], "track": release["track"],
             "regions": release.get("regions", []), "images": images, "checks": stages, "operations": operation_statuses(db, release),
             "can_run_qa": bool(target.get("qa_command")),
             "next": blocked or "対象版のストア状態を照会してください。",
