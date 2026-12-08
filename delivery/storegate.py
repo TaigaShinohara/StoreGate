@@ -352,9 +352,18 @@ def release_defaults(db):
 
 
 def record(db, release, name, digest, state, data):
+    # 以前の公開記録は、同じ条件の再照会で上書きされる前に読む。
+    published = name == "publication" and published_record(db, release)
     with db:
         db.execute("INSERT OR REPLACE INTO evidence VALUES (?, ?, ?, ?, ?, ?)",
                    (release["id"], name, digest, state, encoded(data), now()))
+        # 公開した事実は、同じ条件の再照会で上書きされない別の行に残す。手動の訂正だけが取り消す。
+        if name == "publication" and (state == "pass" or data.get("source") == "manual"):
+            db.execute("INSERT OR REPLACE INTO evidence VALUES (?, 'published_record', '', ?, ?, ?)",
+                       (release["id"], state, encoded(data), now()))
+        elif published:
+            db.execute("INSERT OR IGNORE INTO evidence VALUES (?, 'published_record', '', 'pass', '{}', ?)",
+                       (release["id"], now()))
 
 
 def finding(name, state, message, **extra):
@@ -645,6 +654,19 @@ def observed_intake(release, target, conditions):
     return report
 
 
+def published_record(db, release, scope=None):
+    """公開をストアで確かめて記録した版かどうか。"""
+    row = db.execute("SELECT state,data FROM evidence WHERE release=? AND name='published_record'",
+                     (release["id"],)).fetchone()
+    if row:
+        # 登録先のアプリを差し替えた場合は、前のアプリの公開を引き継がない。
+        recorded = json.loads(row["data"]).get("target")
+        return row["state"] == "pass" and (not scope or not recorded or recorded == scope)
+    # この行を持たない以前の記録は、公開確認の記録から判断する。
+    return bool(db.execute("SELECT 1 FROM evidence WHERE release=? AND name='publication' AND state='pass'",
+                           (release["id"],)).fetchone())
+
+
 def attach_workflow(db, target, release, state, keys=None):
     readbacks = saved_readbacks(db, target, release)
     edit = history(db, release, "play-edit") if release["platform"] == "android" else []
@@ -737,6 +759,7 @@ def attach_workflow(db, target, release, state, keys=None):
                                                    and row["state"] == "console_required" for row in history(db, release, "resume-local_draft"))),
     })
     state["checks"] = list({item["name"]: item for item in state["checks"]}.values())
+    state["published_record"] = published_record(db, release, readback_scope(target))
     state["workflow"] = workflows(release, state, readbacks)
     return state
 
@@ -1473,7 +1496,10 @@ def attest(db, profile, release, args):
     ):
         raise ValueError("対象成果物の署名と版を照合してから記録してください。")
     evidence = {"message": args.note.strip()}
-    if args.check == "publication":
+    if args.check == "publication" and args.outcome != "pass":
+        # 誤った公開記録は、ストアが非公開と答える状態でも取り消せる。
+        evidence.update(source="manual")
+    elif args.check == "publication":
         if not release["regions"] or sorted(args.region or []) != release["regions"]:
             raise ValueError("予定地域すべてで対象版の入手を確認してください。")
         from stores import Apple, Google
@@ -1482,7 +1508,7 @@ def attest(db, profile, release, args):
         remote = adapter.status(release)
         if not adapter.is_published(release, remote):
             raise ValueError("対象版が配信中であることをストアAPIから確認できません。")
-        evidence.update(source="manual", regions=release["regions"], remote=remote)
+        evidence.update(source="manual", regions=release["regions"], remote=remote, target=readback_scope(target))
     record(db, release, args.check, keys[args.check], args.outcome, evidence)
     return snapshot(db, profile, release)[0]
 
@@ -1574,7 +1600,8 @@ def verify_publication(db, profile, release):
         else:
             outcome = "pass"
             message = f"{', '.join(release['regions'])} のApp Storeで版 {release['version']} の公開を確認しました。"
-    evidence = {"message": message, "source": "apple_public_storefront", "storefronts": rows, "remote": remote}
+    evidence = {"message": message, "source": "apple_public_storefront", "storefronts": rows, "remote": remote,
+                "target": readback_scope(target)}
     record(db, release, "publication", keys["publication"], outcome, evidence)
     return {"state": "verified" if outcome == "pass" else "unconfirmed", **evidence}
 

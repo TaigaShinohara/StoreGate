@@ -1206,6 +1206,7 @@ struct SharedDeliveryView: View {
                            let updated = fresh.releases?.first(where: { $0.id == arguments[1] }) {
                             releases[index].workflow?.flight = updated.workflow?.flight
                             releases[index].workflow?.journey = updated.workflow?.journey
+                            if let phase = updated.workflow?.default_phase { releases[index].workflow?.default_phase = phase }
                         }
                         onFinish(nil)
                     } else {

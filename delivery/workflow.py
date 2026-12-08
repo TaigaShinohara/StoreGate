@@ -151,6 +151,13 @@ def test_audience(intake):
     return None
 
 
+def held_operations(testing):
+    """保留した後で実施して合格した操作は、保留に数えない。"""
+    passed = {(row["device"], row["operation"]) for row in testing.get("stages", {}).get("qa", [])
+              if row["outcome"] == "pass"}
+    return {(item["device"], item["operation"]) for item in testing.get("qa_decisions", [])} - passed
+
+
 def test_steps(release, testing, readbacks, intake=None):
     distribution = distribution_step(release, testing, readbacks.get("test_store", {}))
     if distribution:
@@ -165,7 +172,7 @@ def test_steps(release, testing, readbacks, intake=None):
         return [step("participation", "テスターに参加を案内", "operator", "ready", "配信済みのテスト版があります。",
                      "招待をテスト端末へ渡し、参加した端末を記録する。")]
     tasks = []
-    decisions = {(item["device"], item["operation"]) for item in testing.get("qa_decisions", [])}
+    decisions = held_operations(testing)
     for device in devices:
         planned = matrix.get(device, [])
         active = [operation for operation in planned if (device, operation) not in decisions]
@@ -452,8 +459,13 @@ def workflows(release, state, readbacks):
     journeys = {phase: journey(phase, steps + test_prerequisites(release, state, steps, audits)
                                if phase == "test" else steps, NON_GATING, intake_pending)
                 for phase, steps in phases.items()}
-    return {"default_phase": default, "phases": phases,
-            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING) for phase, steps in phases.items()},
+    published = bool(state.get("published_record"))
+    testing = state.get("testing") or {}
+    flown = (any(row["outcome"] == "pass" for row in testing.get("stages", {}).get("installation", []))
+             and not held_operations(testing))
+    return {"default_phase": "production" if published and "production" in phases else default, "phases": phases,
+            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING, flown, published)
+                       for phase, steps in phases.items()},
             "journey": journeys,
             "pending_audits": audits,
             "automatic_audits": pending_audits(release, state, ("pending", "stale"))}
