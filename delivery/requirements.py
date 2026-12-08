@@ -34,7 +34,7 @@ def console_source(value, target, *, app_required=False):
         if app_required and not (match and match[2]):
             raise ValueError("Play Consoleで対象アプリを開いた画面のURLを指定してください。")
         if not (developer and app):
-            raise ValueError("対象のPlay Consoleの開発者IDとアプリIDをプロファイルに登録してください。")
+            raise ValueError("対象のPlay Consoleの開発者IDとアプリIDを、`store-ids <app id> --values-json` でプロファイルに登録してください。")
         if not match or match[1] != developer or (match[2] is not None and match[2] != app):
             raise ValueError("対象アプリとアカウントに一致するPlay ConsoleのURLを指定してください。")
     else:
