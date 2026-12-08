@@ -21,7 +21,7 @@ from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
 from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
-from intake import (play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
+from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, registration_matches, save_answers,
                     unresolved as unanswered)
 import fixplan
@@ -33,6 +33,7 @@ from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks
 import pages
 import products as catalog
 import start as guide
+from suggest import suggestions
 import contacts
 import listing_copy
 import testers
@@ -111,6 +112,15 @@ def read_json(path):
         raise ValueError(f"JSONの書式を確認してください。{path} の{exc.lineno}行目") from None
 
 
+def valid_declaration(item, value):
+    if item["key"] in CODE_LISTS:
+        try:
+            return isinstance(value, str) and code_list(item["key"], value) == value
+        except ValueError:
+            return False
+    return value in {option["value"] for option in item["options"]} - {"pending"}
+
+
 def profile_from(source):
     profile = read_json(source)
     fields_only(profile, "id name repo targets")
@@ -145,8 +155,7 @@ def profile_from(source):
             declared = target["declarations"]
             if (not isinstance(declared, dict) or declared.keys() - set(APP_DECLARATIONS)
                     or platform == "android" and "encryption" in declared
-                    or any(value not in {option["value"] for option in asked[key]["options"]} - {"pending"}
-                           for key, value in declared.items())):
+                    or any(not valid_declaration(asked[key], value) for key, value in declared.items())):
                 raise ValueError("declarations の値を確認してください。")
         for name, allowed in (("public_pages", pages.PLACE_KEYS), ("public_pages_status", pages.STATUS_KEYS),
                               ("public_pages_connect", pages.CONNECT_KEYS)):
@@ -2033,6 +2042,11 @@ def parse():
     safety.add_argument("id")
     safety.add_argument("--send", action="store_true", help="検査のあと Play へ送る（フォームの回答を置き換える）")
     commands.add_parser("play-script", help="APIのないPlayの申告を、保存済みの回答からブラウザ入力の台本にする").add_argument("id")
+    done = commands.add_parser("record-screen", help="play-script の画面を入力して確認したことを記録する")
+    done.add_argument("id")
+    done.add_argument("--screen", required=True)
+    done.add_argument("--note", required=True, help="画面で何を確認したか（認証情報や連絡先は書かない）")
+    commands.add_parser("suggest-answers", help="ソースから申告の下書きを根拠つきで出す（保存しない）").add_argument("id")
     commands.add_parser("product-script", help="課金商品を、保存済みの回答と原稿からストア画面の入力台本にする").add_argument("id")
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
@@ -2425,13 +2439,31 @@ def execute(folder, db, args, *, already_locked=False):
                         "next": "--send を付けると Play のData safetyの回答をこのCSVで置き換えます。読み戻しはできません。"}
             return {**Google(target).send_safety_labels(labels), **report,
                     "next": "Play Console の App content > Data safety で内容と提出状態を確認してください。"}
-        if command == "play-script":
+        if command == "suggest-answers":
+            return {"suggestions": suggestions(profile["repo"]),
+                    "rule": "根拠を本人と確認してから `intake` で保存する。見つからないことは「なし」の根拠にしない。"}
+        if command in ("play-script", "record-screen"):
             if release["platform"] != "android":
                 raise ValueError("Google Playの対象版を選んでください。")
             values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
             for key, value in (target.get("declarations") or {}).items():
                 values.setdefault(key, value)
-            return {"screens": play_console_script(values, release, *play_listing_urls(release, target)),
+            screens = play_console_script(values, release, *play_listing_urls(release, target))
+            marks = {item["screen"]: fingerprint([readback_scope(target), item["enter"]]) for item in screens}
+            if command == "record-screen":
+                note = args.note.strip()
+                if args.screen not in marks or not note or re.search(r"[@]|\+\d", note):
+                    raise ValueError("台本にある画面名と、連絡先を含まない確認内容を指定してください。")
+                record(db, release, "screen-" + args.screen, "", "recorded",
+                       {"note": note, "mark": marks[args.screen]})
+            for item in screens:
+                row = db.execute("SELECT data,time FROM evidence WHERE release=? AND name=?",
+                                 (release["id"], "screen-" + item["screen"])).fetchone()
+                saved = json.loads(row["data"]) if row else None
+                # 操作者の記録であって、ストアからの読み戻しではない。入力する値が変われば古くなる。
+                item["recorded"] = {"state": "recorded" if saved["mark"] == marks[item["screen"]] else "stale",
+                                    "note": saved["note"], "time": row["time"]} if saved else None
+            return {"screens": screens,
                     "rule": "画面を公式ページと照合し、違う場合は止めて報告する。保存後に readback を確認するまで完了にしない。"
                             "申告の同意と審査への送信は本人が行う。"}
         if command == "product-script":
