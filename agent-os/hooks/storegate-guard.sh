@@ -65,6 +65,8 @@ if [ "$#" -ge 1 ] && [ -d "$1" ]; then
     fi
     ARTIFACT_ANDROID_SDK="$5"
   fi
+elif [ "$#" -ge 1 ] && [ -z "$1" ]; then
+  echo "app-store-compliance-guard: the project path is empty. Nothing was scanned." >&2; exit 1
 elif [ "$#" -ge 1 ] && [ ! -d "$1" ]; then
   # An explicit path that is not a directory is a typo. Say so and exit 1, a path that was not read is never a pass.
   echo "app-store-compliance-guard: $1 is not a directory. Nothing was scanned." >&2; exit 1
@@ -257,6 +259,8 @@ INERT
   CMD_MATCH="$(printf '%s' "$CMD_MATCH" | sed -E 's/(npm|pnpm|yarn|bun|brew|pip3?|gem|cargo)[[:space:]]+(install|add|i|uninstall|remove)([[:space:]][^;&|$`]*)?//g')"
   # A Debug publish is a local build, never a store upload.
   CMD_MATCH="$(printf '%s' "$CMD_MATCH" | sed -E 's/dotnet[[:space:]]+publish[^;&|]*(-c|--configuration)[[:space:]=]+[Dd]ebug[^;&|]*//g')"
+  # A debug build never reaches a store.
+  CMD_MATCH="$(printf '%s' "$CMD_MATCH" | sed -E 's/flutter[[:space:]]+build[[:space:]]+[a-z]+([^;&|]*[[:space:]])?--debug([[:space:]][^;&|]*)?//g')"
   # fastlane global options sit before the action or lane (fastlane --env production deliver). Drop them.
   fl_norm() { printf '%s' "$1" | sed -E ':a
 s/(fastlane)[[:space:]]+--env([[:space:]]+|=)[^-[:space:];&|][^[:space:];&|]*/\1/
@@ -264,7 +268,7 @@ ta
 s/(fastlane)[[:space:]]+--?[A-Za-z][A-Za-z0-9_-]*/\1/
 ta'; }
   CMD_MATCH="$(fl_norm "$CMD_MATCH")"
-  SUBMIT_RE='fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|supply|submit|appstore|testflight|upload_to_app_store|upload_to_testflight|upload_to_play_store)([^A-Za-z0-9_]|$)|eas([[:space:]]+--?[A-Za-z][A-Za-z0-9-]*([=[:space:]][^-[:space:]][^[:space:]]*)?)*[[:space:]]+(submit|build)|xcrun[[:space:]]+(altool|notarytool)|transporter|gradlew?[^&|;]*(bundleRelease|assembleRelease|publish[A-Za-z]*(Bundle|Apk|Apps)|promote[A-Za-z]*Artifact)|bundletool|xcodebuild[^&|;]*archive|flutter[[:space:]]+build[[:space:]]+(ipa|appbundle|apk|ios)|(npx[[:space:]]+)?(expo[[:space:]]+(prebuild|run:ios|run:android|submit|upload:(ios|android)|build:(ios|android))|cap[[:space:]]+(sync|build|run|copy|open)|react-native[[:space:]]+run-(ios|android))|ionic[[:space:]]+capacitor[[:space:]]+(build|run)|cordova[[:space:]]+build([[:space:]]+--release)?|(^|[^A-Za-z0-9_])unity(-editor|\.exe)?[[:space:]][^;&|]*-buildtarget[[:space:]]+(ios|android)|dotnet[[:space:]]+publish[^;&|]*(-f|--framework)[[:space:]=]+net[0-9.]+-(ios|android)|tauri[[:space:]]+(ios|android)[[:space:]]+build|helm-asc[^;&|]*([[:space:]]builds?[[:space:]]+upload|--submit|[[:space:]]submissions?[[:space:]]+(create|submit)|[[:space:]]review-submissions?)|(^|[[:space:]/])asc[[:space:]]+(builds?[[:space:]]+upload|submissions?[[:space:]]+(create|submit)|review-submissions?)|app-store-connect[[:space:]]+publish'
+  SUBMIT_RE='fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|supply|submit|appstore|testflight|upload_to_app_store|upload_to_testflight|upload_to_play_store)([^A-Za-z0-9_]|$)|eas(-cli(@[^[:space:]]+)?)?([[:space:]]+--?[A-Za-z][A-Za-z0-9-]*([=[:space:]][^-[:space:]][^[:space:]]*)?)*[[:space:]]+(submit|build)|xcrun[[:space:]]+(altool|notarytool)|transporter|gradlew?([[:space:]]+-[^[:space:]]+)*[[:space:]]+(:?[A-Za-z0-9_-]+:)*(bundle|assemble)([[:space:]]|$)|gradlew?[^&|;]*(bundle[A-Za-z0-9]*Release|assemble[A-Za-z0-9]*Release|publishToPlay|publish[A-Za-z]*(Bundle|Apk|Apps)|promote[A-Za-z]*Artifact)|bundletool|xcodebuild[^&|;]*archive|flutter[[:space:]]+build[[:space:]]+(ipa|appbundle|apk|ios)|(npx[[:space:]]+)?(expo[[:space:]]+(run:ios|run:android|submit|upload:(ios|android)|build:(ios|android))|cap[[:space:]]+(sync|build|run|copy|open)|react-native[[:space:]]+run-(ios|android))|ionic[[:space:]]+capacitor[[:space:]]+(build|run)|cordova[[:space:]]+build([[:space:]]+--release)?|(^|[^A-Za-z0-9_])unity(-editor|\.exe)?[[:space:]][^;&|]*-buildtarget[[:space:]]+(ios|android)|dotnet[[:space:]]+publish[^;&|]*(-f|--framework)[[:space:]=]+net[0-9.]+-(ios|android)|tauri[[:space:]]+(ios|android)[[:space:]]+build|helm-asc[^;&|]*([[:space:]]builds?[[:space:]]+upload|--submit|[[:space:]]submissions?[[:space:]]+(create|submit)|[[:space:]]review-submissions?)|(^|[[:space:]/])asc[[:space:]]+(publish|builds?[[:space:]]+upload|submissions?[[:space:]]+(create|submit)|review-submissions?)|app-store-connect[[:space:]]+publish'
   UPLOAD_ACTION_RE='(^|[^A-Za-z0-9_])(upload_to_app_store|upload_to_testflight|upload_to_play_store|deliver|pilot|supply|appstore|testflight)([^A-Za-z0-9_]|$)'
   # A custom fastlane lane submits when a word in its name says so, when its Fastfile block calls an
   # upload action, or when the lane is a variable the guard cannot read (scanned, never assumed safe).
@@ -274,7 +278,7 @@ ta'; }
     [ -z "$lane" ] && return 1
     case "$lane" in '$'*|'`'*) return 0 ;; esac
     case "$lane" in *[!A-Za-z0-9_]*) return 1 ;; esac
-    printf '%s' "$lane" | tr '_' '\n' | grep -qixE 'release|beta|deploy|production|prod|publish|submit|upload|appstore|playstore|testflight|distribute' && return 0
+    printf '%s' "$lane" | tr '_' '\n' | grep -qixE 'release|beta|ship|internal|deploy|production|prod|publish|submit|upload|appstore|playstore|testflight|distribute' && return 0
     while IFS= read -r ff; do
       [ -f "$ff" ] || continue
       awk -v n="$lane" '$0 ~ "lane[[:space:]]+:" n "([^A-Za-z0-9_]|$)" { on=1; next } on && /^[[:space:]]*(private_)?lane[[:space:]]+:/ { on=0 } on' "$ff" 2>/dev/null \
@@ -486,14 +490,28 @@ fi
 [ -d "$DIR" ] || { log_err "project dir not found. $DIR"; cursor_reply 2; exit 2; }
 [ -L "${DIR%/}" ] && DIR="$(cd "$DIR" 2>/dev/null && pwd -P)"   # find never descends a symlinked start point (issue #612)
 
+# A home folder or the filesystem root holds many unrelated things, this playbook included. A verdict there means nothing.
+REAL_DIR="$(cd "$DIR" 2>/dev/null && pwd -P)"
+if [ "$REAL_DIR" = / ] || { [ -n "${HOME:-}" ] && [ "$REAL_DIR" = "$(cd "$HOME" 2>/dev/null && pwd -P)" ]; }; then
+  NOTE="NOT CHECKED. $DIR is a home or root folder, not an app folder, so nothing was scanned. Point the guard at the folder that holds your Xcode project or your Android app."
+  if [ -n "$STDIN_JSON" ]; then echo "app-store-compliance-guard. $NOTE" >&2; cursor_reply 2; exit 2; fi
+  echo "$NOTE"; exit 1
+fi
+
 # Every text file once, into one blob, so a hundred grep_has calls read one file instead of every file
 # each (issue #612). The empty pattern keeps every line, -I drops binaries as before, the end marker proves a complete write.
 BLOB_END="~~ascg~blob~end~$$~${RANDOM}~~"
+uncommented_lines() {  # every text line of the file list, minus whole-line // comments (a line with */ or an interpolation stays)
+  grep -Ev "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIh -e '' 2>/dev/null
+  grep -E "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIh -e '' 2>/dev/null \
+    | awk '!/^[ \t]*\/\// || /\*\/|\\\(|\$\{/'
+}
+SRC_EXT_RE='\.(swift|m|mm|h|kt|kts|java|js|jsx|ts|tsx|dart|cs|rs)$'
 build_blob() {
   BLOB_OK=0
   : > "$FILELIST.blob" 2>/dev/null || return 0
   [ -s "$FILELIST" ] || { BLOB_OK=1; return 0; }
-  tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIh -e '' >> "$FILELIST.blob" 2>/dev/null
+  uncommented_lines >> "$FILELIST.blob" 2>/dev/null
   printf '\n%s\n' "$BLOB_END" >> "$FILELIST.blob" 2>/dev/null
   [ "$(tail -n 1 "$FILELIST.blob" 2>/dev/null)" = "$BLOB_END" ] && BLOB_OK=1
 }
@@ -562,7 +580,6 @@ config_has() {  # 0 if regex found in a config file, never in Swift or Kotlin so
   [ -n "$out" ]
 }
 
-SRC_EXT_RE='\.(swift|m|mm|h|kt|kts|java|js|jsx|ts|tsx|dart|cs|rs)$'
 # Comments dropped line by line, with no string state, so a misread quote can never hide a later line.
 # Only the implementation buffer is stripped. Triggers read every line raw, as in 1.0.0, so no comment rule can hide a call.
 STRIP_AWK='BEGIN { sq=sprintf("%c", 39) }
@@ -594,7 +611,7 @@ build_code() {  # .code is the trigger buffer, .impl the buffer an implementatio
         if (nh) { for (k=1; k<=nh; k++) print ho[k]; nh=0 }
         print o } END { flush() }' 2>/dev/null
     printf '\n%s\n' "$BLOB_END"; } >> "$FILELIST.impl" 2>/dev/null
-  { tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIh -e '' 2>/dev/null
+  { uncommented_lines
     printf '\n%s\n' "$BLOB_END"; } >> "$FILELIST.code" 2>/dev/null
   [ "$(tail -n 1 "$FILELIST.code" 2>/dev/null)" = "$BLOB_END" ] && [ "$(tail -n 1 "$FILELIST.impl" 2>/dev/null)" = "$BLOB_END" ] && CODE_OK=1
 }
@@ -1038,6 +1055,15 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   if code_has 'AVCaptureDevice|UIImagePickerController'; then
     config_has 'NSCameraUsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason." src 'AVCaptureDevice|UIImagePickerController'
   fi
+  if [ -s "$FILELIST" ] && grep -E '\.plist$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk '
+      /<key>NS[A-Za-z]*UsageDescription<\/key>/ { want=1; sub(/.*UsageDescription<\/key>/, "") }
+      want && /[^ \t\r]/ { if ($0 ~ /^[ \t]*(<string>[ \t]*<\/string>|<string[ \t]*\/>)/) bad=1; want=0 }
+      END { exit !bad }' 2>/dev/null; then
+    finding high "APPLE-5.1.1-VAGUE-PURPOSE-STRING" "A usage description is empty" "Write what the data is used for in every NS...UsageDescription value." config 'UsageDescription'
+  fi
+  if grep_has 'ImageSource\.camera|package:camera/' && ! config_has 'NSCameraUsageDescription'; then
+    finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used through a Flutter plugin without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason to Info.plist." src 'ImageSource\.camera|package:camera/'
+  fi
   if code_has 'CLLocationManager'; then
     config_has 'NSLocation.*UsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location used without a location usage description" "Add the matching NSLocation usage description with a specific reason." src 'CLLocationManager'
   fi
@@ -1180,9 +1206,9 @@ PBXPY
     fi
   fi
   # Privacy manifest, the top modern Apple upload rejection since 2024
-  if grep_has 'Firebase|Alamofire|UserDefaults|systemUptime|FileManager\.default|ProcessInfo'; then
+  if grep_has 'Firebase|Alamofire|UserDefaults|@AppStorage|systemUptime|FileManager\.default|ProcessInfo'; then
     if ! own_privacy_manifest; then
-      finding critical "APPLE-PRIVACY-MANIFEST-MISSING" "Required reason APIs or SDKs present but no PrivacyInfo.xcprivacy" "Add a privacy manifest with approved reason codes and tracking domains, and confirm each SDK ships its signed manifest." src 'Firebase|Alamofire|UserDefaults|systemUptime|FileManager\.default|ProcessInfo'
+      finding critical "APPLE-PRIVACY-MANIFEST-MISSING" "Required reason APIs or SDKs present but no PrivacyInfo.xcprivacy" "Add a privacy manifest with approved reason codes and tracking domains, and confirm each SDK ships its signed manifest." src 'Firebase|Alamofire|UserDefaults|@AppStorage|systemUptime|FileManager\.default|ProcessInfo'
     fi
   fi
 
@@ -2021,6 +2047,13 @@ if [ -n "$UNCHECKED" ] || { [ "$ANY_NATIVE" -eq 0 ] && { [ "$ANY_WEB" -eq 0 ] ||
   exit 1
 fi
 echo ""
-[ "$ANY_NATIVE" -eq 0 ] && echo "Web project only. No iOS or Android project was found here, so only the web checks ran."
-echo "CLEAR. 0 critical risks in the code scan. Read any [HIGH] and [MEDIUM] lines above, then walk docs/PRE-SUBMISSION-CHECKLIST.md for the account and listing checks a scan cannot see."
+CHECKLIST="then walk docs/PRE-SUBMISSION-CHECKLIST.md for the account and listing checks a scan cannot see."
+if [ "$HIGH" -gt 0 ]; then
+  [ "$ANY_NATIVE" -eq 0 ] && echo "Web project only. No iOS or Android project was found here, so only the web checks ran."
+  echo "REVIEW. 0 critical, but $HIGH high rejection risk(s) above. Do not submit until each is fixed or confirmed not to apply, $CHECKLIST"
+elif [ "$ANY_NATIVE" -eq 0 ]; then
+  echo "WEB ONLY. No iOS or Android project was found here, so no store check ran. Only the web checks ran, with 0 critical risks."
+else
+  echo "CLEAR. 0 critical or high risks in the code scan. Read any [MEDIUM] lines above, $CHECKLIST"
+fi
 emit_report 0; exit 0
