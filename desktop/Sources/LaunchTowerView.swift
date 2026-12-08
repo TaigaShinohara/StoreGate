@@ -26,7 +26,8 @@ struct Flight: Decodable, Sendable {
 
     var symbol: String {
         ["launched": "sparkles", "hopped": "arrow.up", "countdown": "clock", "go": "flag.fill",
-         "confirming": "dot.radiowaves.up.forward", "hold": "pause.circle.fill"][state] ?? "wrench.and.screwdriver"
+         "confirming": "dot.radiowaves.up.forward", "hold": "pause.circle.fill", "reviewing": "clock",
+         "recorded": "pause.circle"][state] ?? "wrench.and.screwdriver"
     }
 
     /// 確認が取れた割合。空の色にだけ使い、数字としては見せない。
@@ -77,7 +78,12 @@ struct LaunchTowerView: View {
                 Label(flight.headline, systemImage: flight.symbol)
                     .font(.title3.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                ForEach(flight.systems) { system in
+                if flight.state == "launched" {
+                    // 公開後は現在の確認状況を系統の一覧で並べず、公開時の事実と分けて伝える。
+                    Text(flight.reason).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(flight.state == "launched" ? [] : flight.systems) { system in
                     HStack(spacing: 6) {
                         Image(systemName: system.symbol)
                             .foregroundStyle(system.status == "blocked" ? Color.orange : Color.secondary)
@@ -143,6 +149,10 @@ private struct LaunchScene: View {
             arms
             lamps
             rocket.offset(y: lift)
+            if flight.state == "hold" {
+                Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(.orange)
+                    .position(x: 132, y: 18)
+            }
         }
         .frame(width: 150, height: 200)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -160,14 +170,17 @@ private struct LaunchScene: View {
         .stroke(Self.mint, style: StrokeStyle(lineWidth: 3, dash: flight.status("control") == "complete" ? [] : [4, 4]))
     }
 
+    /// 塔の灯は全系統が確認済みで、止まっていないときだけ点く。
+    private var lit: Bool { flight.allSystemsReady && flight.state != "hold" }
+
     private var lamps: some View {
         ForEach(0..<4, id: \.self) { index in
             Circle()
-                .fill(flight.allSystemsReady ? Color.yellow : Color.white.opacity(0.2))
+                .fill(lit ? Color.yellow : Color.white.opacity(0.2))
                 .frame(width: 5, height: 5)
                 .position(x: 20, y: 150 - CGFloat(index) * 34)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25).delay(Double(index) * 0.15),
-                           value: flight.allSystemsReady)
+                           value: lit)
         }
     }
 

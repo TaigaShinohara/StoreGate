@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 
 from flight import flight
+from storegate import published_record, record
 
 NON_GATING = {"additional_qa"}
 
@@ -53,7 +55,7 @@ class FlightTest(unittest.TestCase):
             self.assertEqual(flight("production", [step(code)], [], NON_GATING)["state"], expected)
 
     def test_test_flight_is_not_a_launch(self):
-        result = flight("test", [step("test_complete", "complete")], [], NON_GATING)
+        result = flight("test", [step("test_complete", "complete")], [], NON_GATING, flown=True)
         self.assertEqual((result["state"], statuses(result)["trial"]), ("hopped", "complete"))
         waiting = flight("test", [step("installation")], [check("device")], NON_GATING)
         self.assertEqual(statuses(waiting)["trial"], "partial")
@@ -62,6 +64,52 @@ class FlightTest(unittest.TestCase):
         checks = [check("account"), check("something_new", "pending"), check("qa", "pending", category="additional_qa")]
         result = flight("production", [step("something_new")], checks, NON_GATING)
         self.assertEqual((statuses(result)["control"], statuses(result)["trial"]), ("partial", "none"))
+
+
+class TruthTest(unittest.TestCase):
+    def test_review_with_unverified_systems_is_not_a_countdown(self):
+        result = flight("production", [step("review")], [check("source", "pending")], NON_GATING)
+        self.assertEqual(result["state"], "reviewing")
+        self.assertIn("1系統中0系統", result["headline"])
+
+    def test_held_or_never_installed_test_does_not_fly(self):
+        result = flight("test", [step("test_complete", "complete")], [], NON_GATING)
+        self.assertEqual((result["state"], statuses(result)["trial"]), ("recorded", "pending"))
+
+    def test_publication_stays_after_later_checks_go_stale(self):
+        result = flight("production", [step("source", "blocked")], [check("source", "stale")], NON_GATING, published=True)
+        self.assertEqual(result["state"], "launched")
+        self.assertIn("確認済みでないもの", result["reason"])
+        self.assertEqual(statuses(result)["airframe"], "pending")
+
+    def test_later_problem_is_named_while_preparing(self):
+        result = flight("production", [step("source")], [check("source", "pending"), check("metadata", "blocked")], NON_GATING)
+        self.assertEqual(result["label"], "準備中・要対応")
+
+    def test_only_a_manual_correction_withdraws_a_publication_record(self):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TABLE evidence (release, name, digest, state, data, time, PRIMARY KEY(release, name, digest))")
+        release = {"id": "r"}
+
+        def add(state, source):
+            record(db, release, "publication", "same", state, {"source": source})
+            return published_record(db, release)
+
+        self.assertFalse(add("blocked", "apple_public_storefront"))
+        self.assertTrue(add("pass", "apple_public_storefront"))
+        self.assertTrue(add("blocked", "apple_public_storefront"))
+        self.assertFalse(add("blocked", "manual"))
+
+        # この行を持たない以前の公開記録も、同じ条件の再照会で消えない。
+        add("pass", "apple_public_storefront")
+        db.execute("DELETE FROM evidence WHERE name='published_record'")
+        self.assertTrue(add("blocked", "apple_public_storefront"))
+
+    def test_store_mismatch_holds_and_later_problems_stop_the_hop(self):
+        self.assertEqual(flight("production", [step("store_build", "blocked")], [], NON_GATING)["state"], "hold")
+        result = flight("test", [step("test_complete", "complete")], [check("qa", "blocked")], NON_GATING, flown=True)
+        self.assertEqual((result["state"], result["label"]), ("recorded", "要対応"))
 
 
 class FreshReleaseTest(unittest.TestCase):
