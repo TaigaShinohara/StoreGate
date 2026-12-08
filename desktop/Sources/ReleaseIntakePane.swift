@@ -95,7 +95,7 @@ struct ReleaseIntakePane: View {
                 Spacer()
                 Button("閉じる", role: .cancel, action: close).disabled(busy).storeGateCheckID("release-sheet-close")
                 Button("保存して準備を進める") { save(answers) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .disabled(busy)
                     .storeGateCheckID("intake-save")
             }

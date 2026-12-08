@@ -348,7 +348,7 @@ struct TestEntrySheet: View {
                 Button("キャンセル", role: .cancel) { dismiss() }.disabled(busy)
                 Button("保存") { submit(arguments) }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .disabled(!canSave)
                     .storeGateCheckID("test-save")
             }

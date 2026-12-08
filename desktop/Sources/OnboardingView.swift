@@ -113,7 +113,7 @@ struct OnboardingView: View {
                 Label(isLast ? "アプリを追加" : "次へ", systemImage: isLast ? "plus" : "arrow.right")
                     .padding(.horizontal, 16)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.borderedProminent).tint(.storeGateFill)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .disabled(store.problem != nil)

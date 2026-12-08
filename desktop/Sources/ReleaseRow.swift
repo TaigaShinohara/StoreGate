@@ -75,7 +75,7 @@ struct AliasSheet: View {
             HStack {
                 Spacer()
                 Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存", action: commit).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                Button("保存", action: commit).buttonStyle(.borderedProminent).tint(.storeGateFill).keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)

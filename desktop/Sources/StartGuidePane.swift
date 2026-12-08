@@ -167,10 +167,19 @@ struct StartGuidePane: View {
             }
         }
         if !report.your_tasks.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("あなたがストア画面で行う作業").font(.headline)
-                ForEach(report.your_tasks, id: \.self) { Text("・\($0)").font(.callout) }
+            // 主役は質問。この一覧は必要な人だけ開き、コマンド名は画面の言葉に置き換える。
+            DisclosureGroup("あなたがストア画面で行う作業（\(report.your_tasks.count)件）") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(report.your_tasks, id: \.self) { task in
+                        Text("・" + task.replacingOccurrences(of: "`resume` が示す", with: "案件の画面が示す")
+                            .replacingOccurrences(of: "（`approval-packet`）", with: "（確認票）"))
+                            .font(.callout)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
             }
+            .font(.headline)
         }
     }
 
@@ -206,11 +215,11 @@ struct StartGuidePane: View {
         switch report.state {
         case "in_progress":
             Button("保存して次へ") { run(["--answers-json", encodedAnswers()]) }
-                .buttonStyle(.borderedProminent).disabled(busy || encodedAnswers() == "{}")
+                .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy || encodedAnswers() == "{}")
         case "ready":
-            Button("登録用ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).disabled(busy)
+            Button("登録用ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         case "files_ready":
-            Button("この端末に登録") { run(["--register"]) }.buttonStyle(.borderedProminent).disabled(busy)
+            Button("この端末に登録") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         default:
             EmptyView()
         }
