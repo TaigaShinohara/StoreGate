@@ -51,7 +51,6 @@ struct OnboardingView: View {
         .padding(.horizontal, 36)
         .padding(.vertical, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
         .task(id: page) {
             store.visit()
             headingFocused = true
@@ -194,8 +193,7 @@ private struct OnboardingArtwork: View {
         VStack(alignment: .leading, spacing: 14, content: content)
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.22)))
+            .readingGlass()
     }
     private var description: String {
         switch page {

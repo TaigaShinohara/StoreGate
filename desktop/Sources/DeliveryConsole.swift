@@ -76,7 +76,7 @@ struct DeliveryConsole: View {
         }
         .padding(17)
         .frame(width: 224)
-        .background(.regularMaterial)
+        .glassPanel()
     }
 
     private func changeStep(_ selection: DeliveryStep?) {
