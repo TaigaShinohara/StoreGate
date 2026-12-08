@@ -52,8 +52,42 @@ def literal(words):
     return None
 
 
+def resolve_catalog(path, source):
+    """Replace libs.plugins aliases and libs.versions numbers with what gradle/libs.versions.toml says.
+
+    Anything the catalog does not state literally stays as written, so it remains unknown.
+    """
+    catalog = next((d / 'gradle' / 'libs.versions.toml' for d in path.parents
+                    if (d / 'gradle' / 'libs.versions.toml').is_file()), None)
+    if catalog is None:
+        return source
+    plugins, versions, section = {}, {}, ''
+    for line in catalog.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if line.startswith('['):
+            section = line
+            continue
+        entry = re.match(r'([A-Za-z0-9_-]+)\s*=\s*(.+)', line)
+        if not entry:
+            continue
+        key = re.sub(r'[-_]', '.', entry.group(1))
+        if section == '[plugins]':
+            plugin = (re.search(r'\bid\s*=\s*"([^"]+)"', entry.group(2))
+                      or re.match(r'"([^":]+)(?::[^"]*)?"', entry.group(2)))
+            if plugin:
+                plugins[key] = plugin.group(1)
+        elif section == '[versions]':
+            number = re.fullmatch(r'"?([0-9]+)"?\s*(?:#.*)?', entry.group(2))
+            if number:
+                versions[key] = number.group(1)
+    source = re.sub(r'\balias\s*\(\s*libs\.plugins\.([A-Za-z0-9_.]+)\s*\)',
+                    lambda m: f'id("{plugins[m.group(1)]}")' if m.group(1) in plugins else m.group(0), source)
+    return re.sub(r'\blibs\.versions\.([A-Za-z0-9_.]+?)\.get\(\)\.toInt\(\)',
+                  lambda m: versions.get(m.group(1), m.group(0)), source)
+
+
 def analyze(path):
-    ts = tokens(path.read_text(encoding='utf-8'))
+    ts = tokens(resolve_catalog(path, path.read_text(encoding='utf-8')))
     compact = ' '.join(t[0] for t in ts)
     # Groovy slashy and dollar-slashy strings can contain entire fake Android
     # blocks and plugin declarations. Unsupported slash syntax is never code evidence.
@@ -89,6 +123,8 @@ def analyze(path):
                 elif re.fullmatch(r'["\x27][^"\x27]+["\x27]', words[end]):
                     plugin_id = words[end].strip('"\x27')
                     if plugin_id not in ('org.jetbrains.kotlin.android', 'org.jetbrains.kotlin.multiplatform',
+                                         'org.jetbrains.kotlin.plugin.compose',
+                                         'org.jetbrains.kotlin.plugin.serialization',
                                          'kotlin-android', 'kotlin-multiplatform'):
                         other_plugins.add(plugin_id)
                 else:

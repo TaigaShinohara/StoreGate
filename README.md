@@ -46,7 +46,9 @@ Replace only `/path/to/your/app`, with the folder that holds your Xcode project 
 | Last line starts with | It means | Do next |
 |---|---|---|
 | `BLOCKED.` | A critical rejection risk was found | Fix each `[CRITICAL]` line using the `fix.` line under it, then run the same command again |
-| `CLEAR.` | No critical risk in your code | Do the account and listing checks in [the checklist](docs/PRE-SUBMISSION-CHECKLIST.md) |
+| `REVIEW.` | No critical risk, but high risks remain. Not ready to submit | Fix each `[HIGH]` line, or confirm it does not apply to your app |
+| `CLEAR.` | No critical or high risk found by the code scan. Not a store approval | Do the account and listing checks in [the checklist](docs/PRE-SUBMISSION-CHECKLIST.md) |
+| `WEB ONLY.` | No iOS or Android project, so no store check ran | Point the guard at your app folder |
 | `NOT CHECKED.` | A required check did not finish, the Android SDK value could not be resolved, or no native project was found. Run by hand this exits 1; a submit hook refuses the command with exit 2 | Read the reason, restore any missing helpers and point the guard at the native project. A managed Expo app with no native folders still gets its `app.json` or `app.config` read. Run `npx expo prebuild` to cover the native code too |
 
 The Android SDK check supports an explicit application plugin and literal SDK values in a simple default configuration or product flavors. Version catalogs, convention plugins, applied build scripts and computed configuration can require Gradle evaluation. The guard does not execute your build scripts: it reports these cases as unresolved, so check the SDK in the built release variant and record that verification in your release checklist. A separate static value cannot prove what an unresolved build actually uses.
@@ -67,7 +69,7 @@ If it saves you one rejection, it has paid for the ten minutes it takes to read.
 
 This puts the check in front of every submit. Your agent runs the guard before any submit command, such as an upload to App Store Connect or Google Play, and stops the command when a critical rejection risk stands. For a one-time scan, skip this section and use Start here.
 
-The hook also stops a submit when required checks could not finish. A code scan's `CLEAR` means no critical findings in the checked source. A full release review is BLOCKED by unresolved critical or high findings, and INCOMPLETE while required listing, runtime, account or legal evidence is missing.
+The hook also stops a submit when required checks could not finish. A code scan's `CLEAR` means no critical or high findings in the checked source; `REVIEW` means high findings remain and the hook does not stop the command for them. A full release review is BLOCKED by unresolved critical or high findings, and INCOMPLETE while required listing, runtime, account or legal evidence is missing.
 
 One command per tool, about a minute. Needs git and bash. Every tool other than Claude Code also needs python3 to install. All tools need Python 3 for the Android SDK and privacy manifest checks at scan time.
 
@@ -265,7 +267,7 @@ Your iOS or Android project
         +-- clean -------------------------->  CLEAR, then the checklist for what a scan cannot see
 ```
 
-The same flow in words. Your AI tool reads the rule while you build. When you are about to ship, the guard scans your project. A critical risk stops the upload and names the fix. A required check that cannot finish also stops the submit with `NOT CHECKED.`. A complete scan with no critical findings ends with `CLEAR.`; high findings and the applicable manual checklist still need review before submission.
+The same flow in words. Your AI tool reads the rule while you build. When you are about to ship, the guard scans your project. A critical risk stops the upload and names the fix. A required check that cannot finish also stops the submit with `NOT CHECKED.`. A complete scan ends with `REVIEW.` while high findings remain and `CLEAR.` when there are none; the manual checklist still applies.
 
 The guard fires automatically before submission commands such as fastlane, eas submit, gradle bundleRelease, and xcrun altool. If it finds a critical risk, it stops the upload and tells you the exact fix. Your AI tool now refuses to help you ship a rejection.
 

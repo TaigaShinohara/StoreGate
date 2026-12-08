@@ -4,6 +4,17 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Changed
+
+- Guard verdicts. `CLEAR.` now needs no high finding; remaining high findings end `REVIEW.` and a web-only folder ends `WEB ONLY.`. Exit codes are unchanged for both.
+- The guard no longer scans a home or root folder, and an empty path argument fails.
+- The hook no longer stops `expo prebuild` or a Flutter `--debug` build, and now sees `eas-cli`, `asc publish`, flavored and plain Gradle bundle or assemble tasks, `publishToPlay`, and `ship` or `internal` fastlane lanes.
+
+### Fixed
+
+- A whole-line `//` comment no longer triggers a finding. Empty usage descriptions, `@AppStorage` without a privacy manifest, and a Flutter camera without a purpose string are now reported.
+- Android plugin aliases and `libs.versions...get().toInt()` are read from `gradle/libs.versions.toml`.
+
 ### Added
 
 - `start` asks the countries and regions to distribute in, defaulting to worldwide without the countries that take extra procedures. The choice goes to the profile and the production and closed release files (`region_excludes` is new, and `region_scope: worldwide` is now allowed on closed and open releases), and into the browser steps for Play and App Store. `data/store-distribution-regions.json` records each rule with its condition and source; only a verified rule removes a country.
