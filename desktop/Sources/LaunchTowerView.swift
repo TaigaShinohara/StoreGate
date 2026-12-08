@@ -126,10 +126,24 @@ private struct LaunchScene: View {
     let reduceMotion: Bool
 
     private static let mint = Color(red: 0.45, green: 0.86, blue: 0.73)
+    private static let mintShade = Color(red: 0.27, green: 0.66, blue: 0.58)
+    private static let white = Color(red: 0.97, green: 0.98, blue: 1)
+    private static let whiteShade = Color(red: 0.76, green: 0.82, blue: 0.90)
+    private static let ink = Color(red: 0.10, green: 0.18, blue: 0.29)
+    private static let steel = Color(red: 0.36, green: 0.45, blue: 0.57)
 
-    private var sky: Color {
-        let level = onPad ? 0.7 : flight.altitude
-        return Color(red: 0.24 - 0.21 * level, green: 0.48 - 0.43 * level, blue: 0.62 - 0.47 * level)
+    private var level: Double { onPad ? 0.7 : flight.altitude }
+
+    private func blend(_ ground: (Double, Double, Double), _ space: (Double, Double, Double)) -> Color {
+        Color(red: ground.0 + (space.0 - ground.0) * level,
+              green: ground.1 + (space.1 - ground.1) * level,
+              blue: ground.2 + (space.2 - ground.2) * level)
+    }
+
+    private var sky: LinearGradient {
+        LinearGradient(colors: [blend((0.17, 0.36, 0.55), (0.02, 0.03, 0.11)),
+                                blend((0.56, 0.74, 0.82), (0.10, 0.13, 0.30))],
+                       startPoint: .top, endPoint: .bottom)
     }
 
     private var lift: CGFloat {
@@ -141,33 +155,69 @@ private struct LaunchScene: View {
 
     var body: some View {
         ZStack {
-            sky
-            Stars().fill(.white).opacity(flight.altitude)
-            Rectangle().fill(Color(red: 0.03, green: 0.07, blue: 0.12))
-                .frame(height: 22).frame(maxHeight: .infinity, alignment: .bottom)
-            Tower().stroke(Self.mint, lineWidth: 2)
+            Rectangle().fill(sky)
+            Stars().fill(.white).opacity(min(1, level * 1.4))
+            Clouds().fill(.white).opacity(0.16 * (1 - level))
+            ground
+            tower
             arms
             lamps
+            if flying && !onPad { smoke.transition(.opacity) }
             rocket.offset(y: lift)
             if flight.state == "hold" {
-                Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(.orange)
+                Image(systemName: "pause.circle.fill").font(.title2)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .orange)
                     .position(x: 132, y: 18)
             }
         }
         .frame(width: 150, height: 200)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.12), lineWidth: 1))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: flight.systems.map(\.status))
+    }
+
+    private var ground: some View {
+        ZStack {
+            Hills(points: [(0, 166), (26, 156), (58, 168), (104, 160), (128, 152), (150, 162)])
+                .fill(blend((0.25, 0.43, 0.54), (0.07, 0.10, 0.22)))
+            Hills(points: [(0, 176), (40, 170), (92, 178), (150, 171)])
+                .fill(blend((0.11, 0.22, 0.32), (0.03, 0.06, 0.12)))
+            // 発射台と排気の逃げ道。
+            polygon([(54, 173), (136, 173), (144, 186), (46, 186)]).fill(Self.steel)
+            Rectangle().fill(.white.opacity(0.35)).frame(width: 82, height: 1.5).position(x: 95, y: 173.5)
+            polygon([(80, 177), (112, 177), (116, 186), (76, 186)]).fill(Self.ink)
+            Rectangle().fill(Color(red: 0.04, green: 0.08, blue: 0.14))
+                .frame(width: 150, height: 15).position(x: 75, y: 192.5)
+        }
+    }
+
+    private var tower: some View {
+        ZStack {
+            TowerBraces().stroke(Self.mintShade, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            TowerFrame().stroke(Self.mint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+        }
     }
 
     private var arms: some View {
         // 管制がそろうと接続アームが実線になる。打ち上げ後は機体から離れる。
-        Path { path in
-            for y in [78.0, 120.0] {
-                path.move(to: CGPoint(x: 42, y: y))
-                path.addLine(to: CGPoint(x: flying && !onPad ? 56 : 78, y: y))
+        let connected = flight.status("control") == "complete"
+        let end: CGFloat = flying && !onPad ? 56 : 79
+        return ZStack {
+            Path { path in
+                for y in [90.0, 132.0] {
+                    path.move(to: CGPoint(x: 43, y: y))
+                    path.addLine(to: CGPoint(x: end, y: y))
+                }
+            }
+            .stroke(Self.mint, style: StrokeStyle(lineWidth: 3.5, dash: connected ? [] : [3, 4]))
+            if connected {
+                ForEach([90.0, 132.0], id: \.self) { y in
+                    RoundedRectangle(cornerRadius: 1.5).fill(Self.mint)
+                        .frame(width: 4, height: 10).position(x: end - 1, y: y)
+                }
             }
         }
-        .stroke(Self.mint, style: StrokeStyle(lineWidth: 3, dash: flight.status("control") == "complete" ? [] : [4, 4]))
     }
 
     /// 塔の灯は全系統が確認済みで、止まっていないときだけ点く。
@@ -175,24 +225,54 @@ private struct LaunchScene: View {
 
     private var lamps: some View {
         ForEach(0..<4, id: \.self) { index in
-            Circle()
-                .fill(lit ? Color.yellow : Color.white.opacity(0.2))
-                .frame(width: 5, height: 5)
-                .position(x: 20, y: 150 - CGFloat(index) * 34)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.25).delay(Double(index) * 0.15),
-                           value: lit)
+            ZStack {
+                Circle().fill(Color.yellow.opacity(lit ? 0.3 : 0)).frame(width: 12, height: 12)
+                Circle().fill(lit ? Color.yellow : Color.white.opacity(0.28)).frame(width: 5, height: 5)
+            }
+            .position(x: 15, y: 156 - CGFloat(index) * 32)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25).delay(Double(index) * 0.15),
+                       value: lit)
         }
     }
 
+    private var smoke: some View {
+        ZStack {
+            ForEach(Array([(62.0, 176.0, 20.0), (76, 172, 26), (95, 178, 24), (114, 172, 28), (130, 177, 19)].enumerated()),
+                    id: \.offset) { _, puff in
+                Circle().fill(Self.whiteShade).frame(width: puff.2, height: puff.2).position(x: puff.0, y: puff.1)
+            }
+        }
+        .opacity(0.9)
+    }
+
+    private var airframeSolid: Bool { solid(flight.status("airframe")) }
+
+    private func solid(_ status: String) -> Bool { status == "complete" || flight.state == "launched" }
+
     private var rocket: some View {
         ZStack {
-            if flying || onPad { Flame().fill(.orange).opacity(onPad ? 0 : 1) }
-            part(Fins(), status: flight.status("airframe"), fill: Self.mint)
-            part(Hull(), status: flight.status("airframe"), fill: .white)
-            part(Nose(), status: flight.status("payload"), fill: .white)
+            if flying && !onPad {
+                Flame(width: 22, length: 32).fill(.orange)
+                Flame(width: 14, length: 23).fill(.yellow)
+                Flame(width: 7, length: 13).fill(.white)
+            }
+            part(Nozzle(), status: flight.status("airframe"), fill: Self.steel, shade: Self.ink)
+            part(Fins(), status: flight.status("airframe"), fill: Self.mint, shade: Self.mintShade)
+            part(Hull(), status: flight.status("airframe"), fill: Self.white, shade: Self.whiteShade)
+            part(Nose(), status: flight.status("payload"), fill: Self.mint, shade: Self.mintShade)
+            if airframeSolid {
+                Rectangle().fill(Self.ink.opacity(0.85)).frame(width: 34, height: 3).position(x: 96, y: 149)
+                CenterFin().fill(Self.mintShade)
+                Circle().fill(Color(red: 0.30, green: 0.62, blue: 0.86)).frame(width: 16, height: 16)
+                    .position(x: 96, y: 91)
+                Circle().fill(.white.opacity(0.75)).frame(width: 4, height: 4).position(x: 93, y: 88)
+            }
+            Circle().stroke(airframeSolid ? Self.ink : .white.opacity(0.5), lineWidth: 2)
+                .frame(width: 17, height: 17).position(x: 96, y: 91)
             // 燃料ゲージ。試験の確認が取れた分だけ満ちる。
-            part(Gauge(level: 1), status: "pending", fill: .clear)
+            Gauge(level: 1).fill(Self.ink.opacity(airframeSolid ? 0.85 : 0.35))
             Gauge(level: fuel).fill(.orange)
+            Gauge(level: 1).stroke(airframeSolid ? Self.ink : .white.opacity(0.6), lineWidth: 1.2)
         }
         .frame(width: 150, height: 200)
     }
@@ -202,18 +282,22 @@ private struct LaunchScene: View {
         return Double(trial.passed) / Double(trial.total)
     }
 
-    @ViewBuilder private func part(_ shape: some Shape, status: String, fill: Color) -> some View {
-        if status == "complete" || flight.state == "launched" {
+    /// 確認済みは左右二色の塗り、未確認は設計図の点線。
+    @ViewBuilder private func part(_ shape: some Shape, status: String, fill: Color, shade: Color) -> some View {
+        if solid(status) {
             shape.fill(fill)
+            Rectangle().fill(shade)
+                .frame(width: 60, height: 200).position(x: 134, y: 100)
+                .mask(shape)
         } else {
-            shape.fill(Color.white.opacity(status == "partial" ? 0.3 : 0.06))
-            shape.stroke(status == "blocked" ? Color.orange : Color.white.opacity(0.8),
-                         style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            shape.fill(Color.white.opacity(status == "partial" ? 0.34 : 0.10))
+            shape.stroke(status == "blocked" ? Color.orange : Color.white.opacity(0.9),
+                         style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: [3, 3.5]))
         }
     }
 }
 
-// 座標はすべて 150×200 の絵に対するもの。
+// 座標はすべて 150×200 の絵に対するもの。機体の中心は x = 96。
 private func polygon(_ points: [(CGFloat, CGFloat)]) -> Path {
     Path { path in
         path.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
@@ -221,16 +305,27 @@ private func polygon(_ points: [(CGFloat, CGFloat)]) -> Path {
     }
 }
 
+private func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+
 private struct Hull: Shape {
-    func path(in rect: CGRect) -> Path { polygon([(78, 76), (112, 76), (112, 164), (78, 164)]) }
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: point(80, 72))
+            path.addLine(to: point(112, 72))
+            path.addCurve(to: point(109, 160), control1: point(116, 100), control2: point(115, 134))
+            path.addLine(to: point(83, 160))
+            path.addCurve(to: point(80, 72), control1: point(77, 134), control2: point(76, 100))
+            path.closeSubpath()
+        }
+    }
 }
 
 private struct Nose: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
-            path.move(to: CGPoint(x: 78, y: 76))
-            path.addQuadCurve(to: CGPoint(x: 95, y: 34), control: CGPoint(x: 78, y: 50))
-            path.addQuadCurve(to: CGPoint(x: 112, y: 76), control: CGPoint(x: 112, y: 50))
+            path.move(to: point(80, 72))
+            path.addCurve(to: point(96, 30), control1: point(81, 52), control2: point(88, 37))
+            path.addCurve(to: point(112, 72), control1: point(104, 37), control2: point(111, 52))
             path.closeSubpath()
         }
     }
@@ -238,44 +333,126 @@ private struct Nose: Shape {
 
 private struct Fins: Shape {
     func path(in rect: CGRect) -> Path {
-        var path = polygon([(78, 134), (64, 170), (78, 164)])
-        path.addPath(polygon([(112, 134), (126, 170), (112, 164)]))
-        return path
+        Path { path in
+            for side in [-1.0, 1.0] {
+                path.move(to: point(96 + side * 16, 126))
+                path.addCurve(to: point(96 + side * 31, 171), control1: point(96 + side * 27, 136),
+                              control2: point(96 + side * 32, 150))
+                path.addLine(to: point(96 + side * 24, 171))
+                path.addQuadCurve(to: point(96 + side * 13, 155), control: point(96 + side * 21, 156))
+                path.closeSubpath()
+            }
+        }
+        // 点線の状態でも胴体の中に線が透けないようにする。
+        .subtracting(Hull().path(in: rect))
     }
+}
+
+private struct CenterFin: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(roundedRect: CGRect(x: 94.2, y: 145, width: 3.6, height: 23), cornerRadius: 1.8)
+    }
+}
+
+private struct Nozzle: Shape {
+    func path(in rect: CGRect) -> Path { polygon([(87, 160), (105, 160), (108, 168), (84, 168)]) }
 }
 
 private struct Gauge: Shape {
     var level: Double
+    var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
     func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: 90, y: 154 - 62 * level, width: 10, height: 62 * level))
+        guard level > 0 else { return Path() }
+        let track = Path(roundedRect: CGRect(x: 91, y: 106, width: 10, height: 36), cornerRadius: 5)
+        return track.intersection(Path(CGRect(x: 91, y: 142 - 36 * level, width: 10, height: 36 * level)))
     }
 }
 
 private struct Flame: Shape {
-    func path(in rect: CGRect) -> Path { polygon([(84, 166), (106, 166), (95, 196)]) }
-}
-
-private struct Tower: Shape {
+    let width: CGFloat
+    let length: CGFloat
     func path(in rect: CGRect) -> Path {
         Path { path in
-            for x in [26.0, 42.0] {
-                path.move(to: CGPoint(x: x, y: 50))
-                path.addLine(to: CGPoint(x: x, y: 178))
+            path.move(to: point(96 - width / 2, 167))
+            path.addQuadCurve(to: point(96, 167 + length), control: point(96 - width / 2, 167 + length * 0.5))
+            path.addQuadCurve(to: point(96 + width / 2, 167), control: point(96 + width / 2, 167 + length * 0.5))
+            path.closeSubpath()
+        }
+    }
+}
+
+private struct TowerFrame: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            for x in [25.0, 43.0] {
+                path.move(to: point(x, 46))
+                path.addLine(to: point(x, 180))
             }
-            for y in stride(from: 50.0, to: 178.0, by: 32) {
-                path.move(to: CGPoint(x: 26, y: y))
-                path.addLine(to: CGPoint(x: 42, y: y))
-                path.addLine(to: CGPoint(x: 26, y: y + 32))
+            for y in stride(from: 46.0, through: 174.0, by: 32) {
+                path.move(to: point(22, y))
+                path.addLine(to: point(46, y))
+            }
+            // 避雷針。
+            path.move(to: point(25, 46))
+            path.addLine(to: point(34, 36))
+            path.addLine(to: point(43, 46))
+            path.move(to: point(34, 36))
+            path.addLine(to: point(34, 22))
+        }
+    }
+}
+
+private struct TowerBraces: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            for y in stride(from: 46.0, to: 174.0, by: 32) {
+                path.move(to: point(25, y))
+                path.addLine(to: point(43, y + 32))
+                path.move(to: point(43, y))
+                path.addLine(to: point(25, y + 32))
             }
         }
+    }
+}
+
+private struct Hills: Shape {
+    let points: [(CGFloat, CGFloat)]
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: point(points[0].0, points[0].1))
+            for (previous, next) in zip(points, points.dropFirst()) {
+                let middle = (previous.0 + next.0) / 2
+                path.addCurve(to: point(next.0, next.1), control1: point(middle, previous.1),
+                              control2: point(middle, next.1))
+            }
+            path.addLine(to: point(150, 200))
+            path.addLine(to: point(0, 200))
+            path.closeSubpath()
+        }
+    }
+}
+
+private struct Clouds: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for (x, y, width) in [(48.0, 46.0, 34.0), (112, 108, 44), (-8, 126, 40)] {
+            var cloud = Path(roundedRect: CGRect(x: x, y: y, width: width, height: 9), cornerRadius: 4.5)
+            cloud = cloud.union(Path(ellipseIn: CGRect(x: x + width * 0.22, y: y - 6, width: width * 0.45, height: 13)))
+            path.addPath(cloud)
+        }
+        return path
     }
 }
 
 private struct Stars: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
-            for (x, y) in [(14.0, 18.0), (54, 34), (132, 22), (122, 88), (62, 12), (140, 128), (10, 84)] {
-                path.addEllipse(in: CGRect(x: x, y: y, width: 2.5, height: 2.5))
+            for (x, y, size) in [(14.0, 18.0, 2.5), (56, 34, 1.5), (132, 40, 2.0), (124, 88, 1.5), (66, 12, 2.0),
+                                 (140, 128, 2.5), (8, 78, 1.5), (110, 14, 1.2), (60, 66, 1.2), (138, 70, 1.2)] {
+                path.addEllipse(in: CGRect(x: x, y: y, width: size, height: size))
             }
         }
     }
