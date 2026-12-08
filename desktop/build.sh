@@ -45,6 +45,10 @@ case "${1:-}" in
       "$here/Sources/DeliveryStore.swift" \
       "$here/Tests/DeliveryFlowChecks.swift" -o "$build/DeliveryFlowChecks"
     "$build/DeliveryFlowChecks"
+    swift_build "$here/Sources/ReleaseFlow.swift" "$here/Sources/DeliveryInputs.swift" "$here/Sources/DeliveryFlow.swift" \
+      "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/ReleaseListModel.swift" \
+      "$here/Tests/ReleaseListChecks.swift" -o "$build/ReleaseListChecks"
+    "$build/ReleaseListChecks"
     ;;
   "")
     swift_build "$here/Sources/"*.swift -o "$build/StoreGate"
