@@ -197,6 +197,7 @@ class StartTests(unittest.TestCase):
             self.assertTrue(row["source_url"].startswith("https://support.google.com/"))
         self.assertIn("| 無料 / 有料 | 無料 |", report["confirmation_table"])
         self.assertTrue(any(step["who"] == "browser" and "確認表" in step["text"] for step in report["procedures"]))
+        self.assertTrue(any("store-ids" in step["text"] and "record-readback" in step["text"] for step in report["procedures"]))
 
     def test_pending_basics_show_as_undecided_and_block_the_files_for_android(self):
         self.answer_all(price_type="pending")

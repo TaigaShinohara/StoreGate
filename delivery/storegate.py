@@ -2185,7 +2185,7 @@ def execute(folder, db, args, *, already_locked=False):
                    for name in releases]
             save_config(db, "settings", {**draft, "registered": ids})
             return {"start": {**guide.report(draft), "state": "registered", "releases": ids,
-                              "next": f"ストア画面でアプリを作ったら `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
+                              "next": f"ストア画面でアプリを作ったら、その直後に `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します（Play は開発者IDとアプリID。未登録だと `record-readback` が失敗します）。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
         return {"start": guide.report(draft)}
     if command == "update":
         return adopt_update(folder, db, args)

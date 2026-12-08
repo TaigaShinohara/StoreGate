@@ -15,6 +15,14 @@ Steps a release needs on a store's own screens are done by the agent through bro
 4. Before typing a value that is fixed for good once the app exists (Bundle ID, package name, SKU, the first app name), show the exact value to the person and wait for a yes. `start` builds that table for you (`confirmation` and `confirmation_table`: app name, package name, default language, app or game, free or paid, with whether each can change later and the official page). Show it as it is, then type its values unchanged. `start` shows the ID rules first, and refuses an ID the chosen store refuses.
 5. After a step, read the result back from the screen and keep it as evidence (`record-readback`, `store-ids`). A step that was not read back is not done.
 
+## Right after the app is created: register the store IDs
+
+As soon as the app record exists, and before any `record-readback` of a store screen, register its IDs with `store-ids <app id> --values-json`. For Google Play these are `play_console_developer_id` and `play_console_app_id`, the numbers in the console URL `.../developers/<developer id>/app/<app id>/...`. For Apple it is the app's Apple ID (`store_id`). Without them `record-readback` has nothing to match the screen's URL against and fails.
+
+## Play Console URLs: the `/u/N/` number
+
+The `/u/N/` in a Play Console URL follows the order of the accounts signed in to that browser, so the same number can be another account elsewhere or later. Do not copy it from an old URL or note. If a screen to create a developer account appears, you are probably in a different account: do not create one, pay or accept anything. Check the number (or switch the account in the console) until the developer ID in the URL matches the app's. If the person really has no developer account yet, creating it stays with the person.
+
 ## Updating a published app
 
 `update-status <ID>` lists the `browser` items. Read them in one pass before preparing anything, because values from the previous version stay in place and declarations added after the last release can stop "Add for Review" late. See `data/update-checks.json`.
@@ -40,6 +48,20 @@ The planned manual step: the agent opens the upload screen, reveals the file in 
 
 - `--stage-dir <folder>` copies non-secret files into a folder the session can read. It solves the scope reason only, never the 10 MB one. Keys, keystores, `signing.properties`, `key.properties`, `.p8`, `.pem`, `.env` and similar names are refused and never copied.
 - For an AAB over 10 MB, `upload-plan` also lists options to make it smaller (R8 shrinking, unused dependencies, large assets, image formats). They are proposals for the app owner. The manual step works without them.
+
+## Play store listing graphics: read every slot back
+
+Uploading the app icon or the feature graphic to the Play store listing can also add that file to a screenshot slot (seen in a first-time submission test; not confirmed on a Google page, so it may not happen every time). After all uploads, read each slot one by one: app icon, feature graphic, phone screenshots, 7-inch and 10-inch tablet screenshots, and any other slot shown. Check the count and what each image is. Remove an image that does not belong in a slot, save, reload and read the slots again.
+
+## Play foreground service declaration: the video
+
+An app targeting Android 14 or later declares each foreground service type under App content with a description, the user impact if the system defers or interrupts the task, a video link and a use case ([Google's page](https://support.google.com/googleplay/android-developer/answer/13392821), read 2026-12-08). The page says the video should demonstrate the steps the user takes in the app to trigger the feature, and lists what to show for each type, so read the row for the declared type.
+
+Record, per declared feature:
+
+1. The user's action in the app that starts the feature (required by the page).
+2. The feature working (the page's per-type rows).
+3. The notification shown while the service runs. This is StoreGate's recommendation: the page names a notification as one way to keep users aware of the service, but its video requirements do not mention it.
 
 ## When the screen does not cooperate
 

@@ -495,6 +495,12 @@ def paid_answer(values, key):
     return value if value != PENDING and applies(FIELDS[key], values) else None
 
 
+def register_ids(values, what):
+    """Right after the app record exists. record-readback matches the console URL against these IDs."""
+    return (f"アプリを作成した直後に、{what}を `store-ids {app_id(values) or '<app id>'} --values-json` で登録する"
+            "（未登録だと、ストア画面の `record-readback` が失敗します）")
+
+
 def procedures(values):
     """Store-screen steps and who does each. The agent does the console steps through browser use; only what needs the
     person (sign-in, agreements, payments, secrets, final approval) is theirs. See docs/BROWSER-PROCEDURES.md."""
@@ -503,9 +509,11 @@ def procedures(values):
     if {"ios", "macos"} & set(platforms):
         steps.append((BROWSER, "Certificates, Identifiers & Profiles で Explicit App ID を登録する（必要な場合。アカウントホルダーか管理者の権限）", APPLE_APP_ID))
         steps.append((BROWSER, "App Store Connect で New App を作成する（プラットフォーム、名前、言語、Bundle ID、SKU）。入力する前に、確認表の値とSKUを本人に見せ、はいを得てから入力する", APPLE_CREATE))
+        steps.append((BROWSER, register_ids(values, "App Store Connect のアプリID（Apple ID）"), APPLE_CREATE))
         steps.append((PERSON, "APIキーを使う場合は、本人が発行してダウンロードする（.p8 は一度しか表示されません。チャットやリポジトリに貼らない）", ""))
     if "android" in platforms:
         steps.append((BROWSER, "Play Console で Create app を実行する。入力する前に、確認表（アプリ名、パッケージ名、既定の言語、アプリかゲームか、無料か有料か）を本人に見せ、はいを得てから、表の値をそのまま入力する", PLAY_CREATE))
+        steps.append((BROWSER, register_ids(values, "Play Console の開発者IDとアプリID（アプリを開いたURLの数字）"), PLAY_CREATE))
         if values.get("play_account") in ("personal", None, PENDING):
             steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
     if "android" in platforms and values.get("price_type") == "paid":
