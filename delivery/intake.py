@@ -6,6 +6,16 @@ import re
 PENDING = "pending"
 WORLDWIDE = "worldwide"
 WORLDWIDE_LABEL = "全世界"
+
+
+def region_label(release):
+    """The planned countries as the checklist shows them, or "" while none are set."""
+    if release.get("region_scope") == WORLDWIDE:
+        excluded = ", ".join(release.get("region_excludes") or [])
+        return f"{WORLDWIDE_LABEL}（除外: {excluded}）" if excluded else WORLDWIDE_LABEL
+    return ", ".join(release.get("regions") or [])
+
+
 BASE = ("first", "price", "regions", "purchases", "publication")
 DECLARATIONS = ("ads", "data", "age", "sensitive_content", "ugc", "ai", "account_creation", "rights", "encryption",
                 "app_access", "support", "public_support",
@@ -224,11 +234,15 @@ def play_console_script(values, release, privacy_urls, deletion_url):
     screens.append(screen(
         "category", "カテゴリとタグ", "Grow users > Store presence > Store settings > App category", "9859673", (),
         ["アプリかゲームか、カテゴリ（Appleのカテゴリとは別の一覧）", "タグ（任意、最大5つ）"]))
-    regions = "全世界" if release.get("region_scope") == WORLDWIDE else ", ".join(release.get("regions") or [])
-    screens.append(screen(
-        "countries", "配信する国と地域", "Test and release > Production > Countries / regions", "7550024",
-        [("Add countries / regions", regions)] if regions else [], [] if regions else ["配信する国と地域"],
-        "選んだ国の数と一覧が回答と一致することを確認する（内部テストには適用されない）"))
+    regions = region_label(release)
+    if release.get("track") != "internal":
+        path = ("Test and release > Production" if release.get("track", "production") == "production"
+                else "Test and release > Testing > " + ("Open testing" if release["track"] in ("open", "beta")
+                                                        else "Closed testing > Manage track")) + " > Countries / regions"
+        screens.append(screen(
+            "countries", "配信する国と地域", path, "7550024",
+            [("Add countries / regions", regions)] if regions else [], [] if regions else ["配信する国と地域"],
+            "選んだ国の数と一覧が回答と一致することを確認する（内部テストには適用されない）"))
     return screens
 
 
@@ -306,10 +320,8 @@ def prefill(release, target):
     for key in ("price", "publication"):
         if release.get(key):
             values[key] = release[key]
-    if release.get("region_scope") == WORLDWIDE:
-        values["regions"] = WORLDWIDE_LABEL
-    elif release.get("regions"):
-        values["regions"] = ", ".join(release["regions"])
+    if region_label(release):
+        values["regions"] = region_label(release)
     if release.get("test_plan"):
         values["test_plan"] = plan_text(release["test_plan"])
     # What `start` already asked for the app. An answer saved with this release wins.
@@ -345,6 +357,8 @@ def checklist(release, target):
     inputs = [identity(target), saved, values]
     if release.get("region_scope") == WORLDWIDE:
         inputs.append(release.get("regions", []))
+    if release.get("region_excludes"):
+        inputs.append(release["region_excludes"])
     revision = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     return {"id": release["id"], "saved_at": saved.get("saved_at"), "fields": fields, "revision": revision}
 
@@ -393,6 +407,7 @@ def save_answers(release, target, answers, timestamp):
                 release.pop(key, None)
             if key == "regions":
                 release.pop("region_scope", None)
+                release.pop("region_excludes", None)
             values[key] = value
             continue
         if not options and (re.search(r"[@/]|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}", value)
@@ -405,7 +420,13 @@ def save_answers(release, target, answers, timestamp):
                 raise ValueError("価格は free または通貨コードと金額（例 JPY 400）で入力してください。")
             release[key] = value
         elif key == "regions":
-            if value == WORLDWIDE_LABEL:
+            excluded = re.fullmatch(rf"{WORLDWIDE_LABEL}（除外: ([A-Z]{{2}}(?:, [A-Z]{{2}})*)）", value)
+            release.pop("region_excludes", None)
+            if excluded:
+                release["region_scope"] = WORLDWIDE
+                release["regions"] = []
+                release["region_excludes"] = sorted(set(excluded[1].split(", ")))
+            elif value == WORLDWIDE_LABEL:
                 release["region_scope"] = WORLDWIDE
                 release["regions"] = []
             else:

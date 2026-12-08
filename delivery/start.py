@@ -15,6 +15,7 @@ from intake import APP_DECLARATIONS, CODE_LISTS, PENDING, code_list, declaration
 from leadtimes import lead_times
 import contacts
 import listing_copy
+import regions
 import pages
 import products
 import testers
@@ -94,6 +95,10 @@ ROUNDS = (
         {**question("base_price", "基準の価格", "基準の国の通貨で、JPY 500 の形で書きます", group="start"),
          "when": {"key": "price_type", "is": "paid"}},
         {**question("products", "課金商品の一覧", products.HINT, group="start"), "when": {"key": "purchases", "is": "yes"}})),
+    ("regions", "配信する国・地域", (
+        {**question("distribution", "配信する国・地域", regions.HINT, regions.CHOICES, group="start"), "default": regions.DEFAULT},
+        {**question("distribution_countries", "配信する国", "2文字の地域コードをカンマ区切りで。例　JP,US", group="start"),
+         "when": {"key": "distribution", "is": "specific"}})),
     ("identity", "確認表の確定と題材", (
         question("bundle_confirm", "下の確認表の値で確定しますか",
                  "アプリ名・パッケージ名・既定の言語・アプリ/ゲーム・無料/有料の表を見て、はいを選びます。" + IRREVERSIBLE, YES_NO),
@@ -260,6 +265,8 @@ def clean(key, value, values=None):
     elif key == "copyright_holder":
         if SECRET_LIKE.search(value) or len(value) > 100:
             raise ValueError("権利者名は100文字以内で、連絡先やURLを入れないでください。")
+    elif key == "distribution_countries":
+        value = regions.parse_countries(value)
     elif key == "base_territory":
         value = value.upper()
         if not re.fullmatch(r"[A-Z]{3}", value):
@@ -327,7 +334,7 @@ def blockers(values):
     return missing
 
 
-EARLY_ROUNDS = ("platforms", "ids", "basics", "money")
+EARLY_ROUNDS = ("platforms", "ids", "basics", "money", "regions")
 
 
 def label_of(key, value):
@@ -516,6 +523,7 @@ def procedures(values):
             steps.append((BROWSER, "Play Console のテスト画面で、テスター用のメーリング リストを作る（名前は "
                           f"`{testers.list_name(app_id(values) or 'app')}` を使う）。受け取ったアドレスだけを入力し、"
                           "保存後に件数を読み戻す（アドレス自体は記録しない）", PLAY_TESTING))
+    steps += [(BROWSER, text, page) for text, page in regions.steps(values, platforms)]
     chosen_contacts = contacts.decision(values)
     if chosen_contacts["public"] == "pending" or chosen_contacts["private"] == "pending":
         steps.append((PERSON, "ストアの連絡先メールの方針を決める（最も早いのはPlay開発者アカウントの作成時、遅くともレーティング質問票・"
@@ -638,6 +646,8 @@ def notes(values, number):
         result += contacts.notes(values, app_id(values))
     if "listing_copy" in values or number == 99:
         result += listing_copy.notes(values)
+    if "distribution" in values or number == 99:
+        result += regions.notes(values, platforms_of(values))
     if "data" in values or number == 99:
         result += declaration_notes(values)
     if values.get("pages_place") in ("later", PENDING):
@@ -704,6 +714,7 @@ def report(draft):
               "pages": pages.summary(values, repo if repo not in (None, PENDING) else None)
               if "pages_place" in values or repo not in (None, PENDING) else None,
               "listing_copy": listing_copy.summary(values) if "listing_copy" in values else None,
+              "distribution": regions.summary(values, platforms_of(values)) if "distribution" in values else None,
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "contacts": contacts.summary(values, app_id(values))
               if "contact_public" in values else None,
@@ -783,6 +794,11 @@ def files(values):
         for key in ("contact_public", "contact_private", "contact_ready"):
             if values.get(key) not in (None,):
                 target[key] = values[key]
+    for target in targets.values():
+        if values.get("distribution") is not None:
+            target["distribution"] = values["distribution"]
+        if values.get("distribution") == "specific" and values.get("distribution_countries", PENDING) != PENDING:
+            target["distribution_countries"] = values["distribution_countries"].split(",")
     for platform, target in targets.items():
         declared = {key: values[key] for key in APP_DECLARATIONS if values.get(key, PENDING) != PENDING
                     and (key != "encryption" or platform != "android")}
@@ -805,9 +821,11 @@ def files(values):
         price = "free" if values.get("price_type") == "free" else paid_answer(values, "base_price")
         if price:
             asked["price"] = price
-        releases[f"release-{platform}-production.json"] = {**base, "track": "production", **asked}
+        releases[f"release-{platform}-production.json"] = {**base, "track": "production", **asked,
+                                                          **regions.release_fields(values, platform, "production")}
         if platform == "android" and values.get("play_account") != "organization":
-            releases["release-android-closed.json"] = {**base, "track": "closed"}
+            releases["release-android-closed.json"] = {**base, "track": "closed",
+                                                       **regions.release_fields(values, platform, "closed")}
     return app, profile, releases
 
 

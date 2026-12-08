@@ -227,6 +227,7 @@ def main():
     validate_pages_hosting()
     validate_store_contacts()
     validate_submission_facts()
+    validate_distribution_regions()
     validate_id_rules()
     validate_update_checks()
     check_versions()
@@ -366,6 +367,49 @@ def validate_store_contacts():
                 warnings.append(f"contact fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+REGION_RULES = os.environ.get("DISTRIBUTION_REGIONS_FILE", os.path.join(ROOT, "data", "store-distribution-regions.json"))
+REGION_CONDITIONS = ("any", "game", "paid_or_purchases", "mature_game", "location", "minors")
+
+
+def validate_distribution_regions():
+    """Each country rule names its source and condition. Only a verified rule may remove a country."""
+    try:
+        with open(REGION_RULES, encoding="utf-8") as f:
+            entries = json.load(f)["region_rules"]
+    except Exception as e:
+        errors.append(f"Failed to parse store-distribution-regions.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"region rule '{did}' is listed twice")
+        seen_ids.add(did)
+        for key in ("id", "country", "name", "store", "applies_when", "action", "status", "reason", "source_url", "source_note"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"region rule '{did}' is missing {key}")
+        if not re.fullmatch(r"[A-Z]{2}", str(d.get("country") or "")):
+            errors.append(f"region rule '{did}' needs a two-letter country code")
+        for key, allowed in (("store", ("apple", "android", "any")), ("applies_when", REGION_CONDITIONS),
+                             ("action", ("exclude", "check")), ("status", ("verified", "unverified"))):
+            if d.get(key) not in allowed:
+                errors.append(f"region rule '{did}' has {key} '{d.get(key)}', must be one of {', '.join(allowed)}")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"region rule '{did}' has a source_url that is not an https address")
+        if d.get("status") == "unverified":
+            if d.get("action") == "exclude":
+                errors.append(f"region rule '{did}' is unverified and must not exclude a country")
+            if "verified_on" in d:
+                errors.append(f"region rule '{did}' is unverified but states a read date")
+        elif d.get("status") == "verified":
+            day = parse_day(d.get("verified_on"))
+            if not day or day > today:
+                errors.append(f"region rule '{did}' needs verified_on as YYYY-MM-DD, not in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"region rule '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
 ID_RULES = os.environ.get("ID_RULES_FILE", os.path.join(ROOT, "data", "store-id-rules.json"))
 
 
@@ -493,7 +537,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

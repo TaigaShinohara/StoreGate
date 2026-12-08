@@ -36,7 +36,7 @@ class TesterTests(unittest.TestCase):
     def all_answers(self, **extra):
         values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
-                  "version": "1.0.0", "build": "1", "default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no",
+                  "version": "1.0.0", "build": "1", "default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no", "distribution": "easy",
                   "apple_account": "have", "play_account": "personal", "mac": "no", "pages_place": "later", "contact_public": "pending", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
                   "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt", "regulated": "none",

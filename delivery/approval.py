@@ -66,6 +66,8 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
     regions = "、".join(release.get("regions") or [])
     if release.get("region_scope") == WORLDWIDE:
         regions = f"{WORLDWIDE_LABEL}（{regions or 'ストアの配信対象地域を照合待ち'}）"
+        if release.get("region_excludes"):
+            regions += "／除外: " + "、".join(release["region_excludes"])
     fields = (
         ("アプリ", state["app"]), ("アプリID", target["bundle"]), ("ストア登録ID", target.get("store_id")),
         ("版・ビルド", f"{release['version']}（{release['build']}）"),

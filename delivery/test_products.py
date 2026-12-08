@@ -56,7 +56,7 @@ class ProductTests(unittest.TestCase):
         self.assertEqual("JPN", profile["targets"]["ios"]["base_territory"])
         self.assertEqual(2, len(profile["targets"]["android"]["products"]))
         self.assertEqual("JPY 500", releases["release-ios-production.json"]["price"])
-        free = start.files({**values, "price_type": "free", "purchases": "no", "repo": "/tmp"})
+        free = start.files({**values, "price_type": "free", "purchases": "no", "distribution": "easy", "repo": "/tmp"})
         self.assertNotIn("products", free[1]["targets"]["ios"])
         self.assertNotIn("base_territory", free[1]["targets"]["ios"])
         self.assertEqual("free", free[2]["release-ios-production.json"]["price"])

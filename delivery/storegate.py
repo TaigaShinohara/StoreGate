@@ -36,6 +36,7 @@ import start as guide
 from suggest import suggestions
 import contacts
 import listing_copy
+import regions as distribution
 import testers
 import uploads
 import update as updating
@@ -133,7 +134,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone declarations sku categories copyright_holder base_territory products")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone distribution distribution_countries declarations sku categories copyright_holder base_territory products")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -169,6 +170,11 @@ def profile_from(source):
                               ("listing_tone", listing_copy.TONE_KEYS)):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
+        if "distribution" in target and target["distribution"] not in distribution.CHOICE_KEYS:
+            raise ValueError("distribution の値を確認してください。")
+        countries = target.get("distribution_countries", [])
+        if not isinstance(countries, list) or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in countries):
+            raise ValueError("distribution_countries には二文字の地域コードの配列を指定してください。")
         for name, allowed in (("tester_plan", {"self", "others", "pending"}), ("tester_emails", {"ready", "later", "pending"})):
             if name in target and target[name] not in allowed:
                 raise ValueError(f"{name} の値を確認してください。")
@@ -227,7 +233,7 @@ def profile_from(source):
 
 
 def release_from(source, profile, value):
-    fields_only(value, "app platform version build track pack artifact artifact_pattern metadata regions region_scope price purchases publication first test_plan update")
+    fields_only(value, "app platform version build track pack artifact artifact_pattern metadata regions region_scope region_excludes price purchases publication first test_plan update")
     if value["app"] != profile["id"]:
         raise ValueError("配信設定のアプリが一致しません。")
     target = profile["targets"][value["platform"]]
@@ -260,9 +266,16 @@ def release_from(source, profile, value):
         raise ValueError("配信地域には二文字の地域コードを指定してください。")
     region_scope = value.pop("region_scope", None)
     if region_scope is not None:
-        if region_scope != WORLDWIDE or track != "production":
-            raise ValueError("全世界配信は本番案件の region_scope に worldwide を指定してください。")
+        if region_scope != WORLDWIDE or track == "internal":
+            raise ValueError("全世界配信は、内部テスト以外の案件の region_scope に worldwide を指定してください。")
         value["region_scope"] = region_scope
+    excluded = value.pop("region_excludes", None)
+    if excluded is not None:
+        if (region_scope is None or not isinstance(excluded, list)
+                or any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{2}", c) for c in excluded)):
+            raise ValueError("region_excludes は region_scope が worldwide の案件に、二文字の地域コードの配列で指定してください。")
+        if excluded:
+            value["region_excludes"] = sorted(set(excluded))
     value["regions"] = sorted(set(regions))
     for name in ("pack", "artifact", "artifact_pattern", "metadata"):
         value[name] = absolute(source.parent, value.get(name))
@@ -400,6 +413,8 @@ def contexts(profile, target, release, source, images, artifact):
     terms = [release.get(key) for key in ("regions", "price", "purchases", "publication", "first")]
     if release.get("region_scope") == WORLDWIDE:
         terms.append(WORLDWIDE)
+    if release.get("region_excludes"):
+        terms.append(release["region_excludes"])
     artifact_digest = artifact.get("sha256")
     guard_rules = [digest(ROOT / name) for name in (
         "agent-os/hooks/storegate-guard.sh", "scripts/fleet-sweep.py", "scripts/macos-source-audit.py",
@@ -698,7 +713,12 @@ def attach_workflow(db, target, release, state, keys=None):
     if incomplete and release["track"] != "internal":
         state["checks"].append(finding("store_declarations", "blocked", "管理画面で未確定の申告があります。" + "、".join(incomplete)))
     store_regions = conditions.get("regions", {})
-    if release["track"] == "production" and release.get("regions") and isinstance(store_regions.get("value"), list):
+    included = sorted(set(release.get("region_excludes") or []) & set(store_regions["value"])) \
+        if isinstance(store_regions.get("value"), list) else []
+    if included:
+        state["checks"].append(finding("store_regions", "blocked", f"配信から外す予定の国がストアで選ばれています: {', '.join(included)}。",
+                                       missing=[], unexpected=included, **store_regions))
+    elif release["track"] != "internal" and release.get("regions") and isinstance(store_regions.get("value"), list):
         planned, saved = set(release["regions"]), set(store_regions["value"])
         if planned != saved:
             missing, unexpected = sorted(planned - saved), sorted(saved - planned)
@@ -1448,6 +1468,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     summary.update({key: release.get(key) for key in ("price", "regions", "purchases", "publication", "first")})
     if release.get("region_scope") == WORLDWIDE:
         summary["region_scope"] = WORLDWIDE
+    if release.get("region_excludes"):
+        summary["region_excludes"] = release["region_excludes"]
     summary.update(operation, action=action, before=remote, evidence=keys, images=state["images"])
     if pack := pack_digest(release):
         summary["review_pack"] = pack
@@ -2319,8 +2341,8 @@ def execute(folder, db, args, *, already_locked=False):
             identity = intake_identity(target)
             if previous and previous.get("registration_identity", previous.get("intake", {}).get("identity", identity)) == identity:
                 preserve = {"price", "first", "purchases", "publication", "test_plan"} - supplied
-                if not supplied & {"regions", "region_scope"}:
-                    preserve.update(("regions", "region_scope"))
+                if not supplied & {"regions", "region_scope", "region_excludes"}:
+                    preserve.update(("regions", "region_scope", "region_excludes"))
                 preserve.update({"intake", "qa_gaps"} | ({"update"} - supplied))
                 release.update({key: previous[key] for key in preserve if key in previous})
             elif not supplied & {"regions", "region_scope"} and release["track"] == "production" and release_defaults(db) == WORLDWIDE:
