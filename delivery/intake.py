@@ -8,10 +8,11 @@ WORLDWIDE = "worldwide"
 WORLDWIDE_LABEL = "全世界"
 BASE = ("first", "price", "regions", "purchases", "publication")
 DECLARATIONS = ("ads", "data", "age", "sensitive_content", "ugc", "ai", "account_creation", "rights", "encryption",
-                "app_access", "support", "public_support")
+                "app_access", "support", "public_support",
+                "data_types", "tracking", "regulated")
 # Asked once in `start` and kept on the profile target, so a release starts with them answered.
 APP_DECLARATIONS = ("data", "ads", "age", "sensitive_content", "ugc", "ai", "account_creation", "app_access", "rights",
-                    "encryption")
+                    "encryption", "data_types", "tracking", "regulated")
 DISTRIBUTION = ("tester_group", "tester_roster", "delivery_method")
 REUSABLE = {"price", "regions", "publication", "supported_devices", "support", "public_support", "delivery_method"}
 DEVICE_KEYS = ("iphone", "ipad", "android_phone", "android_tablet", "mac")
@@ -40,12 +41,53 @@ SENSITIVE_HINT = ("次のどれか1つでも当てはまれば「あり」: 暴�
                   "位置情報の共有、出会い、保護者による制限や年齢確認の機能。どれもなければ「なし」")
 
 
+# Top-level data categories, read on 2026-12-08. Apple: https://developer.apple.com/app-store/app-privacy-details/
+# Play uses its own names (https://support.google.com/googleplay/android-developer/answer/10787469); both are shown.
+DATA_TYPES = {
+    "contact_info": ("Contact Info", "Personal info"), "health": ("Health & Fitness", "Health and fitness"),
+    "financial": ("Financial Info", "Financial info"), "location": ("Location", "Location"),
+    "sensitive": ("Sensitive Info", "Personal info"), "contacts": ("Contacts", "Contacts"),
+    "user_content": ("User Content", "Messages / Photos and videos / Audio files / Files and docs"),
+    "calendar": ("Other Data", "Calendar"), "browsing": ("Browsing History", "Web browsing"),
+    "search": ("Search History", "App activity"), "identifiers": ("Identifiers", "Device or other IDs"),
+    "purchases": ("Purchases", "Financial info"), "usage": ("Usage Data", "App activity"),
+    "diagnostics": ("Diagnostics", "App info and performance"), "surroundings": ("Surroundings", "画面の分類で確認"),
+    "body": ("Body", "画面の分類で確認"), "other": ("Other Data", "画面の分類で確認"),
+}
+REGULATED = {"finance": "金融", "health": "健康・医療", "government": "行政", "news": "ニュース・雑誌",
+             "background_location": "バックグラウンドの位置情報", "foreground_service": "フォアグラウンドサービス", "none": "どれもない"}
+# Questions answered with a comma-separated list of the codes above.
+CODE_LISTS = {"data_types": DATA_TYPES, "regulated": REGULATED}
+
+
+def code_list(key, value):
+    """The answer as canonical codes. "none" cannot be combined with anything else."""
+    chosen = list(dict.fromkeys(part for part in re.split(r"[\s,、]+", value.lower()) if part))
+    allowed = CODE_LISTS[key]
+    if not chosen or set(chosen) - set(allowed) or "none" in chosen and len(chosen) > 1:
+        raise ValueError(f"{key} は次の語をカンマ区切りで指定してください: {', '.join(allowed)}")
+    return ",".join(code for code in allowed if code in chosen)
+
+
+def data_labels(value, store):
+    """Store category names for a saved data_types answer. store is 0 for Apple, 1 for Play."""
+    names = [DATA_TYPES[code][store] for code in value.split(",") if code in DATA_TYPES]
+    return "、".join(dict.fromkeys(names))
+
+
 def declaration_questions():
     """The app-level declarations, shared by `start` and the per-release checklist so the wording and values stay one."""
     return {
         "ads": question("ads", "広告", "例　第三者広告の表示なし。自社の他アプリの宣伝も広告に含みます", YES_NO, "declarations"),
         "data": question("data", "データの扱い", "例　端末内に保存し、問い合わせ・SDKの通信も含めて確認",
                          (("local", "端末内のみ"), ("transmitted", "端末外へ送るデータあり")), "declarations"),
+        "data_types": question("data_types", "端末の外に送るデータの種類", "SDKが送る分も含め、次の語をカンマ区切りで: "
+                               + ", ".join(f"{code}（{names[0]}）" for code, names in DATA_TYPES.items()),
+                               group="declarations"),
+        "tracking": question("tracking", "トラッキング", "集めたデータを他社のデータと結びつけて広告や広告測定に使う、またはデータブローカーに渡す",
+                             YES_NO, "declarations"),
+        "regulated": question("regulated", "追加の申告が必要な分野・機能", "当てはまる語をカンマ区切りで: "
+                              + ", ".join(f"{code}（{label}）" for code, label in REGULATED.items()), group="declarations"),
         "age": question("age", "対象年齢", "例　成人向け。ストアの年齢レーティング質問と合わせて照合", AGES, "declarations"),
         "sensitive_content": question("sensitive_content", "年齢制限の質問に当てはまる内容", SENSITIVE_HINT,
                                       (("none", "なし"), ("some", "あり")), "declarations"),
@@ -158,6 +200,8 @@ def play_console_script(values, release, privacy_urls, deletion_url):
         safety.append(("Account deletion URL", deletion_url) if deletion_url else ("Account creation", "アプリ内でアカウントを作れる"))
     elif account == "no":
         safety.append(("Account creation", "アプリ内でアカウントを作れない"))
+    if data == "transmitted" and known("data_types"):
+        safety.append(("Data types", data_labels(values["data_types"], 1)))
     missing = [] if data else ["データを端末の外に送るか（申告が未回答）"]
     if not account:
         missing.append("アプリ内でアカウントを作れるか（申告が未回答）")
@@ -171,7 +215,10 @@ def play_console_script(values, release, privacy_urls, deletion_url):
             ("financial_features", "金融機能の申告", "Financial features", "13849271", "金融の機能があるか（なくても「なし」を申告する）"),
             ("health", "健康アプリの申告", "Health apps", "14738291", "健康の機能があるか（なくても「なし」を申告する）"),
             ("government", "行政アプリの申告", "Government apps", "9514050", "政府・行政機関のアプリか")):
-        screens.append(screen(key, title, APP_CONTENT + " > " + path, page, (),
+        topic = "finance" if key == "financial_features" else key
+        enter = ([("申告の回答", "該当する" if topic in known("regulated").split(",") else "該当しない")]
+                 if known("regulated") else ())
+        screens.append(screen(key, title, APP_CONTENT + " > " + path, page, enter,
                               [decide, "ニュース・雑誌のアプリなら News and magazine apps も申告する"] if key == "government" else [decide],
                               "申告の状態が完了になることを確認する"))
     screens.append(screen(
@@ -205,7 +252,7 @@ def questions(release):
         }
         yield question("supported_devices", "掲載・配信の対象端末", "例　iPhone・iPadの両方に対応", pairs[platform])
         asked = declaration_questions()
-        for key in ("ads", "data", "age", "sensitive_content", "ugc", "ai", "account_creation"):
+        for key in ("ads", "data", "data_types", "tracking", "regulated", "age", "sensitive_content", "ugc", "ai", "account_creation"):
             yield asked[key]
         yield question("support", "問い合わせ・診断データの運用", "例　問い合わせへの返信と不具合調査に使い、対応完了後30日以内に削除", SUPPORT, "declarations")
         yield question("public_support", "公開する問い合わせ窓口", "例　既存の公開用メールまたはサポートURLを案件の設定から参照",
@@ -277,6 +324,8 @@ def checklist(release, target):
     primary = BASE if release["track"] == "production" else TEST_PRIMARY
     for item in questions(release):
         key = item["key"]
+        if key in ("data_types", "tracking") and values.get("data") == "local":
+            continue
         value = values.get(key, "")
         if saved and value != saved["submitted"].get(key, ""):
             state = "changed"
@@ -333,6 +382,8 @@ def save_answers(release, target, answers, timestamp):
             release.pop(key, None)
             values[key] = value
             continue
+        if key in CODE_LISTS and value not in ("", PENDING):
+            value = code_list(key, value)
         if value in ("", PENDING) and not options:
             value = value or PENDING
         elif options and value not in options and value:

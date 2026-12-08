@@ -44,7 +44,7 @@ class StartTests(unittest.TestCase):
                   "price_type": "free", "purchases": "no", "apple_account": "have", "play_account": "personal", "mac": "no",
                   "pages_place": "github_pages", "pages_connect": "later", "pages_status": "planned", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
-                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt",
+                  "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt", "regulated": "none",
                   "apple_category": "PRODUCTIVITY", "copyright_holder": "Example Inc."}
         return self.start({**values, **extra})
 

@@ -11,7 +11,7 @@ import re
 import subprocess
 
 from idrules import bundle_problem, id_rules
-from intake import APP_DECLARATIONS, PENDING, declaration_questions, question
+from intake import APP_DECLARATIONS, CODE_LISTS, PENDING, code_list, declaration_questions, question
 from leadtimes import lead_times
 import contacts
 import listing_copy
@@ -19,6 +19,7 @@ import pages
 import products
 import testers
 from preflight import tool_checks
+from suggest import suggestions
 
 DRAFT_ID = "start:draft"
 PLATFORMS = ("ios", "android", "macos")
@@ -135,6 +136,8 @@ ROUNDS = (
         only(question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
                       (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))), APPLE))),
     ("declare_data", "申告：データ・広告・対象年齢", (DECLARE["data"], DECLARE["ads"], DECLARE["age"])),
+    ("declare_detail", "申告：データの種類と分野", ({**DECLARE["data_types"], "when": {"key": "data", "is": "transmitted"}},
+                                                  {**DECLARE["tracking"], "when": {"key": "data", "is": "transmitted"}}, DECLARE["regulated"])),
     ("declare_content", "申告：内容", (DECLARE["sensitive_content"], DECLARE["ugc"], DECLARE["ai"])),
     ("declare_access", "申告：アカウントと審査", (DECLARE["account_creation"], DECLARE["app_access"], DECLARE["rights"])),
     ("declare_export", "申告：暗号化", (only(DECLARE["encryption"], APPLE),)),
@@ -226,6 +229,8 @@ def clean(key, value, values=None):
     if options:
         if value not in options:
             raise ValueError(f"{FIELDS[key]['title']}の選択肢を確認してください。")
+    elif key in CODE_LISTS:
+        value = code_list(key, value)
     elif key == "platforms":
         chosen = sorted({part for part in re.split(r"[\s,、]+", value.lower()) if part})
         if not chosen or set(chosen) - set(PLATFORMS):
@@ -706,6 +711,9 @@ def report(draft):
     if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
         rows = confirmation(values)
         result.update(confirmation=rows, confirmation_table=confirmation_table(rows))
+    if repo not in (None, PENDING):
+        # 下書きは根拠つきの参考。回答には自動で入れない。
+        result["suggestions"] = suggestions(repo)
     if number is None:
         missing = blockers(values)
         result.update(state="ready" if not missing else "incomplete", round=None, blockers=missing,

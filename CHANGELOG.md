@@ -6,6 +6,9 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `start` and the release checklist ask which data categories leave the device and whether the app tracks (only when data is sent), and which fields need extra declarations (finance, health, government, news, background location, foreground service). Releases registered earlier show them as unanswered.
+- `suggest-answers <ID>` and the `start` report draft some declarations from the app source, with the file and word behind each. Nothing is saved, and a missing hit never suggests "no".
+- `record-screen <ID> --screen <name> --note <text>` records that a `play-script` screen was entered. It is the operator's record, not a store read-back, and goes stale when the values to enter change.
 - `data/store-submission-facts.json` records what the store operators' pages state about the items that were still open, and what they do not state. `play-script` gains the Financial features, Health apps and Government apps declarations, and the owner steps gain the D-U-N-S time and the Play device verification.
 - `start` asks the base territory and price of a paid app and the list of in-app products. The Apple price of an app with no price yet is saved through the API, `play-script` gains the Play price screen, and the new `product-script` lists what to type for each product.
 - `start` now lists what only the account owner can do before anything else (`owner_steps`): membership and the latest agreement, identity verification, the trader declaration and the Create app declarations. It asks free or paid for both stores and whether there are in-app purchases; either one adds the paid agreement, tax and bank details and the payments profile. Waiting periods no official page stated are marked unconfirmed.
