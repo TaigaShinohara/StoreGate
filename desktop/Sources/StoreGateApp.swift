@@ -206,6 +206,8 @@ private struct StoreGateEntry: View {
                     }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AppBackdrop() }
     }
 
     private func openGuide(at page: OnboardingPage) {
@@ -228,7 +230,7 @@ private struct ReleaseWindow: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 236)
-                .background(.regularMaterial)
+                .glassPanel()
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -247,7 +249,6 @@ private struct ReleaseWindow: View {
                 .padding(.vertical, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
         }
         .alert("サンプルを最初から試しますか？", isPresented: $showReset) {
             Button("キャンセル", role: .cancel) {}
@@ -395,8 +396,7 @@ private struct ReleaseWindow: View {
         .font(.callout)
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.secondary.opacity(0.18)))
+        .readingGlass()
     }
 
     private func notice(_ title: String, messages: [String]) -> some View {

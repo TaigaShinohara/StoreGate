@@ -84,7 +84,7 @@ struct WorkspaceShell: View {
                     Button("閉じる") { store.dismissRecoveryCopy() }
                 }
                 .padding(12)
-                .background(.regularMaterial)
+                .glassPanel()
             }
         }
         .task(id: startNewProject) {
@@ -111,7 +111,6 @@ struct WorkspaceShell: View {
                 .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var projectList: some View {
@@ -140,7 +139,7 @@ struct WorkspaceShell: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                .readingGlass()
             } else {
                 let projects = store.workspace.projects.sorted { $0.updatedAt > $1.updatedAt }
                 LazyVStack(spacing: 0) {
@@ -149,9 +148,8 @@ struct WorkspaceShell: View {
                         if project.id != projects.last?.id { Divider().padding(.leading, 16) }
                     }
                 }
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor)))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .readingGlass()
                 .disabled(store.saveProblem != nil)
             }
 
@@ -196,7 +194,7 @@ struct WorkspaceShell: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .readingGlass()
     }
 
     private func projectRow(_ project: DeliveryProject) -> some View {

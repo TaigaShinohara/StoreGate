@@ -199,7 +199,7 @@ struct StartGuidePane: View {
             }
         }
         .padding(10)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        .readingGlass(radius: 16)
     }
 
     @ViewBuilder private func primary(_ report: StartGuideReport) -> some View {

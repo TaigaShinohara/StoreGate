@@ -440,6 +440,7 @@ struct SharedDeliveryView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
                 .accessibilityLabel("配信するアプリとバージョン")
                 Menu("その他", systemImage: "ellipsis.circle") {
                     Button("一覧を更新") { perform(["list"]) }
