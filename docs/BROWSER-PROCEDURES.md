@@ -86,7 +86,22 @@ Run `python3 delivery/storegate.py play-script <ID>` before opening these screen
 | 5 | App content > Content ratings | `sensitive_content`, `ugc`, `ai` as grounds only; email, category and each answer are decided on the screen |
 | 6 | App content > Data safety | `data`, `account_creation`, `account_deletion_url.txt` |
 | 7 | Grow users > Store presence > Store settings | category and tags, the person's choice |
-| 8 | Test and release > Production > Countries / regions | the release's `regions` |
+| 8 | Test and release > Production > Countries / regions (for a closed or open release, that track's Countries / regions) | the release's `region_scope` and `region_excludes`, or `regions` |
+
+## Countries and regions: closed test, production and App Store
+
+`start` records the choice and writes it to the release files. Use those values; do not pick countries on the screen from memory. The excluded countries and the reasons are in `data/store-distribution-regions.json`; show the person the excluded ones and the ones to check before saving.
+
+| Release file | What to select |
+|---|---|
+| `region_scope: worldwide` | Every country and region |
+| `region_scope: worldwide` with `region_excludes` | Every country and region except those codes |
+| `regions` | Only those codes |
+| none of these | Undecided: ask before touching the screen |
+
+- Google Play closed test: Test and release > Testing > Closed testing > Manage track > Countries / regions. The track follows production until it is unsynced, so check which one you are editing. Production: Test and release > Production > Countries / regions. Internal tests have no country setting ([Distribute app releases to specific countries and regions](https://support.google.com/googleplay/android-developer/answer/7550024)).
+- App Store: Pricing and Availability > App Availability. To leave a country out, choose Specific Countries or Regions; ask the person whether countries Apple adds later are included ([Manage availability](https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/manage-availability-for-your-app-on-the-app-store/)).
+- Read the saved selection back. If the app's content or price changed since `start`, look at the rules again before saving.
 
 ## Testers: whose addresses go in, and when
 

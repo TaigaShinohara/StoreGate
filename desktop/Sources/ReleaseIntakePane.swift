@@ -60,7 +60,7 @@ struct ReleaseIntakePane: View {
         self.save = save
         _answers = State(initialValue: Dictionary(uniqueKeysWithValues: intake.fields.map { ($0.key, $0.value) }))
         let saved = intake.fields.first { $0.key == "regions" }?.value ?? ""
-        _choosingRegions = State(initialValue: !["", "全世界", "JP", "pending"].contains(saved))
+        _choosingRegions = State(initialValue: !["", "全世界", "JP", "pending"].contains(saved) && !saved.hasPrefix("全世界（"))
     }
 
     var body: some View {
@@ -198,6 +198,7 @@ struct ReleaseIntakePane: View {
     private func regionInput(_ answer: Binding<String>) -> some View {
         let value = answer.wrappedValue
         let codes = value.uppercased().split { !$0.isLetter }.map(String.init)
+        let saved = intake.fields.first { $0.key == "regions" }?.value ?? ""
         let kind = choosingRegions ? "custom" : value
         return VStack(alignment: .leading, spacing: 8) {
             Picker("配信地域", selection: Binding(get: { kind }, set: {
@@ -207,6 +208,7 @@ struct ReleaseIntakePane: View {
             })) {
                 Text("未記入").tag("")
                 Text("全世界").tag("全世界")
+                if saved.hasPrefix("全世界（") { Text(saved).tag(saved) }
                 Text("日本のみ").tag("JP")
                 Text("国・地域を選ぶ").tag("custom")
                 Text("未定").tag("pending")

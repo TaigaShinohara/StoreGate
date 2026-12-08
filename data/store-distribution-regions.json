@@ -1,0 +1,109 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-08",
+  "description": "Countries and regions where distributing an app takes extra procedures, and the condition under which each applies. `start` offers worldwide distribution without them by default. An entry removes a country only when its action is exclude, its status is verified and the app is known to meet the condition. Every other entry is shown for the person to check. Entries cite the store operator's own page for that store's requirement; where only a law is at stake and no official legal text was read, the entry stays unverified. This list is not complete: a country that is not here was not found to need a procedure, which is not the same as needing none.",
+  "region_rules": [
+    {
+      "id": "APPLE-CN-COMPLIANCE-DECLARATIONS",
+      "country": "CN",
+      "name": "中国本土",
+      "store": "apple",
+      "applies_when": "any",
+      "action": "exclude",
+      "status": "verified",
+      "reason": "App Store の中国本土で配信するすべてのアプリに、生成AI・セキュリティ評価の申告が必要です。アプリによってはICP登録番号、ゲームは承認番号、書籍・ニュース・宗教の内容には許可証も必要です。",
+      "source_url": "https://developer.apple.com/help/app-store-connect/manage-compliance-information/view-china-mainland-compliance-information/",
+      "verified_on": "2026-12-08",
+      "source_note": "Read from App Store Connect Help (the operator's own page), together with the 'Availability in China mainland' row of https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/ . Chinese legal texts were not read."
+    },
+    {
+      "id": "APPLE-VN-GAME-LICENSE",
+      "country": "VN",
+      "name": "ベトナム",
+      "store": "apple",
+      "applies_when": "game",
+      "action": "exclude",
+      "status": "verified",
+      "reason": "ベトナムで配信を続けるゲームには、ゲームの許可が必要です。",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/",
+      "verified_on": "2026-12-08",
+      "source_note": "Read from the 'Availability in Vietnam' row of App Store Connect Help. Decree 147/2024/ND-CP itself was not read."
+    },
+    {
+      "id": "GOOGLE-VN-GAME-LICENSE",
+      "country": "VN",
+      "name": "ベトナム",
+      "store": "android",
+      "applies_when": "game",
+      "action": "exclude",
+      "status": "verified",
+      "reason": "ベトナムでオンラインゲームを配信するには、当局の許可の書類と、定められた情報の表示が必要です。",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/6223646",
+      "verified_on": "2026-12-08",
+      "source_note": "Read from Play Console Help. The page says 'online electronic game'; StoreGate treats any game as meeting it. Decree 147/2024/ND-CP itself was not read."
+    },
+    {
+      "id": "GOOGLE-BR-MERCHANT-VERIFICATION",
+      "country": "BR",
+      "name": "ブラジル",
+      "store": "android",
+      "applies_when": "paid_or_purchases",
+      "action": "exclude",
+      "status": "verified",
+      "reason": "ブラジルで販売する販売者は、事業者と役員などの情報と住所の証明書類の提出が必要です。提出しないと支払いが保留されることがあります。",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/6223646",
+      "verified_on": "2026-12-08",
+      "source_note": "Read from Play Console Help, 'Brazil, Requirements for merchants'. No Brazilian legal text was read."
+    },
+    {
+      "id": "APPLE-KR-GRAC-RATING",
+      "country": "KR",
+      "name": "韓国",
+      "store": "apple",
+      "applies_when": "mature_game",
+      "action": "check",
+      "status": "verified",
+      "reason": "ゲームまたはエンターテインメントで、模擬の賭け事・性的な内容・酒やたばこや薬物・写実的な暴力が頻繁または強い場合などは、GRACの等級分類番号が必要です。当てはまるかは内容の強さで決まるため、本人が確認します。",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/",
+      "verified_on": "2026-12-08",
+      "source_note": "Read from the Republic of Korea row of App Store Connect Help."
+    },
+    {
+      "id": "GOOGLE-KR-GRAC-RATING",
+      "country": "KR",
+      "name": "韓国",
+      "store": "android",
+      "applies_when": "mature_game",
+      "action": "check",
+      "status": "verified",
+      "reason": "19歳未満に適さないゲームや、模擬の賭け事があるゲームは、配信前にGRACの等級証明が必要です。当てはまるかは内容で決まるため、本人が確認します。",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/6223646",
+      "verified_on": "2026-12-08",
+      "source_note": "Read from Play Console Help, 'Korea'."
+    },
+    {
+      "id": "KR-LOCATION-SERVICE-REPORT",
+      "country": "KR",
+      "name": "韓国",
+      "store": "any",
+      "applies_when": "location",
+      "action": "check",
+      "status": "unverified",
+      "reason": "位置情報を使うサービスは、韓国の当局への届出などが必要な可能性があります（法令の原文は未確認）。",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/6223646",
+      "source_note": "Only Play Console Help's summary of the Location Information Act was seen. It is a legal duty, and no official legal text was read, so nothing is excluded on it."
+    },
+    {
+      "id": "BR-DIGITAL-ECA",
+      "country": "BR",
+      "name": "ブラジル",
+      "store": "any",
+      "applies_when": "minors",
+      "action": "check",
+      "status": "unverified",
+      "reason": "子どもや未成年が使う可能性のあるアプリは、ブラジルのDigital ECA（年齢の範囲の受け取り、ゲームのルートボックス禁止）を確認してください（法令の原文は未確認）。",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/6223646",
+      "source_note": "Only Play Console Help's summary of the law was seen. No official legal text was read, so nothing is excluded on it."
+    }
+  ]
+}

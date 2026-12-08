@@ -6,6 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `start` asks the countries and regions to distribute in, defaulting to worldwide without the countries that take extra procedures. The choice goes to the profile and the production and closed release files (`region_excludes` is new, and `region_scope: worldwide` is now allowed on closed and open releases), and into the browser steps for Play and App Store. `data/store-distribution-regions.json` records each rule with its condition and source; only a verified rule removes a country.
 - `start` and the release checklist ask which data categories leave the device and whether the app tracks (only when data is sent), and which fields need extra declarations (finance, health, government, news, background location, foreground service). Releases registered earlier show them as unanswered.
 - `suggest-answers <ID>` and the `start` report draft some declarations from the app source, with the file and word behind each. Nothing is saved, and a missing hit never suggests "no".
 - `record-screen <ID> --screen <name> --note <text>` records that a `play-script` screen was entered. It is the operator's record, not a store read-back, and goes stale when the values to enter change.

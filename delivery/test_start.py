@@ -41,7 +41,7 @@ class StartTests(unittest.TestCase):
         values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
                   "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
                   "version": "1.0.0", "build": "1", "default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app",
-                  "price_type": "free", "purchases": "no", "apple_account": "have", "play_account": "personal", "mac": "no",
+                  "price_type": "free", "purchases": "no", "distribution": "easy", "apple_account": "have", "play_account": "personal", "mac": "no",
                   "pages_place": "github_pages", "pages_connect": "later", "pages_status": "planned", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later",
                   "data": "local", "ads": "no", "age": "general", "sensitive_content": "none", "ugc": "no", "ai": "no",
                   "account_creation": "no", "app_access": "na", "rights": "owned", "encryption": "exempt", "regulated": "none",
@@ -136,7 +136,7 @@ class StartTests(unittest.TestCase):
 
     def test_apple_alone_can_change_the_primary_language_and_play_stays_unverified(self):
         self.basics_draft("ios")
-        report = self.start({"default_language": "en-US", "locales": "pending", "sku": "pending", "price_type": "free", "purchases": "no"})
+        report = self.start({"default_language": "en-US", "locales": "pending", "sku": "pending", "price_type": "free", "purchases": "no", "distribution": "easy"})
         rows = {row["key"]: row for row in report["confirmation"]}
         self.assertEqual(("changeable", "App Store en-US", "未定"),
                          (rows["default_language"]["change"], rows["locales"]["value"], rows["sku"]["value"]))
@@ -166,12 +166,12 @@ class StartTests(unittest.TestCase):
     def test_questions_for_one_store_are_not_asked_for_the_other(self):
         report = self.basics_draft("ios")
         self.assertEqual(["default_language", "locales", "sku", "price_type", "purchases"], [q["key"] for q in report["round"]["questions"]])
-        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "price_type": "free", "purchases": "no", "bundle_confirm": "yes", "framework": "xcode", "repo": str(self.repo),
+        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "price_type": "free", "purchases": "no", "distribution": "easy", "bundle_confirm": "yes", "framework": "xcode", "repo": str(self.repo),
                     "pages_place": "later", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later", "version": "1.0.0", "build": "1"})
         report = self.start()
         self.assertEqual(["apple_account", "mac"], [q["key"] for q in report["round"]["questions"]])
         self.basics_draft_reset("android")
-        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no", "bundle_confirm": "yes",
+        self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no", "distribution": "easy", "bundle_confirm": "yes",
                     "framework": "gradle", "repo": str(self.repo), "pages_place": "later", "tester_plan": "self", "tester_emails": "later", "contact_public": "pending", "listing_copy": "later", "version": "1.0.0", "build": "1"})
         self.assertEqual(["play_account"], [q["key"] for q in self.start()["round"]["questions"]])
 
@@ -181,7 +181,7 @@ class StartTests(unittest.TestCase):
 
     def test_the_confirmation_table_lists_the_values_that_cannot_change_with_their_sources(self):
         self.basics_draft("android")
-        report = self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no"})
+        report = self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no", "distribution": "easy"})
         self.assertEqual("identity", report["round"]["key"])
         rows = {row["key"]: row for row in report["confirmation"]}
         self.assertEqual(["name", "app_id", "bundle", "default_language", "locales", "app_type", "price_type"], list(rows))
@@ -210,7 +210,7 @@ class StartTests(unittest.TestCase):
         self.start(finish=True)
         written = json.loads((self.folder / "starts" / "simple-timer" / "profile.json").read_text())
         self.assertEqual(("en-US", "game", "paid"), tuple(written["targets"]["android"][k] for k in ("default_language", "app_type", "price_type")))
-        self.assertEqual({"bundle", "build_method", "build_command", "default_language", "price_type", "locales", "sku", "categories", "copyright_holder"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations"})
+        self.assertEqual({"bundle", "build_method", "build_command", "default_language", "price_type", "locales", "sku", "categories", "copyright_holder"}, set(written["targets"]["ios"]) - {"public_pages", "public_pages_status", "public_pages_connect", "tester_plan", "tester_emails", "contact_public", "listing_copy", "declarations", "distribution"})
         self.assertEqual("registered", self.start(register=True)["state"])
 
     def test_a_basics_answer_outside_the_choices_is_refused(self):
