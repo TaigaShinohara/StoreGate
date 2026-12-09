@@ -1,12 +1,16 @@
 import argparse
+import hashlib
 import json
+import struct
 import subprocess
+import zlib
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import start as guide
+from assets import inspect_images
 from intake import checklist
 from storegate import apple_answers, database, execute, fetch, save_config, snapshot
 
@@ -398,6 +402,46 @@ class StartTests(unittest.TestCase):
                 checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
         self.assertEqual("pending", checks["screenshots"]["state"])
         self.assertIn("image-manifest.json", checks["screenshots"]["message"])
+        self.assertNotIn("size_classes", checks["screenshots"])
+
+    def test_the_screenshots_check_reports_which_apple_size_each_image_is_without_changing_its_result(self):
+        self.answer_all()
+        folder = Path(self.start(finish=True)["folder"])
+        self.start(register=True)
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        entries = []
+        for name, width, height in (("iphone/shot-01.png", 1290, 2796), ("iphone/shot-02.png", 1080, 1920),
+                                    ("ipad/shot-01.png", 2048, 2732)):
+            data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff" * width * 3) * height)) + chunk(b"IEND", b""))
+            path = folder / "pack/02_images/screenshots/apple" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            entries.append({"file": str(path.relative_to(folder / "pack")), "width": width, "height": height,
+                            "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        manifest = folder / "pack/07_submission/image-manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"images": entries}))
+        with database(self.folder) as db:
+            release = json.loads(db.execute("SELECT data FROM releases WHERE id = ?",
+                                            ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
+            profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
+            target = profile["targets"]["ios"]
+            images, problems = inspect_images(release["pack"], "ios", target["locales"], target["locales"][0],
+                                              target.get("slots", {}))
+            with patch("storegate.git_source", return_value="src"):
+                check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
+        self.assertEqual(3, len(images))
+        self.assertEqual("blocked" if problems else "pass", check["state"])
+        self.assertEqual("\n".join(problems) if problems else "3 枚の掲載画像を照合しました。", check["message"])
+        rows = {(row["slot"], row["width"]): row for row in check["size_classes"]}
+        self.assertEqual("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE", rows["iphone", 1290]["class"])
+        self.assertEqual("rejected", rows["iphone", 1080]["state"])
+        self.assertEqual(("APPLE-SHOT-IPAD-13", ["APPLE-SHOT-IPAD-129"]),
+                         (rows["ipad", 2048]["class"], rows["ipad", 2048]["also"]))
 
     def test_declarations_asked_in_start_reach_the_release_checklist_and_the_apple_answers(self):
         report = self.answer_all(ugc="pending")

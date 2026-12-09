@@ -1,0 +1,283 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-09",
+  "description": "What App Store Connect accepts for an app preview video, each fact tied to Apple's page and the day it was read. StoreGate checks a video file against these before anything is uploaded, reading only the file's header. Only what the header states is checked: extension, file size, length, pixel size and the video codec. Bit rate, frame rate, H.264 profile and level, progressive scan, audio and the poster frame are on Apple's page but are not checked, and whether the video shows the app full screen without a device frame stays a manual check. The page states that app previews are not supported for the iPhone with Home Button (3.5\" display) or for iMessage apps, so no entry lists a size for them. An entry with status unverified states no value.",
+  "limits": {
+    "id": "APPLE-PREVIEW-LIMITS",
+    "status": "verified",
+    "title": "App preview file limits",
+    "extensions": [
+      ".mov",
+      ".m4v",
+      ".mp4"
+    ],
+    "max_megabytes": 500,
+    "min_seconds": 15,
+    "max_seconds": 30,
+    "max_per_size_and_language": 3,
+    "note": "The page says 500MB without saying whether a megabyte is 1,000,000 or 1,048,576 bytes. StoreGate uses 1,000,000, the stricter reading.",
+    "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+    "verified_on": "2026-12-09",
+    "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only."
+  },
+  "codecs": [
+    {
+      "id": "APPLE-PREVIEW-CODEC-H264",
+      "status": "verified",
+      "title": "H.264",
+      "fourcc": "avc1",
+      "extensions": [
+        ".mov",
+        ".m4v",
+        ".mp4"
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The four-character code is not on the specifications page. It was read from Apple's own CoreMedia header (CMFormatDescription.h, macOS SDK 27.2 shipped with Xcode 27.2) on 2026-12-09, where the constant on the page named in fourcc_source_url is defined with this value.",
+      "fourcc_source_url": "https://developer.apple.com/documentation/coremedia/kcmvideocodectype_h264"
+    },
+    {
+      "id": "APPLE-PREVIEW-CODEC-PRORES-422-HQ",
+      "status": "verified",
+      "title": "ProRes 422 (HQ)",
+      "fourcc": "apch",
+      "extensions": [
+        ".mov"
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The four-character code is not on the specifications page. It was read from Apple's own CoreMedia header (CMFormatDescription.h, macOS SDK 27.2 shipped with Xcode 27.2) on 2026-12-09, where the constant on the page named in fourcc_source_url is defined with this value.",
+      "fourcc_source_url": "https://developer.apple.com/documentation/coremedia/kcmvideocodectype_appleprores422hq"
+    }
+  ],
+  "resolutions": [
+    {
+      "id": "APPLE-PREVIEW-IPHONE-DUO",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone Duo",
+      "sizes": [
+        [886, 1920],
+        [1920, 886]
+      ],
+      "note": "The page says app previews for iPhone Duo use the same video dimensions as other iPhone models.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-DYNAMIC-ISLAND-LARGE",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Dynamic Island (large display)",
+      "sizes": [
+        [886, 1920],
+        [1920, 886]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-FACE-ID-LARGE",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Face ID (large display)",
+      "sizes": [
+        [886, 1920],
+        [1920, 886]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-DYNAMIC-ISLAND-MEDIUM",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Dynamic Island (medium display)",
+      "sizes": [
+        [886, 1920],
+        [1920, 886]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-FACE-ID-MEDIUM",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Face ID (medium display)",
+      "sizes": [
+        [886, 1920],
+        [1920, 886]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-HOME-BUTTON-LARGE",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Home Button (large display)",
+      "sizes": [
+        [1080, 1920],
+        [1920, 1080]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-HOME-BUTTON-MEDIUM",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Home Button (medium display)",
+      "sizes": [
+        [750, 1334],
+        [1334, 750]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPHONE-HOME-BUTTON-4",
+      "family": "apple",
+      "kind": "iphone",
+      "status": "verified",
+      "title": "iPhone with Home Button (4\" display)",
+      "sizes": [
+        [1080, 1920],
+        [1920, 1080]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPAD-13",
+      "family": "apple",
+      "kind": "ipad",
+      "status": "verified",
+      "title": "iPad 13\" display",
+      "sizes": [
+        [1200, 1600],
+        [1600, 1200]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPAD-129",
+      "family": "apple",
+      "kind": "ipad",
+      "status": "verified",
+      "title": "iPad 12.9\" display",
+      "sizes": [
+        [1200, 1600],
+        [1600, 1200],
+        [900, 1200],
+        [1200, 900]
+      ],
+      "note": "iPad Pro (2nd generation).",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPAD-11",
+      "family": "apple",
+      "kind": "ipad",
+      "status": "verified",
+      "title": "iPad 11\" display",
+      "sizes": [
+        [1200, 1600],
+        [1600, 1200]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPAD-105",
+      "family": "apple",
+      "kind": "ipad",
+      "status": "verified",
+      "title": "iPad 10.5\" display",
+      "sizes": [
+        [1200, 1600],
+        [1600, 1200]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-IPAD-97",
+      "family": "apple",
+      "kind": "ipad",
+      "status": "verified",
+      "title": "iPad 9.7\" display",
+      "sizes": [
+        [900, 1200],
+        [1200, 900]
+      ],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-MAC",
+      "family": "apple",
+      "kind": "mac",
+      "status": "verified",
+      "title": "Mac",
+      "sizes": [
+        [1920, 1080]
+      ],
+      "note": "Landscape only.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-APPLE-TV",
+      "family": "apple",
+      "kind": "tv",
+      "status": "verified",
+      "title": "Apple TV",
+      "sizes": [
+        [1920, 1080]
+      ],
+      "note": "Landscape only.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    },
+    {
+      "id": "APPLE-PREVIEW-APPLE-VISION-PRO",
+      "family": "apple",
+      "kind": "vision",
+      "status": "verified",
+      "title": "Apple Vision Pro",
+      "sizes": [
+        [3840, 2160]
+      ],
+      "note": "Landscape only.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    }
+  ]
+}

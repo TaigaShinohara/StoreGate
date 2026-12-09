@@ -1,0 +1,50 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-09",
+  "description": "What Apple's own pages state about the public lookup that returns an app's listing, and what they do not state. StoreGate uses the lookup only when a person runs published-check, to compare the version they typed with what the store shows. The pages read document a lookup by numeric ID and nothing more: the country parameter and the app fields in the answer (version, bundle ID, release date of the current version) are not documented there. StoreGate reads them because the endpoint returned them when it was called on 2026-12-09, so every result is shown as a reference, never as a store fact, and never replaces what the person typed. An entry with status unverified states no value.",
+  "lookup_facts": [
+    {
+      "id": "APPLE-LOOKUP-BY-ID",
+      "status": "verified",
+      "title": "Lookup by numeric ID",
+      "fact": "A lookup request by iTunes ID has the form https://itunes.apple.com/lookup?id=<ID>. The page gives an application as one of its examples.",
+      "endpoint": "https://itunes.apple.com/lookup",
+      "source_url": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Apple's archived iTunes Search API guide (Lookup Examples; the guide itself was last updated 2017-09-19), the store operator's own page."
+    },
+    {
+      "id": "APPLE-LOOKUP-RESULT-FORMAT",
+      "status": "verified",
+      "title": "Answer format",
+      "fact": "Results are returned as JSON encoded as UTF-8.",
+      "source_url": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/UnderstandingSearchResults.html",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Apple's archived iTunes Search API guide (Understanding Search Results). Its table of result keys describes music and video, not apps."
+    },
+    {
+      "id": "APPLE-LOOKUP-COUNTRY",
+      "status": "unverified",
+      "title": "Country (storefront) parameter on a lookup",
+      "source_url": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html"
+    },
+    {
+      "id": "APPLE-LOOKUP-APP-FIELDS",
+      "status": "unverified",
+      "title": "App fields in the answer: version, bundle ID, release date of the current version",
+      "source_url": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/UnderstandingSearchResults.html"
+    },
+    {
+      "id": "APPLE-LOOKUP-RATE-LIMIT",
+      "status": "unverified",
+      "title": "How often the lookup may be called",
+      "source_url": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/index.html"
+    },
+    {
+      "id": "APPLE-LOOKUP-DELAY",
+      "status": "unverified",
+      "title": "How long a newly released version takes to appear in the lookup",
+      "source_url": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/index.html"
+    }
+  ]
+}
