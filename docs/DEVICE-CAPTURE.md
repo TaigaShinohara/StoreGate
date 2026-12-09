@@ -1,11 +1,11 @@
 ---
 title: Device capture by hand
-description: How to take a store screenshot from a running iOS Simulator with device-capture, in the simulator's own language, in another one, or in several languages in one run, and the checks only a real simulator can answer.
+description: How to take a store screenshot from a running iOS Simulator with device-capture, in the simulator's own language, in another one, or in several languages in one run, or one from an Android emulator or phone, and the checks only a real simulator or emulator can answer.
 ---
 
 # Device capture by hand
 
-`device-capture` takes a PNG from an iOS Simulator that is already running, into a folder you name. One picture per run, or, with `--language` and `--relaunch`, the app is restarted in another language first (stage 2), and with `--language` given more than once, one picture per language in one run (stage 3). Android is not covered.
+`device-capture` takes a PNG from an iOS Simulator that is already running, into a folder you name. One picture per run, or, with `--language` and `--relaunch`, the app is restarted in another language first (stage 2), and with `--language` given more than once, one picture per language in one run (stage 3). Android has its own, smaller stage: one picture from an emulator or phone adb already sees (see [Android](#android-stage-a1)).
 
 The unit tests mock `xcrun simctl`, so they prove the shape of every call and what is put back after a failure. They cannot prove how a real simulator answers. The checks below are the ones only a real simulator can settle. Until one is recorded here, treat it as unconfirmed.
 
@@ -128,8 +128,75 @@ Run each once on a real simulator and write the date, the Xcode version and what
 - A link that opens a given screen after the restart, so that a deep screen can be taken in every language without being there.
 - A different locale for each language in one run.
 - The region formats in an app's own date and number views, and the pixel sizes of landscape pictures and of the iPad sizes that no simulator on this Mac gives (12.9-inch, 10.5-inch, 9.7-inch). Xcode lists device types such as iPad Pro (12.9-inch) (6th generation); creating a simulator of one changes the machine, so it was not done.
-- Android emulators and phones. A physical Android device would be used only when you select it yourself.
+- Android beyond one picture: another language, several languages and a tidy status bar (see [Android](#android-stage-a1)).
 - Changing the simulator's own language by command, so that the keyboard and the system dialogs follow. The command only reads it and can stop on a mismatch ("The simulator's own language" above); changing it is left to you in the simulator's Settings app.
 - Putting pictures into the store pack or the image manifest.
 - Telling that a picture is the first-run or sign-in screen because the app did not keep its state through the restart. The pictures differ by language, so nothing in the result warns; look at them.
 - Telling a blank or launch-screen picture from the app's screen, and a restart that did not reach the screen in time. A short wait gave a blank picture on a real simulator and nothing in the result said so.
+
+## Android (stage A1)
+
+`device-capture` takes one PNG from an Android emulator or phone that adb already sees, into a folder you name. It is the Android side of the same command: add `--platform android` to `list` and `shot`. Nothing on the device changes. There is no `--language`, `--relaunch`, `--locale`, `--wait` or `--clean-status-bar` for Android yet; they are refused, and the status bar, notifications and the app's language stay as they are on the screen.
+
+### What it does and does not do
+
+- It lists the devices adb reports and takes one screenshot of one of them. It never boots an emulator, never starts or stops an app, and never installs, uninstalls, pushes, pulls, reboots or erases anything.
+- It never starts, stops or replaces the adb server. If none is running it says so and stops; start it yourself (open Android Studio, or run `adb start-server`). It asks the server for its version over its socket first, and stops if that differs from the SDK's adb: an adb client that meets a server of another version kills it and starts its own (adb's service list, `host:kill`, says it is used "when the ADB client detects that an obsolete server is running after an upgrade"), which would cut off Android Studio and every other tool using the server.
+- Every call is the SDK's own `adb` with `-H 127.0.0.1 -P 5037`, an argument list, a timeout and no shell, in an environment built from scratch (`HOME` and a minimal `PATH` only, so `ANDROID_SERIAL`, `ADB_SERVER_SOCKET` and the like cannot redirect it). The program is found in `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then `~/Library/Android/sdk` (`platform-tools/adb`); `PATH` is never searched, because another adb there could be another version. The file must be a plain file named `adb` that can be run, owned by you or root, and not writable by the group or others.
+- A call runs only in one of these shapes: `version`, `devices -l`, `-s <serial> exec-out screencap -p`, `-s <serial> shell getprop ro.build.version.sdk` or `sys.boot_completed`, and `-s <serial> shell pidof <package>`. Any other call, such as `install`, `connect`, `kill-server`, another `shell` command or one without `-s`, is refused before it reaches adb. `-s <serial>` is always given, because adb refuses to guess among several devices (adb's page, read on 2026-12-09), and a serial or package name is checked against a pattern first.
+- A device has to be in the `device` state and to have finished booting (`sys.boot_completed` is `1`): adb's page says the `device` state does not mean Android has booted.
+- The picture goes only to the folder you give with `--out`: outside the StoreGate workspace and repository, and not inside a store pack. It is written to a `.part` file that is opened for creation only, checked as a PNG, and then given the next free number (`01.png`, `02.png`, ...). A file is never replaced, and a folder the command made is removed again when nothing ends up in it. Nothing is saved in StoreGate and nothing is sent.
+
+### Steps
+
+1. Start an emulator yourself (or connect a phone and allow debugging), and go to the screen you want.
+2. List what adb sees:
+
+   ```bash
+   python3 delivery/storegate.py device-capture list --platform android
+   ```
+
+3. Take the shot with the serial from the list:
+
+   ```bash
+   python3 delivery/storegate.py device-capture shot --platform android --device <serial> --out <folder> [--app <package>]
+   ```
+
+   `--app` is optional: it checks with `pidof` that the app has a process, and never starts it. Without it the result says the app was not checked.
+4. Open the picture. Read `size` in the result (below).
+
+A phone, meaning any serial that is not `emulator-<port>` with an even port from 5554 to 5682, is taken only with `--allow-physical`, which is your word that you chose it. The screen of a phone can show notifications, account names and other personal data, so the result says to look at the picture before it goes anywhere. With several devices attached, `--device` is always required and the other devices are not touched.
+
+### Google Play's sizes
+
+Google Play states ranges, not a list of exact sizes like Apple. They are in `data/store-play-screenshot-rules.json`, each with Google's page and the day it was read (Play Console Help, "Add preview assets to showcase your app", read on 2026-12-09):
+
+| Kind | Range |
+|---|---|
+| phone | each side 320 to 3,840 px, the longer side at most 2.3 times the shorter |
+| Chromebook and tablet (7-inch and 10-inch) | each side 1,080 to 7,680 px, the longer side at most 2.3 times the shorter |
+| file form | a 24-bit PNG without alpha, or a JPEG, 8 MB at most |
+
+`size.state` says only whether the pixel size is inside a range (`listed`, `not_listed`, `stale` when the data was read over 180 days ago, `unverified` when it cannot be read), and `size.slots` names the ranges it is inside. A size can be inside both, and which device type a picture is for is not something a pixel size can tell, so it is not guessed. Foldable, Wear OS, TV, Automotive OS and XR have rules of their own on the same page that are not in the data, and a picture for one of them is not judged. `size.form` says whether the file is the form Google Play takes: a PNG with an alpha channel, one that is not 24-bit, or one over the byte limit is reported, and the command never converts, resizes or crops a picture. The page does not say whether 8 MB is 10^6 or 2^20 bytes; 8 MiB is used, as `delivery/assets.py` does. That file holds the same numbers as plain constants without a source, and a test keeps the two equal; the one difference is that `assets.py` does not check the 2.3 ratio for tablets and accepts PNG only.
+
+### Checks only a real emulator can answer
+
+Checked on 2026-12-09 on one emulator: Android Emulator 36.3.10.0, system image `system-images;android-35;google_apis_playstore;arm64-v8a` revision 9 (Android 15, API 35, fingerprint `google/sdk_gphone64_arm64/emu64a:15/AE3A.240806.036/12592187:user/release-keys`), Pixel 8 profile, 1080×2400, adb 36.0.2 (protocol version 41). A row that says "Not checked" has not been run. Run a row again on another system image or emulator version before relying on it there.
+
+| Check | What to look at | Recorded |
+|---|---|---|
+| `adb exec-out screencap -p` gives a PNG that reads back at the screen's size. | The result's `file.width` and `file.height` are the emulator's screen, and the file opens. | Checked. 1080×2400 (`wm size` said the same); the file opened and showed the home screen. |
+| The PNG has no alpha channel, or it has. | `file.alpha` and `file.color_type`. Google Play takes 24-bit PNG without alpha only, so an alpha channel means the picture cannot go to the store as it is. | Checked. It has: 8-bit RGBA, colour type 6, and every pixel's alpha was 255 (opaque), so the picture is only in the wrong form, not transparent. The command reports it and does not convert it. |
+| `getprop sys.boot_completed` prints `1` on a booted emulator. | A booted emulator is accepted; one still booting is refused. | Checked for the booted case: it printed `1` and the shot went through. The refusal while booting was not seen on the emulator (only in the unit tests). |
+| `pidof <package>` prints the process IDs of a running app and nothing for one that is not running. | `--app` accepts a running app and refuses one that is not running, and no app is started. | Checked. It printed a process ID and exited 0 for `com.android.settings`, and printed nothing and exited 1 for a package that does not exist. `--app com.android.settings` was accepted, and `--app does.not.exist` was refused with no app started. |
+| `-s` picks the right device when two are attached. | `--device <emulator>` takes the emulator's screen while a phone is attached, and the phone is not touched. | Checked. A phone was attached the whole time; `list` showed both, and `shot --device emulator-5584` took the emulator's home screen. `shot` for the phone without `--allow-physical` was refused before any call to it. |
+| The adb server of the SDK answers `host:version` with the version the client prints. | `list` works without stopping or starting the server. | Checked. The server answered `0029` (41) and the client printed `1.0.41`; `list` and `shot` ran against the already-running server. |
+| A phone is taken with `--allow-physical`. | The picture is the phone's screen and the note about personal data is in the result. | Not checked. The phone that was attached belongs to its owner and was not used. |
+| A stopped adb server or one of another version stops the command before any device call. | The message says to start the server yourself, or names the two versions. | Not checked on a real server: stopping or replacing the server would cut off other tools, so only the unit tests cover it. |
+
+### Not covered in this stage
+
+- Another language, several languages and a tidy status bar for Android. Android changes an app's language through the device's per-app language setting, which stays on the device after the run, so a later stage has to read the old value and put it back.
+- A picture taken from an app that blocks screenshots (`FLAG_SECURE`) is black, and the command does not notice. Neither does it notice a blank picture.
+- Converting a picture to a 24-bit PNG, or any change to a picture.
+- Putting pictures into the store pack or the image manifest.
