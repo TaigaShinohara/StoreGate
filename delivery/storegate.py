@@ -22,7 +22,7 @@ from approval import changes_since, comparable_sections, packet_sections, sectio
 from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
-                    declaration_questions, identity as intake_identity, open_questions, registration_matches, save_answers,
+                    declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
                     unresolved as unanswered)
 import app_preview
 import store_lookup
@@ -45,7 +45,7 @@ import update as updating
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
-from screenshot_sizes import report as size_report
+from screenshot_sizes import report as size_report, required_gaps
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
 from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
                       decorate_steps, environment_steps, test_steps, workflows)
@@ -816,10 +816,22 @@ def apple_size_classes(platform, images):
     return {"size_classes": rows} if rows else {}
 
 
+def required_sizes(target, release, images):
+    """The sizes Apple's page names as required, judged from each image's pixel size (screenshot_sizes.required_gaps).
+    Empty for a platform other than iOS and while no image was accepted: an unregistered pack stays not started."""
+    if target["platform"] != "ios" or not images:
+        return {}
+    devices = prefill(release, target)[0].get("supported_devices")
+    return required_gaps(images, default_locale=target["locales"][0], supported_devices=devices)
+
+
 def snapshot(db, profile, release):
     target = profile["targets"][release["platform"]]
     images, problems = inspect_images(release.get("pack"), target["platform"], target["locales"],
                                       target["locales"][0], target.get("slots", {}))
+    required = required_sizes(target, release, images)
+    problems = problems + required.get("gaps", [])
+    notes = required.get("warnings", []) + required.get("unverified", [])
     artifact = artifact_status(target, release)
     source = git_source(Path(profile["repo"]))
     keys = contexts(profile, target, release, source, images, artifact)
@@ -827,8 +839,10 @@ def snapshot(db, profile, release):
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
     stages = [finding("screenshots", "pending" if not release.get("pack") or problems == [EMPTY_PACK]
                       else "blocked" if problems else "pass",
-                      "\n".join(problems) if problems else f"{len(images)} 枚の掲載画像を照合しました。",
-                      **apple_size_classes(target["platform"], images)), artifact]
+                      "\n".join(problems + notes) if problems else
+                      "\n".join([f"{len(images)} 枚の掲載画像を照合しました。", *notes]),
+                      **apple_size_classes(target["platform"], images),
+                      **({"required_sizes": required} if required else {})), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))

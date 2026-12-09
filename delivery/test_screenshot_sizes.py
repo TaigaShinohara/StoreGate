@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import screenshot_sizes
-from screenshot_sizes import classify, report, size_classes
+from screenshot_sizes import classify, nearest, report, required_gaps, size_classes
 
 
 def entries():
@@ -110,6 +110,13 @@ class ReportTests(unittest.TestCase):
         self.assertIn("扱えません", row["message"])
         self.assertIn("公式ページにこの寸法はありません", row["message"])
 
+    def test_a_refused_size_names_up_to_two_listed_sizes_close_to_it(self):
+        row = report([image(1180, 2556)])[0]
+        self.assertEqual("rejected", row["state"])
+        self.assertNotIn("class", row)
+        self.assertEqual([(1179, 2556), (1170, 2532)], [(near["width"], near["height"]) for near in row["nearest"]])
+        self.assertIn("近い公式サイズ: 1179×2556（iPhone with Dynamic Island (medium display)）", row["message"])
+
     def test_an_ipad_size_in_the_iphone_folder_is_refused_and_says_whose_size_it_is(self):
         row = report([image(2064, 2752, "iphone")])[0]
         self.assertEqual("rejected", row["state"])
@@ -129,6 +136,93 @@ class ReportTests(unittest.TestCase):
     def test_each_language_is_reported_apart(self):
         rows = report([image(1290, 2796, locale="ja"), image(1290, 2796, locale="en-US")])
         self.assertEqual(["en-US", "ja"], [row["locale"] for row in rows])
+
+
+class NearestTests(unittest.TestCase):
+    def test_candidates_come_only_from_the_data_and_keep_the_orientation_and_kind(self):
+        classes, _ = size_classes()
+        listed = {tuple(size) for item in classes for size in item["sizes"]}
+        for size, kind in (((1180, 2556), "iphone"), ((2556, 1180), "iphone"), ((2050, 2750), "ipad"),
+                           ((1000, 1000), None), ((1300, 820), "mac")):
+            found = nearest(*size, kind, classes)
+            self.assertEqual(2, len(found), size)
+            self.assertTrue(all((w, h) in listed for w, h, _ in found), size)
+        self.assertEqual((2556, 1179), nearest(2556, 1180, "iphone", classes)[0][:2])
+        self.assertEqual([(2048, 2732), (2064, 2752)], [item[:2] for item in nearest(2050, 2750, "ipad", classes)])
+        self.assertEqual([], nearest(0, 0, "iphone", classes))
+        self.assertEqual([], nearest(1000, 1000, "iphone", []))
+
+
+class RequiredGapsTests(unittest.TestCase):
+    def gaps(self, images, devices=None, default="ja", classes=None, problem=None):
+        return required_gaps(images, classes, default, devices, problem)
+
+    def test_a_medium_iphone_image_meets_the_iphone_requirement(self):
+        result = self.gaps([image(1179, 2556), image(1290, 2796)], "phone")
+        self.assertEqual(("pass", [], []), (result["state"], result["gaps"], result["warnings"]))
+
+    def test_large_only_is_blocked(self):
+        result = self.gaps([image(1290, 2796), image(1290, 2796)])
+        self.assertEqual("blocked", result["state"])
+        self.assertEqual(1, len(result["gaps"]))
+        self.assertIn("ja：", result["gaps"][0])
+        self.assertIn("1179×2556", result["gaps"][0])
+
+    def test_the_size_counts_not_the_folder(self):
+        self.assertEqual("pass", self.gaps([image(1179, 2556, "iphone")])["state"])
+        self.assertEqual("pass", self.gaps([image(2556, 1179, "ipad")])["state"])
+        # A medium-named folder holding only the large size does not meet the requirement.
+        self.assertEqual("blocked", self.gaps([image(1290, 2796, "iphone-medium")])["state"])
+
+    def test_each_language_with_iphone_images_and_the_default_language_need_the_medium_size(self):
+        result = self.gaps([image(1179, 2556, locale="ja"), image(1290, 2796, locale="en-US")])
+        self.assertEqual(["en-US："], [gap[:6] for gap in result["gaps"]])
+        # The default language is required even with no iPhone image of its own.
+        result = self.gaps([image(1179, 2556, locale="en-US")], "phone")
+        self.assertEqual(["ja："], [gap[:3] for gap in result["gaps"]])
+
+    def test_each_answer(self):
+        self.assertEqual("blocked", self.gaps([image(2064, 2752, "ipad")], "phone")["state"])
+        tablet = self.gaps([image(2064, 2752, "ipad")], "tablet")
+        self.assertEqual(("pass", []), (tablet["state"], tablet["warnings"]))
+        self.assertEqual("blocked", self.gaps([image(1179, 2556)], "tablet")["state"])
+        both = self.gaps([image(1179, 2556), image(2048, 2732, "ipad")], "both")
+        self.assertEqual("pass", both["state"])
+        missing = self.gaps([image(1179, 2556), image(1668, 2420, "ipad")], "both")
+        self.assertEqual("blocked", missing["state"])
+        self.assertIn("iPad", missing["gaps"][0])
+        for devices in (None, "", "pending"):
+            unanswered = self.gaps([], devices)
+            self.assertEqual(("unverified", []), (unanswered["state"], unanswered["gaps"]), devices)
+            self.assertEqual("pass", self.gaps([image(1179, 2556)], devices)["state"], devices)
+
+    def test_an_answer_that_disagrees_with_the_images_is_a_warning(self):
+        result = self.gaps([image(1179, 2556), image(2064, 2752, "ipad")], "phone")
+        self.assertEqual(("pass", []), (result["state"], result["gaps"]))
+        self.assertEqual(1, len(result["warnings"]))
+        self.assertIn("iPadの画像があります", result["warnings"][0])
+        # iPhone images under an iPad-only answer still need the medium size, and the mismatch is named.
+        result = self.gaps([image(1290, 2796), image(2064, 2752, "ipad")], "tablet")
+        self.assertEqual("blocked", result["state"])
+        self.assertTrue(result["warnings"])
+
+    def test_unreadable_or_stale_data_never_blocks(self):
+        classes, _ = size_classes()
+        for problem_classes, problem in (([], None), ([], "読めません")):
+            result = self.gaps([image(1290, 2796)], "both", classes=problem_classes, problem=problem)
+            self.assertEqual(("unverified", []), (result["state"], result["gaps"]))
+            self.assertTrue(result["unverified"])
+        stale = [{**item, "stale": True} for item in classes]
+        result = self.gaps([image(1290, 2796)], "both", classes=stale)
+        self.assertEqual(("unverified", []), (result["state"], result["gaps"]))
+        self.assertTrue(any("再確認" in note for note in result["unverified"]))
+        without = [item for item in classes if item["id"] != "APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM"]
+        self.assertEqual("unverified", self.gaps([image(1290, 2796)], "phone", classes=without)["state"])
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "sizes.json"
+            path.write_text("{", encoding="utf-8")
+            broken, problem = size_classes(date(2026, 12, 9), path)
+        self.assertEqual("unverified", self.gaps([image(1290, 2796)], "phone", classes=broken, problem=problem)["state"])
 
 
 class DataStateTests(unittest.TestCase):

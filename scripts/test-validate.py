@@ -358,5 +358,64 @@ class TestLookupFacts(unittest.TestCase):
         self.assertIn("Re-read", out)
 
 
+def run_locales(data):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "locales.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        env = dict(os.environ, STORE_LOCALES_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+def locales_data(apple=None, google=None, pairs=None):
+    def store(codes, read=day(-1)):
+        return {"source_url": "https://example.org/locales", "verified_on": read, "source_note": "Fixture",
+                "locales": [{"name": code, "code": code} for code in codes]}
+    return {"version": "0", "stores": {"apple": apple or store(["ja", "en-US"]), "google": google or store(["ja-JP", "en-US"])},
+            "pairs": [{"apple": "ja", "google": "ja-JP", "basis": "same_name"}] if pairs is None else pairs}
+
+
+class TestStoreLocales(unittest.TestCase):
+    def test_a_read_list_with_matching_pairs_passes(self):
+        rc, out = run_locales(locales_data())
+        self.assertEqual(rc, 0, out)
+
+    def test_a_pair_must_name_codes_both_lists_have(self):
+        rc, out = run_locales(locales_data(pairs=[{"apple": "ja", "google": "ja", "basis": "same_name"}]))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("google list does not have", out)
+
+    def test_a_code_is_paired_once_and_the_basis_is_named(self):
+        twice = [{"apple": "ja", "google": "ja-JP", "basis": "same_name"}, {"apple": "en-US", "google": "ja-JP", "basis": "same_name"}]
+        rc, out = run_locales(locales_data(pairs=twice))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("a second time", out)
+        rc, out = run_locales(locales_data(pairs=[{"apple": "ja", "google": "ja-JP"}]))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("basis", out)
+
+    def test_each_list_needs_its_source_and_read_day(self):
+        data = locales_data()
+        del data["stores"]["google"]["verified_on"]
+        data["stores"]["apple"]["source_url"] = "http://example.org"
+        rc, out = run_locales(data)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("'google' needs verified_on", out)
+        self.assertIn("'apple' has a source_url", out)
+
+    def test_an_old_read_warns_and_a_repeated_code_fails(self):
+        data = locales_data()
+        data["stores"]["apple"]["verified_on"] = day(-400)
+        rc, out = run_locales(data)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+        data["stores"]["google"]["locales"].append({"name": "Japanese", "code": "JA-jp"})
+        rc, out = run_locales(data)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("twice", out)
+
+
 if __name__ == "__main__":
     unittest.main()

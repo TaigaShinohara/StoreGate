@@ -230,6 +230,7 @@ def main():
     validate_distribution_regions()
     validate_id_rules()
     validate_screenshot_sizes()
+    validate_store_locales()
     validate_app_preview_specs()
     validate_lookup_facts()
     validate_update_checks()
@@ -504,6 +505,69 @@ def validate_screenshot_sizes():
                 warnings.append(f"screenshot size '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+STORE_LOCALES = os.environ.get("STORE_LOCALES_FILE", os.path.join(ROOT, "data", "store-locales.json"))
+LOCALE_CODE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?\Z")
+
+
+def validate_store_locales():
+    """Each store's language list names the operator's page and the day it was read, and every pair joins a code that
+    one store lists to a code the other lists, each code at most once."""
+    try:
+        with open(STORE_LOCALES, encoding="utf-8") as f:
+            data = json.load(f)
+        stores, pairs = data["stores"], data["pairs"]
+    except Exception as e:
+        errors.append(f"Failed to parse store-locales.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    codes = {}
+    for store in ("apple", "google"):
+        d = stores.get(store) if isinstance(stores, dict) else None
+        if not isinstance(d, dict):
+            errors.append(f"store locales are missing the store '{store}'")
+            continue
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"store locales '{store}' has a source_url that is not an https address")
+        if not str(d.get("source_note") or "").strip():
+            errors.append(f"store locales '{store}' needs a source_note saying what was read")
+        day = parse_day(d.get("verified_on"))
+        if not day:
+            errors.append(f"store locales '{store}' needs verified_on as YYYY-MM-DD")
+        elif day > today:
+            errors.append(f"store locales '{store}' has verified_on {day} in the future")
+        elif (today - day).days > SOURCE_STALE_DAYS:
+            warnings.append(f"store locales '{store}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+        items = d.get("locales")
+        if not isinstance(items, list) or not items:
+            errors.append(f"store locales '{store}' needs a list of locales")
+            continue
+        seen = set()
+        for item in items:
+            code = item.get("code") if isinstance(item, dict) else None
+            if not isinstance(code, str) or not LOCALE_CODE.match(code) or not str(item.get("name") or "").strip():
+                errors.append(f"store locales '{store}' has an entry without a name and a language code: {item!r}")
+            elif code.lower() in seen:
+                errors.append(f"store locales '{store}' lists the code {code} twice")
+            else:
+                seen.add(code.lower())
+        codes[store] = {item.get("code") for item in items if isinstance(item, dict)}
+    if not isinstance(pairs, list):
+        errors.append("store locales need a list of pairs")
+        return
+    used = {"apple": set(), "google": set()}
+    for pair in pairs:
+        if not isinstance(pair, dict) or pair.get("basis") not in ("same_name", "name_alias"):
+            errors.append(f"store locale pair {pair!r} needs a basis of same_name or name_alias")
+            continue
+        for store in ("apple", "google"):
+            code = pair.get(store)
+            if store in codes and code not in codes[store]:
+                errors.append(f"store locale pair {pair!r} names {code}, which the {store} list does not have")
+            elif code in used[store]:
+                errors.append(f"store locale pair {pair!r} uses the {store} code {code} a second time")
+            used[store].add(code)
+
+
 LOOKUP_FACTS = os.environ.get("LOOKUP_FACTS_FILE", os.path.join(ROOT, "data", "store-lookup-facts.json"))
 
 
@@ -710,7 +774,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-app-preview-specs.json", "store-lookup-facts.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-app-preview-specs.json", "store-lookup-facts.json", "store-locales.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
