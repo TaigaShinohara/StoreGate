@@ -87,6 +87,29 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("schemaVersion 12", rows["source.data_migration"]["note"])
         self.assertEqual("open", rows["source.data_migration"]["state"])
 
+    def test_the_required_iphone_size_is_judged_from_the_pixel_size(self):
+        report = self.adopt()
+
+        def state(*images):
+            with database(self.folder) as db:
+                release = fetch(db, "releases", report["id"])
+                profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
+                rows, _ = updating.evaluate(db, self.repo, profile["targets"]["ios"], release, {}, images)
+            return next(row for row in rows if row["id"] == "store.screenshot_sizes")
+
+        def shot(width, height, slot="iphone"):
+            return {"locale": "ja", "slot": slot, "order": 1, "width": width, "height": height}
+
+        # As before: no pack leaves the item open, and a pack with only the large iPhone size needs a change.
+        self.assertEqual("open", state()["state"])
+        large = state(shot(1290, 2796))
+        self.assertEqual("needs_change", large["state"])
+        self.assertIn("medium", large["note"])
+        self.assertEqual("open", state(shot(1290, 2796), shot(1179, 2556, "iphone-medium"))["state"])
+        # The size decides, not the folder: a medium image in the large folder counts, a large one named medium does not.
+        self.assertEqual("open", state(shot(1179, 2556))["state"])
+        self.assertEqual("needs_change", state(shot(1290, 2796, "iphone-medium"))["state"])
+
     def test_without_the_published_ref_the_diff_stays_open(self):
         report = self.adopt(published_ref=None)
         self.assertEqual("open", self.rows(report)["source.permission_diff"]["state"])

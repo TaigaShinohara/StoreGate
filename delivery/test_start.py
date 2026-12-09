@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import start as guide
 from assets import inspect_images
-from intake import checklist
+from intake import checklist, identity
 from storegate import apple_answers, database, execute, fetch, save_config, snapshot
 
 ROUNDS_BY_KEY = __import__("start").FIELDS
@@ -104,6 +104,26 @@ class StartTests(unittest.TestCase):
         profile = json.loads((folder / "profile.json").read_text())
         self.assertEqual(("simpletimer", "かんたんタイマー"), (profile["id"], profile["name"]))
         self.assertEqual("registered", self.start(register=True)["state"])
+
+    def test_listing_languages_take_either_stores_code_and_each_store_gets_its_own(self):
+        self.start({"platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
+        with self.assertRaises(ValueError) as refused:
+            self.start({"locales": "es-MX"})
+        self.assertIn("Google Playの掲載言語の一覧にありません", str(refused.exception))
+        with self.assertRaises(ValueError) as refused:
+            self.start({"locales": "es-419"})
+        self.assertIn("App Storeの掲載言語の一覧にありません", str(refused.exception))
+        with self.assertRaises(ValueError) as refused:
+            self.start({"locales": "ja,xx-YY"})
+        self.assertIn("どちらの掲載言語の一覧にもありません", str(refused.exception))
+        report = self.answer_all(locales="zh-CN, iw-IL, ja-jp, en", default_language="ja")
+        rows = {row["key"]: row for row in report["confirmation"]}
+        self.assertEqual("App Store ja、zh-Hans、he、en-US / Google Play ja-JP、zh-CN、iw-IL、en-US", rows["locales"]["value"])
+
+    def test_a_language_only_one_store_lists_is_kept_when_only_that_store_is_chosen(self):
+        self.start({"platforms": "ios", "app_source": "new", "name": "Simple Timer"})
+        self.start({"locales": "ja, es-MX"})
+        self.assertEqual(["ja", "es-MX"], guide.locales_of({"locales": "ja,es-MX", "default_language": "ja"}, "ios"))
 
     def test_each_store_can_have_its_own_id_and_the_sku_is_asked_for_apple(self):
         self.start({"platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
@@ -404,17 +424,12 @@ class StartTests(unittest.TestCase):
         self.assertIn("image-manifest.json", checks["screenshots"]["message"])
         self.assertNotIn("size_classes", checks["screenshots"])
 
-    def test_the_screenshots_check_reports_which_apple_size_each_image_is_without_changing_its_result(self):
-        self.answer_all()
-        folder = Path(self.start(finish=True)["folder"])
-        self.start(register=True)
-
+    def write_apple_pack(self, folder, shots):
         def chunk(kind, data):
             return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
         entries = []
-        for name, width, height in (("iphone/shot-01.png", 1290, 2796), ("iphone/shot-02.png", 1080, 1920),
-                                    ("ipad/shot-01.png", 2048, 2732)):
+        for name, width, height in shots:
             data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
                     + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff" * width * 3) * height)) + chunk(b"IEND", b""))
             path = folder / "pack/02_images/screenshots/apple" / name
@@ -425,23 +440,60 @@ class StartTests(unittest.TestCase):
         manifest = folder / "pack/07_submission/image-manifest.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(json.dumps({"images": entries}))
+
+    def screenshots_check(self, answers=None):
         with database(self.folder) as db:
             release = json.loads(db.execute("SELECT data FROM releases WHERE id = ?",
                                             ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
             profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
             target = profile["targets"]["ios"]
+            if answers:
+                release["intake"] = {"identity": identity(target), "answers": answers, "submitted": answers}
             images, problems = inspect_images(release["pack"], "ios", target["locales"], target["locales"][0],
                                               target.get("slots", {}))
             with patch("storegate.git_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
+        return images, problems, check
+
+    def test_the_screenshots_check_reports_which_apple_size_each_image_is_without_changing_its_result(self):
+        self.answer_all()
+        folder = Path(self.start(finish=True)["folder"])
+        self.start(register=True)
+        self.write_apple_pack(folder, (("iphone/shot-01.png", 1290, 2796), ("iphone/shot-02.png", 1080, 1920),
+                                       ("ipad/shot-01.png", 2048, 2732)))
+        images, problems, check = self.screenshots_check()
         self.assertEqual(3, len(images))
-        self.assertEqual("blocked" if problems else "pass", check["state"])
-        self.assertEqual("\n".join(problems) if problems else "3 枚の掲載画像を照合しました。", check["message"])
+        # The size report changes nothing; only the required sizes (no Dynamic Island medium image) add a problem.
+        gaps = check["required_sizes"]["gaps"]
+        self.assertEqual(1, len(gaps))
+        self.assertIn("medium", gaps[0])
+        self.assertEqual("blocked", check["state"])
+        self.assertEqual("\n".join(problems + gaps), check["message"])
         rows = {(row["slot"], row["width"]): row for row in check["size_classes"]}
         self.assertEqual("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE", rows["iphone", 1290]["class"])
         self.assertEqual("rejected", rows["iphone", 1080]["state"])
         self.assertEqual(("APPLE-SHOT-IPAD-13", ["APPLE-SHOT-IPAD-129"]),
                          (rows["ipad", 2048]["class"], rows["ipad", 2048]["also"]))
+
+    def test_the_required_apple_sizes_are_judged_from_the_pixel_size_of_each_image(self):
+        self.answer_all()
+        folder = Path(self.start(finish=True)["folder"])
+        self.start(register=True)
+        # A medium iPhone image in the large iPhone folder still counts: the folder name is not what is judged.
+        self.write_apple_pack(folder, (("iphone/shot-01.png", 1179, 2556),))
+        _, problems, check = self.screenshots_check()
+        self.assertEqual(([], "pass", "pass"), (problems, check["state"], check["required_sizes"]["state"]))
+        self.assertEqual("1 枚の掲載画像を照合しました。", check["message"])
+        # Answered iPhone and iPad: the 13-inch iPad size is now missing and blocks.
+        _, _, check = self.screenshots_check({"supported_devices": "both"})
+        self.assertEqual("blocked", check["state"])
+        self.assertIn('iPad 13" display', check["message"])
+        # Answered iPhone only, with an iPad image: a warning, not a block.
+        self.write_apple_pack(folder, (("iphone/shot-01.png", 1179, 2556), ("ipad/shot-01.png", 2064, 2752)))
+        _, _, check = self.screenshots_check({"supported_devices": "phone"})
+        self.assertEqual("pass", check["state"])
+        self.assertTrue(check["required_sizes"]["warnings"])
+        self.assertIn("iPadの画像があります", check["message"])
 
     def test_declarations_asked_in_start_reach_the_release_checklist_and_the_apple_answers(self):
         report = self.answer_all(ugc="pending")

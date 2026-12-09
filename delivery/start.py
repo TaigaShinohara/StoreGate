@@ -18,6 +18,7 @@ import listing_copy
 import regions
 import pages
 import products
+import store_locales
 import testers
 from preflight import tool_checks
 from suggest import suggestions
@@ -34,9 +35,9 @@ SAME = "same"
 CATEGORY = re.compile(r"[A-Z][A-Z0-9_]{1,63}\Z")
 SKU = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 LOCALE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?\Z")
-# The code each store uses for the two languages offered as a default. Play's codes were read from Play Console Help
-# (answer/9844778) on 2026-12-07; Apple's are the ones the App Store Connect API takes. Any other code is passed as typed.
-STORE_LOCALE = {"android": {"ja": "ja-JP", "en-US": "en-US"}, "apple": {"ja": "ja", "en-US": "en-US"}}
+# The two languages offered as the default language. Each store's code for them, and for every other listing
+# language, comes from data/store-locales.json.
+DEFAULT_LANGUAGES = ("ja", "en-US")
 APPLE_INFO = "https://developer.apple.com/help/app-store-connect/reference/app-information/app-information"
 PLAY_LANGUAGES = "https://support.google.com/googleplay/android-developer/answer/9844778"
 FREE_PAID = ("Google Playは、一度でも無料で提供したアプリを有料に変更できません（有料から無料へは変更できます）。"
@@ -213,10 +214,32 @@ def locales_of(values, platform):
     answer = values.get("locales", PENDING)
     chosen = [] if answer == PENDING else answer.split(",")
     default = values.get("default_language", PENDING)
-    if default in STORE_LOCALE["apple"]:
+    if default in DEFAULT_LANGUAGES:
         chosen = [default, *[code for code in chosen if code != default]]
-    codes = STORE_LOCALE[family(platform)]
-    return [codes.get(code, code) for code in chosen] or [codes[DEFAULT_LOCALES[0]]]
+    data = store_locales.table()
+    if data is None:
+        return chosen or list(DEFAULT_LOCALES[:1])
+    return [store_locales.code_for(code, family(platform), data) or code for code in chosen or DEFAULT_LOCALES[:1]]
+
+
+def listing_locales(chosen, values):
+    """The typed listing languages in the form they are kept in, refusing one a chosen store does not list."""
+    data = store_locales.table()
+    if data is None:
+        raise ValueError("言語の一覧（data/store-locales.json）を読み込めません。StoreGateのファイルが揃っているか確認してください。")
+    kept = []
+    for code in chosen:
+        found = store_locales.canonical(code, data)
+        if found is None:
+            raise ValueError(f"{code} は、App StoreとGoogle Playのどちらの掲載言語の一覧にもありません。"
+                             "コードの綴りを確認してください（例　ja、en-US、fr-FR）。")
+        for platform in dict.fromkeys(family(p) for p in platforms_of(values)):
+            if store_locales.code_for(found, platform, data) is None:
+                store = store_locales.STORES[store_locales.store_of(platform)]
+                raise ValueError(f"{code} は、{store}の掲載言語の一覧にありません（同じ言語として扱うコードもありません）。"
+                                 f"{store}に出す場合は、一覧にある言語を選んでください。")
+        kept.append(found)
+    return list(dict.fromkeys(kept))
 
 
 def clean(key, value, values=None):
@@ -280,11 +303,9 @@ def clean(key, value, values=None):
             raise ValueError("SKUは英数字で始め、英数字・ハイフン・ピリオド・アンダースコアだけにしてください（100字以内）。")
     elif key == "locales":
         chosen = list(dict.fromkeys(part for part in re.split(r"[\s,、]+", value) if part))
-        fixed = {code.lower(): code for code in STORE_LOCALE["apple"]} | {"ja-jp": "ja", "en": "en-US"}
-        chosen = list(dict.fromkeys(fixed.get(code.lower(), code) for code in chosen))
         if not chosen or len(chosen) > 20 or any(not LOCALE.match(code) for code in chosen):
             raise ValueError("掲載する言語は ja,en-US のように、言語コードをカンマ区切りで入力してください。")
-        value = ",".join(chosen)
+        value = ",".join(listing_locales(chosen, values))
     elif key == "version":
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", value):
             raise ValueError("版は 1.0.0 のような数字とドットで入力してください。")
@@ -381,10 +402,10 @@ def confirmation(values):
          + ("Google Playで作成後に変更できるかは未確認です。変更できない前提で選びます。" if play else ""),
          "source_url": APPLE_INFO if apple and not play else PLAY_CREATE},
         {"key": "locales", "title": "掲載する言語",
-         "value": "未定" if values.get("locales", PENDING) == PENDING and values.get("default_language", PENDING) not in STORE_LOCALE["apple"]
+         "value": "未定" if values.get("locales", PENDING) == PENDING and values.get("default_language", PENDING) not in DEFAULT_LANGUAGES
          else " / ".join(f"{name} {'、'.join(locales_of(values, platform))}" for name, platform in
                          (("App Store", "ios"), ("Google Play", "android")) if (apple if platform == "ios" else play)),
-         "change": "changeable", "note": "言語は後から足せます。Google Playの日本語のコードは ja-JP です（公式）。",
+         "change": "changeable", "note": "言語は後から足せます。コードは各ストアの公式の一覧に合わせて書き換えます（例　日本語は App Store が ja、Google Play が ja-JP）。",
          "source_url": PLAY_LANGUAGES if play else APPLE_INFO},
     ]
     if play:

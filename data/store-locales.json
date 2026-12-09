@@ -1,0 +1,809 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-09",
+  "description": "The listing languages each store accepts and the code each one uses, read from the store operator's own page. StoreGate takes a language a person types in either store's code, writes each store's own code into that store's target, and refuses a language a chosen store does not list. The pairs say which Apple code and which Google code StoreGate treats as the same language: neither store states this, so a pair is StoreGate's reading of the two pages, made only where the language names match (same_name) or differ only in wording (name_alias: Bengali and Bangla, which share bn-BD; English (U.K.) and English (United Kingdom); English (U.S.) and English (United States); French and French (France)). A language listed by one store with no pair, such as Spanish (Mexico) on Apple or Spanish (Latin America) on Google, is not matched to anything.",
+  "stores": {
+    "apple": {
+      "title": "App Store Connect",
+      "source_url": "https://developer.apple.com/documentation/appstoreconnectapi/managing-metadata-in-your-app-by-using-locale-shortcodes",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Apple Developer Documentation (App Store Connect API, Managing metadata in your app by using locale shortcodes), the store operator's own page, which gives the 50 language names and the locale shortcodes the API takes. The App Store Connect Help page App Store localizations (https://developer.apple.com/help/app-store-connect/reference/app-information/app-store-localizations), read the same day, lists the same 50 languages without codes and calls bn-BD Bangla and sl-SI Slovenia. Primary for Apple's own rules only.",
+      "locales": [
+        {
+          "name": "Arabic",
+          "code": "ar-SA"
+        },
+        {
+          "name": "Bengali",
+          "code": "bn-BD"
+        },
+        {
+          "name": "Catalan",
+          "code": "ca"
+        },
+        {
+          "name": "Chinese (Simplified)",
+          "code": "zh-Hans"
+        },
+        {
+          "name": "Chinese (Traditional)",
+          "code": "zh-Hant"
+        },
+        {
+          "name": "Croatian",
+          "code": "hr"
+        },
+        {
+          "name": "Czech",
+          "code": "cs"
+        },
+        {
+          "name": "Danish",
+          "code": "da"
+        },
+        {
+          "name": "Dutch",
+          "code": "nl-NL"
+        },
+        {
+          "name": "English (Australia)",
+          "code": "en-AU"
+        },
+        {
+          "name": "English (Canada)",
+          "code": "en-CA"
+        },
+        {
+          "name": "English (U.K.)",
+          "code": "en-GB"
+        },
+        {
+          "name": "English (U.S.)",
+          "code": "en-US"
+        },
+        {
+          "name": "Finnish",
+          "code": "fi"
+        },
+        {
+          "name": "French",
+          "code": "fr-FR"
+        },
+        {
+          "name": "French (Canada)",
+          "code": "fr-CA"
+        },
+        {
+          "name": "German",
+          "code": "de-DE"
+        },
+        {
+          "name": "Greek",
+          "code": "el"
+        },
+        {
+          "name": "Gujarati",
+          "code": "gu-IN"
+        },
+        {
+          "name": "Hebrew",
+          "code": "he"
+        },
+        {
+          "name": "Hindi",
+          "code": "hi"
+        },
+        {
+          "name": "Hungarian",
+          "code": "hu"
+        },
+        {
+          "name": "Indonesian",
+          "code": "id"
+        },
+        {
+          "name": "Italian",
+          "code": "it"
+        },
+        {
+          "name": "Japanese",
+          "code": "ja"
+        },
+        {
+          "name": "Kannada",
+          "code": "kn-IN"
+        },
+        {
+          "name": "Korean",
+          "code": "ko"
+        },
+        {
+          "name": "Malay",
+          "code": "ms"
+        },
+        {
+          "name": "Malayalam",
+          "code": "ml-IN"
+        },
+        {
+          "name": "Marathi",
+          "code": "mr-IN"
+        },
+        {
+          "name": "Norwegian",
+          "code": "no"
+        },
+        {
+          "name": "Oriya",
+          "code": "or-IN"
+        },
+        {
+          "name": "Polish",
+          "code": "pl"
+        },
+        {
+          "name": "Portuguese (Brazil)",
+          "code": "pt-BR"
+        },
+        {
+          "name": "Portuguese (Portugal)",
+          "code": "pt-PT"
+        },
+        {
+          "name": "Punjabi",
+          "code": "pa-IN"
+        },
+        {
+          "name": "Romanian",
+          "code": "ro"
+        },
+        {
+          "name": "Russian",
+          "code": "ru"
+        },
+        {
+          "name": "Slovak",
+          "code": "sk"
+        },
+        {
+          "name": "Slovenian",
+          "code": "sl-SI"
+        },
+        {
+          "name": "Spanish (Mexico)",
+          "code": "es-MX"
+        },
+        {
+          "name": "Spanish (Spain)",
+          "code": "es-ES"
+        },
+        {
+          "name": "Swedish",
+          "code": "sv"
+        },
+        {
+          "name": "Tamil",
+          "code": "ta-IN"
+        },
+        {
+          "name": "Telugu",
+          "code": "te-IN"
+        },
+        {
+          "name": "Thai",
+          "code": "th"
+        },
+        {
+          "name": "Turkish",
+          "code": "tr"
+        },
+        {
+          "name": "Ukrainian",
+          "code": "uk"
+        },
+        {
+          "name": "Urdu",
+          "code": "ur-PK"
+        },
+        {
+          "name": "Vietnamese",
+          "code": "vi"
+        }
+      ]
+    },
+    "google": {
+      "title": "Google Play Console",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9844778?hl=en",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Play Console Help (Translate and localize your app, View list of available languages), the store operator's own page, which gives 86 entries of a language name and a code for the store listing. Three English entries (en-IN, en-SG, en-ZA) and four Persian entries carry the same name there. Primary for Google's own rules only.",
+      "locales": [
+        {
+          "name": "Afrikaans",
+          "code": "af"
+        },
+        {
+          "name": "Albanian",
+          "code": "sq"
+        },
+        {
+          "name": "Amharic",
+          "code": "am"
+        },
+        {
+          "name": "Arabic",
+          "code": "ar"
+        },
+        {
+          "name": "Armenian",
+          "code": "hy-AM"
+        },
+        {
+          "name": "Azerbaijani",
+          "code": "az-AZ"
+        },
+        {
+          "name": "Bangla",
+          "code": "bn-BD"
+        },
+        {
+          "name": "Basque",
+          "code": "eu-ES"
+        },
+        {
+          "name": "Belarusian",
+          "code": "be"
+        },
+        {
+          "name": "Bulgarian",
+          "code": "bg"
+        },
+        {
+          "name": "Burmese",
+          "code": "my-MM"
+        },
+        {
+          "name": "Catalan",
+          "code": "ca"
+        },
+        {
+          "name": "Chinese (Hong Kong)",
+          "code": "zh-HK"
+        },
+        {
+          "name": "Chinese (Simplified)",
+          "code": "zh-CN"
+        },
+        {
+          "name": "Chinese (Traditional)",
+          "code": "zh-TW"
+        },
+        {
+          "name": "Croatian",
+          "code": "hr"
+        },
+        {
+          "name": "Czech",
+          "code": "cs-CZ"
+        },
+        {
+          "name": "Danish",
+          "code": "da-DK"
+        },
+        {
+          "name": "Dutch",
+          "code": "nl-NL"
+        },
+        {
+          "name": "English (Australia)",
+          "code": "en-AU"
+        },
+        {
+          "name": "English (Canada)",
+          "code": "en-CA"
+        },
+        {
+          "name": "English (United States)",
+          "code": "en-US"
+        },
+        {
+          "name": "English (United Kingdom)",
+          "code": "en-GB"
+        },
+        {
+          "name": "English",
+          "code": "en-IN"
+        },
+        {
+          "name": "English",
+          "code": "en-SG"
+        },
+        {
+          "name": "English",
+          "code": "en-ZA"
+        },
+        {
+          "name": "Estonian",
+          "code": "et"
+        },
+        {
+          "name": "Filipino",
+          "code": "fil"
+        },
+        {
+          "name": "Finnish",
+          "code": "fi-FI"
+        },
+        {
+          "name": "French (Canada)",
+          "code": "fr-CA"
+        },
+        {
+          "name": "French (France)",
+          "code": "fr-FR"
+        },
+        {
+          "name": "Galician",
+          "code": "gl-ES"
+        },
+        {
+          "name": "Georgian",
+          "code": "ka-GE"
+        },
+        {
+          "name": "German",
+          "code": "de-DE"
+        },
+        {
+          "name": "Greek",
+          "code": "el-GR"
+        },
+        {
+          "name": "Gujarati",
+          "code": "gu"
+        },
+        {
+          "name": "Hebrew",
+          "code": "iw-IL"
+        },
+        {
+          "name": "Hindi",
+          "code": "hi-IN"
+        },
+        {
+          "name": "Hungarian",
+          "code": "hu-HU"
+        },
+        {
+          "name": "Icelandic",
+          "code": "is-IS"
+        },
+        {
+          "name": "Indonesian",
+          "code": "id"
+        },
+        {
+          "name": "Italian",
+          "code": "it-IT"
+        },
+        {
+          "name": "Japanese",
+          "code": "ja-JP"
+        },
+        {
+          "name": "Kannada",
+          "code": "kn-IN"
+        },
+        {
+          "name": "Kazakh",
+          "code": "kk"
+        },
+        {
+          "name": "Khmer",
+          "code": "km-KH"
+        },
+        {
+          "name": "Korean",
+          "code": "ko-KR"
+        },
+        {
+          "name": "Kyrgyz",
+          "code": "ky-KG"
+        },
+        {
+          "name": "Lao",
+          "code": "lo-LA"
+        },
+        {
+          "name": "Latvian",
+          "code": "lv"
+        },
+        {
+          "name": "Lithuanian",
+          "code": "lt"
+        },
+        {
+          "name": "Macedonian",
+          "code": "mk-MK"
+        },
+        {
+          "name": "Malay (Malaysia)",
+          "code": "ms-MY"
+        },
+        {
+          "name": "Malay",
+          "code": "ms"
+        },
+        {
+          "name": "Malayalam",
+          "code": "ml-IN"
+        },
+        {
+          "name": "Marathi",
+          "code": "mr-IN"
+        },
+        {
+          "name": "Mongolian",
+          "code": "mn-MN"
+        },
+        {
+          "name": "Nepali",
+          "code": "ne-NP"
+        },
+        {
+          "name": "Norwegian",
+          "code": "no-NO"
+        },
+        {
+          "name": "Persian",
+          "code": "fa"
+        },
+        {
+          "name": "Persian",
+          "code": "fa-AE"
+        },
+        {
+          "name": "Persian",
+          "code": "fa-AF"
+        },
+        {
+          "name": "Persian",
+          "code": "fa-IR"
+        },
+        {
+          "name": "Polish",
+          "code": "pl-PL"
+        },
+        {
+          "name": "Portuguese (Brazil)",
+          "code": "pt-BR"
+        },
+        {
+          "name": "Portuguese (Portugal)",
+          "code": "pt-PT"
+        },
+        {
+          "name": "Punjabi",
+          "code": "pa"
+        },
+        {
+          "name": "Romanian",
+          "code": "ro"
+        },
+        {
+          "name": "Romansh",
+          "code": "rm"
+        },
+        {
+          "name": "Russian",
+          "code": "ru-RU"
+        },
+        {
+          "name": "Serbian",
+          "code": "sr"
+        },
+        {
+          "name": "Sinhala",
+          "code": "si-LK"
+        },
+        {
+          "name": "Slovak",
+          "code": "sk"
+        },
+        {
+          "name": "Slovenian",
+          "code": "sl"
+        },
+        {
+          "name": "Spanish (Latin America)",
+          "code": "es-419"
+        },
+        {
+          "name": "Spanish (Spain)",
+          "code": "es-ES"
+        },
+        {
+          "name": "Spanish (United States)",
+          "code": "es-US"
+        },
+        {
+          "name": "Swahili",
+          "code": "sw"
+        },
+        {
+          "name": "Swedish",
+          "code": "sv-SE"
+        },
+        {
+          "name": "Tamil",
+          "code": "ta-IN"
+        },
+        {
+          "name": "Telugu",
+          "code": "te-IN"
+        },
+        {
+          "name": "Thai",
+          "code": "th"
+        },
+        {
+          "name": "Turkish",
+          "code": "tr-TR"
+        },
+        {
+          "name": "Ukrainian",
+          "code": "uk"
+        },
+        {
+          "name": "Urdu",
+          "code": "ur"
+        },
+        {
+          "name": "Vietnamese",
+          "code": "vi"
+        }
+      ]
+    }
+  },
+  "pairs": [
+    {
+      "apple": "ar-SA",
+      "google": "ar",
+      "basis": "same_name"
+    },
+    {
+      "apple": "bn-BD",
+      "google": "bn-BD",
+      "basis": "name_alias"
+    },
+    {
+      "apple": "ca",
+      "google": "ca",
+      "basis": "same_name"
+    },
+    {
+      "apple": "zh-Hans",
+      "google": "zh-CN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "zh-Hant",
+      "google": "zh-TW",
+      "basis": "same_name"
+    },
+    {
+      "apple": "hr",
+      "google": "hr",
+      "basis": "same_name"
+    },
+    {
+      "apple": "cs",
+      "google": "cs-CZ",
+      "basis": "same_name"
+    },
+    {
+      "apple": "da",
+      "google": "da-DK",
+      "basis": "same_name"
+    },
+    {
+      "apple": "nl-NL",
+      "google": "nl-NL",
+      "basis": "same_name"
+    },
+    {
+      "apple": "en-AU",
+      "google": "en-AU",
+      "basis": "same_name"
+    },
+    {
+      "apple": "en-CA",
+      "google": "en-CA",
+      "basis": "same_name"
+    },
+    {
+      "apple": "en-GB",
+      "google": "en-GB",
+      "basis": "name_alias"
+    },
+    {
+      "apple": "en-US",
+      "google": "en-US",
+      "basis": "name_alias"
+    },
+    {
+      "apple": "fi",
+      "google": "fi-FI",
+      "basis": "same_name"
+    },
+    {
+      "apple": "fr-FR",
+      "google": "fr-FR",
+      "basis": "name_alias"
+    },
+    {
+      "apple": "fr-CA",
+      "google": "fr-CA",
+      "basis": "same_name"
+    },
+    {
+      "apple": "de-DE",
+      "google": "de-DE",
+      "basis": "same_name"
+    },
+    {
+      "apple": "el",
+      "google": "el-GR",
+      "basis": "same_name"
+    },
+    {
+      "apple": "gu-IN",
+      "google": "gu",
+      "basis": "same_name"
+    },
+    {
+      "apple": "he",
+      "google": "iw-IL",
+      "basis": "same_name"
+    },
+    {
+      "apple": "hi",
+      "google": "hi-IN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "hu",
+      "google": "hu-HU",
+      "basis": "same_name"
+    },
+    {
+      "apple": "id",
+      "google": "id",
+      "basis": "same_name"
+    },
+    {
+      "apple": "it",
+      "google": "it-IT",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ja",
+      "google": "ja-JP",
+      "basis": "same_name"
+    },
+    {
+      "apple": "kn-IN",
+      "google": "kn-IN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ko",
+      "google": "ko-KR",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ms",
+      "google": "ms",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ml-IN",
+      "google": "ml-IN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "mr-IN",
+      "google": "mr-IN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "no",
+      "google": "no-NO",
+      "basis": "same_name"
+    },
+    {
+      "apple": "pl",
+      "google": "pl-PL",
+      "basis": "same_name"
+    },
+    {
+      "apple": "pt-BR",
+      "google": "pt-BR",
+      "basis": "same_name"
+    },
+    {
+      "apple": "pt-PT",
+      "google": "pt-PT",
+      "basis": "same_name"
+    },
+    {
+      "apple": "pa-IN",
+      "google": "pa",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ro",
+      "google": "ro",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ru",
+      "google": "ru-RU",
+      "basis": "same_name"
+    },
+    {
+      "apple": "sk",
+      "google": "sk",
+      "basis": "same_name"
+    },
+    {
+      "apple": "sl-SI",
+      "google": "sl",
+      "basis": "same_name"
+    },
+    {
+      "apple": "es-ES",
+      "google": "es-ES",
+      "basis": "same_name"
+    },
+    {
+      "apple": "sv",
+      "google": "sv-SE",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ta-IN",
+      "google": "ta-IN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "te-IN",
+      "google": "te-IN",
+      "basis": "same_name"
+    },
+    {
+      "apple": "th",
+      "google": "th",
+      "basis": "same_name"
+    },
+    {
+      "apple": "tr",
+      "google": "tr-TR",
+      "basis": "same_name"
+    },
+    {
+      "apple": "uk",
+      "google": "uk",
+      "basis": "same_name"
+    },
+    {
+      "apple": "ur-PK",
+      "google": "ur",
+      "basis": "same_name"
+    },
+    {
+      "apple": "vi",
+      "google": "vi",
+      "basis": "same_name"
+    }
+  ]
+}

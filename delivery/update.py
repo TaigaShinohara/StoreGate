@@ -6,7 +6,8 @@ import subprocess
 from pathlib import Path
 
 from approval import LISTING_FIELDS, public_listing
-from intake import identity
+from intake import identity, prefill
+from screenshot_sizes import required_gaps
 
 CHECKS_FILE = Path(__file__).resolve().parents[1] / "data" / "update-checks.json"
 OUTCOMES = ("ok", "needs_change", "not_applicable", "waiting_person")
@@ -140,10 +141,12 @@ def evaluate(db, repo, target, release, basis, images=()):
         elif auto == "schema_diff" and diff and state not in RESOLVED and (diff["schema_before"] or diff["schema_after"]):
             note = note or ("保存形式の変更を検出しました。変更前: " + ("、".join(diff["schema_before"]) or "なし")
                             + "／変更後: " + ("、".join(diff["schema_after"]) or "なし"))
-        # Medium iPhone screenshots are required; a pack with only the large iPhone size cannot be accepted.
-        slots = {image["slot"] for image in images}
-        if item["id"] == "store.screenshot_sizes" and "iphone" in slots and "iphone-medium" not in slots:
-            state, note = "needs_change", "素材パックにDynamic Island（medium）の掲載画像がありません。"
+        # The required sizes are judged from each image's pixel size, in one place (screenshot_sizes.required_gaps).
+        if item["id"] == "store.screenshot_sizes" and images:
+            required = required_gaps(images, default_locale=target["locales"][0],
+                                     supported_devices=prefill(release, target)[0].get("supported_devices"))
+            if required["gaps"]:
+                state, note = "needs_change", "".join(required["gaps"])
         rows.append({**{key: item[key] for key in ("id", "who", "title", "how")},
                      **({"person": item["person"]} if item.get("person") else {}),
                      **({"source_url": item["source_url"]} if item.get("source_url") else {}),
