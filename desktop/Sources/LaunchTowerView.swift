@@ -83,7 +83,7 @@ struct LaunchTowerView: View {
                     Text(flight.reason).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(flight.state == "launched" ? [] : flight.systems) { system in
+                ForEach(flight.state == "launched" ? [] : flight.systems.filter { $0.statusLabel != "対象外" }) { system in
                     HStack(spacing: 6) {
                         Image(systemName: system.symbol)
                             .foregroundStyle(system.status == "blocked" ? Color.orange : Color.secondary)
@@ -93,6 +93,12 @@ struct LaunchTowerView: View {
                         Text(system.statusLabel).foregroundStyle(.secondary)
                     }
                     .font(.callout)
+                }
+                let skipped = flight.systems.filter { $0.statusLabel == "対象外" }.map(\.title)
+                if flight.state != "launched" && !skipped.isEmpty {
+                    Text("対象外：" + skipped.joined(separator: "、"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if flight.state == "launched" && !reduceMotion {
                     Button("打ち上げをもう一度見る") { Task { await liftOff() } }

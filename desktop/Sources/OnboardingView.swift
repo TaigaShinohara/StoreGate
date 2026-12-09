@@ -65,6 +65,8 @@ struct OnboardingView: View {
                 .foregroundStyle(.primary)
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(store.state.index == 0 || store.problem != nil)
+                .opacity(store.state.index == 0 ? 0 : 1)
+                .accessibilityHidden(store.state.index == 0)
             Spacer()
             HStack(spacing: 8) {
                 ForEach(Array(store.state.pages.enumerated()), id: \.element) { index, _ in

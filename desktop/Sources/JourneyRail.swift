@@ -173,7 +173,10 @@ struct JourneyRail: View {
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(stage.title).fontWeight(here ? .semibold : .regular)
-                Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.orange : Color.secondary)
+                // まだ先の段階は点線の輪で分かる。同じ言葉を段階の数だけ並べない。
+                if journey.place(stage) != "これから" {
+                    Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.orange : Color.secondary)
+                }
             }
             Spacer(minLength: 0)
         }
