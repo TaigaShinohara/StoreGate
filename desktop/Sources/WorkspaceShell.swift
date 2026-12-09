@@ -324,7 +324,7 @@ private struct DeliveryProjectEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(editing == nil ? "配信案件を作成" : "案件の基本情報を編集")
-                .font(.title2.weight(.semibold))
+                .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {

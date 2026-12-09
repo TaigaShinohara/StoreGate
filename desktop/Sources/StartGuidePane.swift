@@ -125,7 +125,7 @@ struct StartGuidePane: View {
             }
         }
         .padding(22)
-        .frame(width: 660, height: 640)
+        .frame(width: 660, height: 540)
         .task { run([]) }
     }
 

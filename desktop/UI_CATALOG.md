@@ -15,5 +15,6 @@
 | `WorkNotice` | 問題と復旧の知らせ | 通常の説明 | 見落とさせない |
 | `DisclosureGroup` | 配信案件の詳細、残りの作業、未確認の項目 | 必須の入力 | 必要な人だけ開く |
 | `Color.storeGate` / `Color.storeGateFill` / `StoreGateCheckbox` | 緑の文字・記号／白文字を乗せる塗り／チェックの塗り | 副操作の強調 | 明暗どちらでも読める緑にする |
+| `FittingRow` / `SquareIconLabel` | 幅で縦横が変わるボタンの並び／記号だけのボタン | 主操作1つだけの行 | 文字を切らず、押し損ねない |
 | `.borderedProminent` | 画面やシートの主操作1つ | 2つ目以降の操作 | 次の一手を迷わせない |
 | シート | 記録・確認の入力 | 常時見る情報 | 対象と操作に集中させる |

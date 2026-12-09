@@ -80,7 +80,7 @@ struct StoreIdsPane: View {
             }
         }
         .padding(22)
-        .frame(width: 660, height: 620)
+        .frame(width: 660, height: 540)
         .task { run([]) }
     }
 
