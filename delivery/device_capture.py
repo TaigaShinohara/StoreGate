@@ -587,7 +587,8 @@ def language_notes(plan, shipped, state, files):
         else:
             notes.append("アプリを元の言語で再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
         if items[0]["locale"] is None:
-            notes.append("地域（--locale）を渡していないため、日付や数値の形式はシミュレータの設定のままです。")
+            notes.append("地域（--locale）を渡していないため、地域の書式（短い日付の並び、数値の区切り、通貨など）はシミュレータの設定のままです。"
+                         "曜日や月の名前など、文字で書く部分は言語に従って変わることがあります。")
     else:
         names = "、".join(f"「{item['language']}」" for item in items)
         notes.append(f"アプリを{names}の順に、1つずつ再起動して撮りました。撮れたのは各言語での再起動直後の画面で、"
@@ -599,7 +600,8 @@ def language_notes(plan, shipped, state, files):
         bare = [item["language"] for item in items if item["locale"] is None]
         if bare:
             notes.append("地域（--locale）を渡していない言語があります: " + "、".join(bare)
-                         + "。その言語では、日付や数値の形式はシミュレータの設定のままです。"
+                         + "。その言語では、地域の書式（短い日付の並び、数値の区切り、通貨など）はシミュレータの設定のままです。"
+                         "曜日や月の名前など、文字で書く部分は言語に従って変わることがあります。"
                          "言語ごとに地域を渡すには、--language zh-Hans=zh_CN のように「言語=地域」の形で指定します。")
         by_source = {}
         for item in items:
