@@ -4,6 +4,9 @@ Stage 1 lists the running simulators and takes one PNG. Stage 2 adds --language:
 running already, is restarted in that language, the PNG is taken, and the app is started again without the language.
 Stage 3 lets --language be given more than once: each language is restarted, waited for and shot in turn, into a folder of
 its own under --out, and the app is started again without a language once, at the end.
+Stage 5 adds --open-url: after each restart and its wait, a link the app itself declares (a custom URL scheme in its
+Info.plist) is opened with `simctl openurl`, waited for, and only then the picture is taken, so a screen deep in the app can
+be shot in every language. A web link is never opened, and the restart at the end puts the app back on its first screen.
 Nothing here installs, deletes, erases or boots anything. A simulator or an app that is not running is reported and left
 alone, and the app is restarted only when --relaunch is given.
 With --language the simulator's own language and region are also read (`defaults read` of two global settings, never a
@@ -36,8 +39,9 @@ import screenshot_sizes
 
 XCRUN = "/usr/bin/xcrun"
 # The simctl subcommands this module may call, each only in the shapes of `allowed_shape`. None of them boots, installs,
-# erases or deletes anything; `launch` restarts an app that is already running, and only on request.
-ALLOWED = ("list", "io", "status_bar", "spawn", "launch", "get_app_container")
+# erases or deletes anything; `launch` restarts an app that is already running, and only on request, and `openurl` hands the
+# system a link whose scheme the app itself declares, and only on request.
+ALLOWED = ("list", "io", "status_bar", "spawn", "launch", "get_app_container", "openurl")
 # `spawn` runs only two things inside the simulator: `launchctl list`, and `defaults read NSGlobalDomain <key>` for the
 # keys below (the simulator's own language list and region). Nothing is written to the device's settings.
 SYSTEM_KEYS = ("AppleLanguages", "AppleLocale")
@@ -49,6 +53,13 @@ APP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,154}")
 LANGUAGE = re.compile(r"([A-Za-z]{2,3})(?:-([A-Za-z]{4}))?(?:-([A-Za-z]{2}|[0-9]{3}))?")
 LOCALE = re.compile(r"[a-z]{2,3}_[A-Z]{2}")
 REGION_ONLY = re.compile(r"[a-z]{2,3}-[A-Z]{2}")
+# A URL scheme as RFC 3986 section 3.1 writes it (read on 2026-12-09): a letter, then letters, digits, "+", "-" or ".". The
+# 32-character limit is this module's own, not the RFC's.
+URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{0,31}")
+# Schemes that never belong to an app's own screen: a web page, a file, or script. They are refused whoever declares them.
+WEB_SCHEMES = ("http", "https", "file", "ftp", "data", "javascript", "about", "blob")
+OPEN_URL_LIMIT = 2048  # this module's own safety limit, not a store or system value
+OPEN_SHOWN_LIMIT = 200
 PACK_FOLDERS = ("07_submission", "02_images")
 FILE_LIMIT = 64 * 1024 * 1024
 MAX_SHOTS = 99
@@ -56,6 +67,10 @@ MAX_SHOTS = 99
 # load average near 4): 4 seconds gave a blank white picture, 5 and more gave the screen. 8 leaves room above that.
 WAIT_DEFAULT = 8
 WAIT_MAX = 120
+# Seconds between opening the link and the shot, and its upper limit.
+OPEN_WAIT_DEFAULT = 3
+OPEN_WAIT_MAX = 60
+
 # A picture is "nearly one colour" when its most common colour covers this share of it: a launch screen or a white screen shot
 # before the app drew still has the status bar on it, so the picture is never exactly one colour. This is a first value, to be
 # replaced by what real pictures give (docs/DEVICE-CAPTURE.md says what was measured).
@@ -98,6 +113,40 @@ def valid_language_argument(text):
             and canonical_language(text[1:-1]) == text[1:-1])
 
 
+def open_url_problem(value):
+    """Why `value` cannot be opened, in the person's words, or None when its shape is fine. Only the shape is judged: the
+    characters (visible ASCII, no space, control or non-ASCII character), the length, and a scheme in front of a colon with
+    something after it. A letter always comes first, so the text can never be read as an option. Whether the app handles the
+    scheme is checked separately, against the app's own Info.plist."""
+    if not isinstance(value, str) or not value:
+        return "--open-url は、myapp://screen のようなリンクを指定してください。"
+    if len(value) > OPEN_URL_LIMIT:
+        return f"--open-url が長すぎます（{OPEN_URL_LIMIT}文字までです）。"
+    if any(not "!" <= char <= "~" for char in value):
+        return ("--open-url に、空白・改行・制御文字・ASCII以外の文字は使えません。"
+                "日本語などは、自分でパーセントエンコード（%E3%81%82 の形）して書いてください。")
+    scheme, _, rest = value.partition(":")  # without a colon there is nothing after it either
+    if not rest or URL_SCHEME.fullmatch(scheme) is None:
+        return "--open-url は、英字で始まるスキーム、「:」、その続きの順に書いてください（myapp://screen のように）。"
+    if scheme.lower() in WEB_SCHEMES:
+        return (f"--open-url に「{scheme.lower()}」のリンクは使えません。このコマンドが開くのは、アプリ自身が"
+                "Info.plistに宣言した独自のスキームのリンクだけです（Webページやファイルは開きません）。")
+    return None
+
+
+def valid_open_url(value):
+    return open_url_problem(value) is None
+
+
+def public_url(url):
+    """(the link up to its first `?` or `#`, whether something followed). A query or a fragment often carries a token or an
+    address, so it is never put in a result, a note or an error."""
+    cuts = [index for index in (url.find("?"), url.find("#")) if index >= 0]
+    cut = min(cuts) if cuts else len(url)
+    shown = url[:cut]
+    return (shown if len(shown) <= OPEN_SHOWN_LIMIT else shown[:OPEN_SHOWN_LIMIT] + "…"), cut < len(url)
+
+
 def allowed_shape(args):
     """Whether `args` is exactly one of the calls this module makes. Anything else, such as a `--console` or `--stdout`
     flag, a command after `spawn`, or another container, is refused before it reaches the system."""
@@ -111,6 +160,9 @@ def allowed_shape(args):
                 and rest[4] in SYSTEM_KEYS)
     if sub == "get_app_container":
         return len(rest) == 2 and valid_udid(rest[0]) and valid_app_id(rest[1])
+    if sub == "openurl":
+        # `xcrun simctl help openurl` (Xcode 27.2, read on 2026-12-09) gives only "Usage: simctl openurl <device> <URL>".
+        return len(rest) == 2 and valid_udid(rest[0]) and valid_open_url(rest[1])
     if sub == "status_bar":
         return len(rest) >= 2 and valid_udid(rest[0]) and rest[1:] in (["list"], ["clear"], ["override", *TIDY])
     if sub == "io":
@@ -207,6 +259,23 @@ def app_languages(bundle):
                    if entry.name.endswith(".lproj") and entry.name != "Base.lproj" and entry.is_dir()})
 
 
+def read_info_plist(bundle):
+    """The app's Info.plist as a dict, or None when it is missing, a link, too large or unreadable. Read only."""
+    path = Path(bundle) / "Info.plist"
+    try:
+        # A link, a folder, a pipe or a device is not read: opening a pipe would wait for a writer that never comes.
+        if path.is_symlink() or not path.is_file():
+            return None
+        with open(path, "rb") as handle:
+            raw = handle.read(PLIST_LIMIT + 1)
+        if len(raw) > PLIST_LIMIT:
+            return None
+        info = plistlib.loads(raw)
+    except (OSError, ValueError, ExpatError, OverflowError, RecursionError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
 def declared_languages(bundle):
     """The languages the app declares in `CFBundleLocalizations` of its Info.plist, which Apple's page (read on 2026-12-09)
     calls "the localizations handled manually by your app": an app that translates in code, or has only `Base.lproj`, names
@@ -214,19 +283,8 @@ def declared_languages(bundle):
     `-AppleLanguages (en)` although it has no `en.lproj`. Only entries that are a language tag of the accepted shape are taken
     (`pt_BR` is read as `pt-BR`; `Base`, a wildcard and anything else is left out). An Info.plist that is missing, a link, too
     large or unreadable gives no language, and the folders alone decide, as before."""
-    path = Path(bundle) / "Info.plist"
-    try:
-        # A link, a folder, a pipe or a device is not read: opening a pipe would wait for a writer that never comes.
-        if path.is_symlink() or not path.is_file():
-            return []
-        with open(path, "rb") as handle:
-            raw = handle.read(PLIST_LIMIT + 1)
-        if len(raw) > PLIST_LIMIT:
-            return []
-        info = plistlib.loads(raw)
-    except (OSError, ValueError, ExpatError, OverflowError, RecursionError):
-        return []
-    entries = info.get("CFBundleLocalizations") if isinstance(info, dict) else None
+    info = read_info_plist(bundle)
+    entries = info.get("CFBundleLocalizations") if info is not None else None
     if not isinstance(entries, list):
         return []
     found = set()
@@ -235,6 +293,35 @@ def declared_languages(bundle):
         if language is not None:
             found.add(language)
     return sorted(found)
+
+
+def declared_url_schemes(bundle):
+    """The URL schemes the app declares itself, in lowercase: `CFBundleURLSchemes` of each entry of `CFBundleURLTypes` in its
+    Info.plist (Apple's pages, read on 2026-12-09: "A list of URL schemes supported by the app", an array of dictionaries,
+    each with an array of strings). Only a name of the accepted shape is taken. An Info.plist that cannot be read gives none."""
+    info = read_info_plist(bundle)
+    types = info.get("CFBundleURLTypes") if info is not None else None
+    if not isinstance(types, list):
+        return []
+    found = set()
+    for entry in types[:DECLARED_LIMIT]:
+        schemes = entry.get("CFBundleURLSchemes") if isinstance(entry, dict) else None
+        for scheme in schemes[:DECLARED_LIMIT] if isinstance(schemes, list) else []:
+            if isinstance(scheme, str) and URL_SCHEME.fullmatch(scheme) is not None:
+                found.add(scheme.lower())
+    return sorted(found)
+
+
+def check_open_scheme(bundle, scheme):
+    """Refuse a link whose scheme the app does not declare, before anything is changed: the link would open another app, or
+    nothing. The app's own declaration is the only thing checked; another app may declare the same scheme."""
+    declared = declared_url_schemes(bundle)
+    if scheme.lower() in declared:
+        return
+    shown = "、".join(declared[:LANGUAGE_LIST_LIMIT]) + ("…" if len(declared) > LANGUAGE_LIST_LIMIT else "")
+    raise ValueError(f"そのアプリは、リンクのスキーム「{scheme.lower()}」を宣言していないため、リンクを開きませんでした。"
+                     f"アプリが宣言しているスキーム（Info.plistのCFBundleURLTypes）: {shown or 'なし'}。"
+                     "アプリが自分で宣言したスキームのリンクだけを開きます。")
 
 
 def match_language(language, available):
@@ -283,7 +370,7 @@ def check_app_languages(udid, app, languages):
         raise ValueError(f"そのアプリに言語{''.join(f'「{language}」' for language in missing)}が入っていないため、撮りませんでした。"
                          f"アプリが持つ言語（言語フォルダと、Info.plistのCFBundleLocalizationsの宣言）: {shown or 'なし'}。"
                          "別の言語を指定してください。")
-    return {"folders": matched, "declared_only": declared_only, "available": available[:LANGUAGE_LIST_LIMIT]}
+    return {"folders": matched, "declared_only": declared_only, "available": available[:LANGUAGE_LIST_LIMIT], "bundle": bundle}
 
 
 def matched_fields(shipped, language):
@@ -292,6 +379,24 @@ def matched_fields(shipped, language):
     if language in shipped["declared_only"]:
         return {"matched_folder": None, "matched_declaration": shipped["declared_only"][language]}
     return {"matched_folder": shipped["folders"][language]}
+
+
+def check_open_options(open_url, open_wait):
+    """The values of --open-url (once) and --open-wait. None when no link was asked for."""
+    if open_url is None:
+        if open_wait is not None:
+            raise ValueError("--open-wait は、--open-url と一緒に指定してください。")
+        return None
+    links = [open_url] if isinstance(open_url, str) else open_url
+    if not isinstance(links, (list, tuple)) or len(links) != 1:
+        raise ValueError("--open-url は、1回の実行に1つだけ指定できます。別の画面を撮るときは、リンクを変えてもう一度実行してください。")
+    problem = open_url_problem(links[0])
+    if problem is not None:
+        raise ValueError(problem)
+    seconds = OPEN_WAIT_DEFAULT if open_wait is None else open_wait
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= OPEN_WAIT_MAX:
+        raise ValueError(f"--open-wait は、0〜{OPEN_WAIT_MAX}秒の整数で指定してください。")
+    return {"url": links[0], "scheme": links[0].partition(":")[0].lower(), "wait": seconds}
 
 
 def split_language_argument(entry):
@@ -392,12 +497,16 @@ def require_system_match(system):
                            "設定アプリで本体の言語を変えてから実行してください。")
 
 
-def check_language_options(languages, relaunch, locale, wait, app, require_system=False):
+def check_language_options(languages, relaunch, locale, wait, app, require_system=False, open_url=None,
+                           open_wait=None):
     """The values of --language (once or several times, each as `tag` or `tag=locale`), --relaunch, --locale, --wait and
-    --require-system-language, before anything else. None when no language was asked for."""
+    --require-system-language, and of --open-url and --open-wait, before anything else. None when no language was asked for."""
     if languages is None or (isinstance(languages, (list, tuple)) and not languages):
         if relaunch or locale is not None or wait is not None:
             raise ValueError("--relaunch・--locale・--wait は、--language と一緒に指定してください。")
+        if open_url is not None or open_wait is not None:
+            raise ValueError("--open-url・--open-wait は、--language と一緒に指定してください。リンクを開いた画面は、"
+                             "アプリを言語の指定なしで再起動するまで残るため、言語ごとの再起動と組にして使います。")
         if require_system:
             raise ValueError("--require-system-language は、--language と一緒に指定してください。")
         return None
@@ -430,11 +539,12 @@ def check_language_options(languages, relaunch, locale, wait, app, require_syste
     seconds = WAIT_DEFAULT if wait is None else wait
     if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= WAIT_MAX:
         raise ValueError(f"--wait は、0〜{WAIT_MAX}秒の整数で指定してください。")
+    link = check_open_options(open_url, open_wait)
     # `locale_given`: any region was passed by the person, as --locale or as `tag=locale`; `explicit` names which languages.
     return {"app": app, "locale_given": bool(given), "explicit": list(given), "wait": seconds,
             "require_system": bool(require_system),
             "items": [{"language": language, "locale": given[language] if language in given else default_locale(language)}
-                      for language in canonical]}
+                      for language in canonical], **({"open": link} if link is not None else {})}
 
 
 def launch_app(udid, app, language=None, locale=None):
@@ -559,6 +669,26 @@ def restart(udid, plan, item, state):
         raise ValueError("言語を指定して再起動したアプリが、起動した状態になっていません。")
 
 
+def open_link(udid, plan):
+    """Open the link on the simulator, wait, and check that the app is still running. `simctl openurl` hands the link to the
+    system, which gives it to the app that declares the scheme; whether that app came to the front is not read back. The
+    link is never put in a message: its query may hold a token."""
+    link = plan["open"]
+    code, _, _ = simctl(["openurl", udid, link["url"]], 30)
+    if code:
+        raise ValueError("リンクを開けませんでした（simctl openurl が失敗しました）。リンクの形と、アプリがそのスキームを処理できる状態か確認してください。")
+    time.sleep(link["wait"])
+    if not app_running(udid, plan["app"]):
+        raise ValueError("リンクを開いた後、アプリが起動した状態になっていません。リンクがアプリを終了させた可能性があります。")
+
+
+def reach(udid, plan, item, state):
+    """Restart the app in one language and, when a link was asked for, open it: the screen the shot is taken of."""
+    restart(udid, plan, item, state)
+    if plan.get("open") is not None:
+        open_link(udid, plan)
+
+
 def grab(udid, folder):
     """Take one PNG into `folder`: created when missing, and removed again when nothing ends up in it."""
     part = None
@@ -598,7 +728,7 @@ def shoot(udid, folder, tidy, bar, plan=None, state=None):
     if tidy:
         tidy_status_bar(udid, bar)
     if plan is not None:
-        restart(udid, plan, plan["items"][0], state)
+        reach(udid, plan, plan["items"][0], state)
     return grab(udid, folder)
 
 
@@ -612,7 +742,7 @@ def shoot_many(udid, folder, tidy, bar, plan, state, taken):
         folder.mkdir(exist_ok=True)
         for item in plan["items"]:
             try:
-                restart(udid, plan, item, state)
+                reach(udid, plan, item, state)
                 file = grab(udid, folder / item["language"])
             except ValueError as error:
                 raise ValueError(f"言語「{item['language']}」の撮影で止まりました。{error}") from None
@@ -681,8 +811,9 @@ def language_notes(plan, shipped, state, files, system=None):
     """What the person has to know about the language shots: what was restarted, what was put back, what stayed as it was."""
     items = plan["items"]
     notes = []
+    after = "リンクを開いた後の画面" if plan.get("open") is not None else "再起動直後の画面"
     if len(items) == 1:
-        notes.append(f"アプリを「{items[0]['language']}」で再起動してから撮りました。撮れたのは再起動直後の画面で、"
+        notes.append(f"アプリを「{items[0]['language']}」で再起動してから撮りました。撮れたのは{after}で、"
                      "再起動前に開いていた画面には戻りません。")
         if state["restored"]:
             notes.append("撮影後、アプリを言語の指定なしで再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
@@ -693,7 +824,7 @@ def language_notes(plan, shipped, state, files, system=None):
                          "曜日や月の名前など、文字で書く部分は言語に従って変わることがあります。")
     else:
         names = "、".join(f"「{item['language']}」" for item in items)
-        notes.append(f"アプリを{names}の順に、1つずつ再起動して撮りました。撮れたのは各言語での再起動直後の画面で、"
+        notes.append(f"アプリを{names}の順に、1つずつ再起動して撮りました。撮れたのは各言語での{after}で、"
                      "再起動前に開いていた画面には戻りません。画像は、言語ごとのフォルダに入れました。")
         if state["restored"]:
             notes.append("全部撮り終えた後、アプリを言語の指定なしで1回だけ再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
@@ -772,6 +903,21 @@ def system_language_notes(system):
     return notes
 
 
+def open_notes(plan):
+    """What the person has to know about the link that was opened before each shot."""
+    link = plan["open"]
+    shown, has_query = public_url(link["url"])
+    notes = [f"各言語で、再起動して待った後に、リンク「{shown}」を開き、{link['wait']}秒待ってから撮りました。"
+             "リンクでアプリの画面が開いたか、アプリが前面に出ているかは、このコマンドは確認していません。"
+             "撮った画像で、開きたい画面になっているか確かめてください。",
+             "リンクを開くのは、アプリの中で操作を1回行うのと同じです。アプリのデータを変えるリンクは、元に戻せません。",
+             f"確かめたのは、アプリが自分のInfo.plistにスキーム「{link['scheme']}」を宣言していることだけです。"
+             "同じスキームを別のアプリが宣言している場合に、どのアプリが開くかは分かりません。"]
+    if has_query:
+        notes.append("リンクの「?」や「#」以降は、結果にも注記にも出していません。")
+    return notes
+
+
 def identical_languages(files):
     """The languages whose pictures are the same, byte for byte. A language that did not take effect gives such a picture."""
     by_hash = {}
@@ -827,8 +973,13 @@ def content_notes(files, plan):
         share = f"{NEARLY_ONE_COLOR * 100:g}%"
         where = f"次の言語の画像が、ほぼ1色（同じ1色が全体の{share}以上）でした: {'、'.join(blank)}。" if many \
             else f"撮れた画像は、ほぼ1色（同じ1色が全体の{share}以上）でした（{blank[0]}）。"
-        advice = (f"再起動から撮るまでの待ちは{plan['wait']}秒でした。--wait を長くして撮り直すと、画面が出てから撮れることがあります。"
-                  if plan is not None else "撮りたい画面がシミュレータに出ているか確認してください。")
+        if plan is not None and plan.get("open") is not None:
+            advice = (f"リンクを開いてから撮るまでの待ちは{plan['open']['wait']}秒でした。--open-wait を長くして撮り直すと、"
+                      "リンク先の画面が出てから撮れることがあります。")
+        elif plan is not None:
+            advice = f"再起動から撮るまでの待ちは{plan['wait']}秒でした。--wait を長くして撮り直すと、画面が出てから撮れることがあります。"
+        else:
+            advice = "撮りたい画面がシミュレータに出ているか確認してください。"
         notes.append(where + "起動画面や、画面が出る前の画像を撮った可能性があります。画像は消さずに残してあります。"
                      "本当にその色の画面なら、そのままで構いません。" + advice)
     if unchecked:
@@ -838,13 +989,13 @@ def content_notes(files, plan):
 
 
 def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, locale=None, wait=None,
-         require_system_language=False):
+         require_system_language=False, open_url=None, open_wait=None):
     """The whole command for one shot, or for one shot per language. Nothing is changed unless the checks before it pass."""
     if not valid_udid(udid):
         raise ValueError("--device は、`device-capture list` に出た端末ID（UUID）を指定してください。")
     if app is not None and not valid_app_id(app):
         raise ValueError("--app は、バンドルIDの形（英数字・ピリオド・ハイフン・アンダースコア）にしてください。")
-    plan = check_language_options(language, relaunch, locale, wait, app, require_system_language)
+    plan = check_language_options(language, relaunch, locale, wait, app, require_system_language, open_url, open_wait)
     folder = check_out(out, workspace, root)
     languages = [item["language"] for item in plan["items"]] if plan is not None else []
     if len(languages) > 1:
@@ -861,6 +1012,8 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
     shipped = check_app_languages(device["udid"], app, languages) if plan is not None else None
+    if plan is not None and plan.get("open") is not None:
+        check_open_scheme(shipped["bundle"], plan["open"]["scheme"])
     system = system_language(device["udid"], plan) if plan is not None else None
     if system is not None and plan["require_system"]:
         require_system_match(system)
@@ -874,6 +1027,8 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
     identical = identical_languages(files) if len(files) > 1 else []
     if plan is not None:
         notes.extend(language_notes(plan, shipped, state, files, system))
+        if plan.get("open") is not None:
+            notes.extend(open_notes(plan))
     if identical:
         notes.append("言語が違うのに、同じ画像になったものがあります: "
                      + " / ".join("、".join(f"「{language}」" for language in group) for group in identical)
@@ -902,4 +1057,8 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
                                                            if file["content_check"]["state"] == "nearly_one_color"]
         if state.get("restore_command"):
             result["language" if single else "languages"]["restore_command"] = state["restore_command"]
+        if plan.get("open") is not None:
+            shown, has_query = public_url(plan["open"]["url"])
+            result["open_url"] = {"shown": shown, "scheme": plan["open"]["scheme"], "has_query": has_query,
+                                  "wait_seconds": plan["open"]["wait"], "declared_by_app": True, "front_checked": False}
     return result

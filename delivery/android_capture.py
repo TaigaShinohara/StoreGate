@@ -298,10 +298,11 @@ def grab(adb_path, serial, folder):
             folder.rmdir()
 
 
-def refuse_ios_options(clean_status_bar, relaunch, locale, require_system_language=False):
+def refuse_ios_options(clean_status_bar, relaunch, locale, require_system_language=False, open_url=None, open_wait=None):
     """The options of the simulator command that Android does not take. Refused before anything is called."""
     given = [name for name, value in (("--clean-status-bar", clean_status_bar), ("--relaunch", relaunch), ("--locale", locale),
-                                      ("--require-system-language", require_system_language)) if value]
+                                      ("--require-system-language", require_system_language), ("--open-url", open_url),
+                                      ("--open-wait", open_wait is not None)) if value]
     if not given:
         return
     hint = ""

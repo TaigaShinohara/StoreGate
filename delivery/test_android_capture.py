@@ -1267,7 +1267,7 @@ class CommandTests(Folders):
         one, two, three = self.under_fakes(fake)
         with one, two, three:
             for extra in ({"clean_status_bar": True}, {"language": ["ja"], "relaunch": True, "recreate": True}, {"relaunch": True}, {"locale": "ja_JP"},
-                          {"require_system_language": True}):
+                          {"require_system_language": True}, {"open_url": ["myapp://screen"]}, {"open_wait": 0}):
                 with self.subTest(extra), self.assertRaisesRegex(ValueError, "Androidでは使えません"):
                     self.call(device_action="shot", device=EMULATOR, out=str(self.out), app=APP, **extra)
         self.assertEqual([], fake.calls)
@@ -1347,6 +1347,14 @@ class CliTests(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertIn("--platform android", text)
         self.assertNotIn("unrecognized", text)
+
+    def test_the_link_options_are_refused_for_android_by_the_real_command(self):
+        for extra in (("--open-url", "myapp://screen"), ("--open-wait", "0")):
+            with self.subTest(extra):
+                code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x", *extra)
+                self.assertNotEqual(0, code)
+                self.assertIn("Androidでは使えません", text)
+                self.assertIn(extra[0], text)
 
     def test_allow_physical_is_refused_for_ios_by_the_real_command(self):
         code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", "/tmp/x", "--allow-physical")
