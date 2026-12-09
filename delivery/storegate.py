@@ -25,6 +25,9 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
                     unresolved as unanswered)
 import app_preview
+import creative_assets
+import device_capture
+import policy_pages
 import store_lookup
 import fixplan
 from idrules import bundle_problem
@@ -2031,6 +2034,24 @@ def parse():
     previewed = commands.add_parser("preview-check", help="App Preview動画のヘッダーを読み、Appleの仕様（拡張子・容量・長さ・解像度・コーデック）と照合する（読み取りだけ。何も保存しない）")
     previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ")
     previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
+    creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
+    creative.add_argument("pack", help="素材パックのフォルダ")
+    device = commands.add_parser("device-capture", help="起動中のiOSシミュレータの画面を、指定したフォルダへ撮る（シミュレータとアプリは起動しない。何も保存・送信しない）")
+    device_actions = device.add_subparsers(dest="device_action", required=True)
+    device_actions.add_parser("list", help="起動中のシミュレータを一覧する（読み取りだけ）")
+    device_shot = device_actions.add_parser("shot", help="起動中のシミュレータの画面を、PNG1枚として撮る")
+    device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（UUID）")
+    device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
+    device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（起動はしない）")
+    device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
+    device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。撮影後は言語の指定なしで1回だけ再起動し直す")
+    device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
+    device_shot.add_argument("--locale", help="--language と一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る")
+    device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
+    pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
+    pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
+    pages_draft.add_argument("--approved", action="store_true", help="本人が内容を読んで承認した後だけ付ける。下書きの帯と印を付けずに出力する")
     checked = commands.add_parser("pages-check", help="ポリシー・サポートページの置き場所を、ネットワークで確認する（明示したときだけ。URLは保存しない）")
     checked.add_argument("--repo", help="アプリのフォルダ。GitHubリモートがあれば、リポジトリが公開かを確認する")
     checked.add_argument("--url", action="append", default=[], help="開けるか確認するhttpsのURL（複数可。結果にはホスト名と状態だけを出す）")
@@ -2229,6 +2250,12 @@ def execute(folder, db, args, *, already_locked=False):
                                                       fetch=store_lookup.fetch)}
     if command == "preview-check":
         return {"preview_check": app_preview.check(args.path, args.kind)}
+    if command == "creative-check":
+        return {"creative_check": creative_assets.check(args.pack)}
+    if command == "device-capture":
+        if args.device_action == "list":
+            return {"device_capture": device_capture.list_devices()}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
@@ -2528,6 +2555,12 @@ def execute(folder, db, args, *, already_locked=False):
                             "申告の同意と審査への送信は本人が行う。"}
         if command == "product-script":
             return catalog.script(release, target)
+        if command == "pages-draft":
+            values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
+            for key, value in (target.get("declarations") or {}).items():
+                values.setdefault(key, value)
+            return {"pages_draft": policy_pages.draft(profile["name"], values, target, profile["repo"], args.out,
+                                                      folder, ROOT, approved=args.approved)}
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":

@@ -264,6 +264,133 @@ class TestScreenshotSizes(unittest.TestCase):
 
 
 
+def run_creative(change):
+    with open(os.path.join(ROOT, "data", "store-creative-assets.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    change(data)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "creative.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        env = dict(os.environ, CREATIVE_ASSETS_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+class TestCreativeAssets(unittest.TestCase):
+    def test_the_real_file_passes(self):
+        rc, out = run_creative(lambda data: None)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_entry_fails(self):
+        first = lambda d: d["creative_assets"][0]
+        search = lambda d: d["creative_assets"][1]
+        cases = (
+            (lambda d: first(d).update(exact_size=[3840, "1646"]), "whole pixels"),
+            (lambda d: first(d).update(min_size=[1, 1], max_size=[2, 2]), "either exact_size"),
+            (lambda d: search(d).update(min_size=[4000, 2600]), "min not above max"),
+            (lambda d: first(d).update(extensions=["PNG"]), "extensions"),
+            (lambda d: first(d).update(alpha=True), "alpha"),
+            (lambda d: first(d).update(aspect=[21]), "aspect"),
+            (lambda d: first(d).update(safe_area={"canvas": [1, 1], "x": 0, "y": 0, "width": 0, "height": 1}), "safe_area"),
+            (lambda d: first(d).update(verified_on=day(3)), "in the future"),
+            (lambda d: first(d).update(source_url="docs/APPLE.md"), "https"),
+            (lambda d: first(d).update(source_note=" "), "source_note"),
+            (lambda d: first(d).update(placement="banner"), "placement"),
+            (lambda d: first(d).update(iphone_crop=[1, 2]), "crop"),
+            (lambda d: first(d).update(status="unverified"), "unverified but states"),
+            (lambda d: d["creative_assets"].append(dict(first(d), id="OTHER")), "listed twice"),
+        )
+        for change, word in cases:
+            rc, out = run_creative(change)
+            self.assertEqual(rc, 1, word)
+            self.assertIn(word, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_creative(lambda d: [e.update(verified_on=day(-181)) for e in d["creative_assets"]])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
+def run_policy(change):
+    with open(os.path.join(ROOT, "data", "policy-sentences.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    change(data)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "policy.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        env = dict(os.environ, POLICY_SENTENCES_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+class TestPolicySentences(unittest.TestCase):
+    def test_the_real_file_passes(self):
+        rc, out = run_policy(lambda data: None)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_sentence_fails(self):
+        first = lambda d: d["sentences"][0]
+        cases = (
+            (lambda d: first(d).update(ja="本アプリは、決して個人データを集めません。"), "決して"),
+            (lambda d: first(d).update(en="The app never collects data."), "never"),
+            (lambda d: first(d).update(ja="本アプリは、端末内のみで動きます。"), "のみ"),
+            (lambda d: first(d).update(en="This follows GDPR for {app}."), "cites a law"),
+            (lambda d: first(d).update(ja="GDPRに従います。{app}"), "cites a law"),
+            (lambda d: first(d).update(cause="answer:everything"), "no answer selects"),
+            (lambda d: first(d).update(cause="has:phone"), "no answer selects"),
+            (lambda d: first(d).update(section="nowhere"), "does not exist"),
+            (lambda d: first(d).update(kind="h1"), "must be p or li"),
+            (lambda d: first(d).update(en=""), "ja and en"),
+            (lambda d: first(d).pop("ja"), "ja and en"),
+            (lambda d: first(d).update(en="This page is about {app} on {planet}."), "placeholders"),
+            (lambda d: first(d).update(ja="{app}と{secret}", en="{app} and {secret}"), "does not fill"),
+            (lambda d: d["sentences"].append(dict(first(d))), "listed twice"),
+            (lambda d: d["sections"][0].update(page="blog"), "must be privacy or support"),
+            (lambda d: d["data_type_labels"]["health"].update(en="Always private health data"), "Always"),
+            (lambda d: d["ui"]["draft_banner"].update(ja="安全な下書きです。"), "安全"),
+            (lambda d: d["forbidden"].update(ja=[]), "non-empty list"),
+        )
+        for change, word in cases:
+            rc, out = run_policy(change)
+            self.assertEqual(rc, 1, word)
+            self.assertIn(word.lower(), out.lower())
+
+    def test_a_broken_requirement_fails(self):
+        first = lambda d: d["requirements"][0]
+        cases = (
+            (lambda d: first(d).update(source_url="docs/APPLE.md"), "https"),
+            (lambda d: first(d).update(store="huawei"), "must be apple or google"),
+            (lambda d: first(d).update(status="maybe"), "must be verified or unverified"),
+            (lambda d: first(d).update(verified_on=day(3)), "in the future"),
+            (lambda d: first(d).update(verified_on="yesterday"), "YYYY-MM-DD"),
+            (lambda d: first(d).update(fact=" "), "needs a fact"),
+            (lambda d: first(d).update(source_note=""), "source_note"),
+            (lambda d: first(d).update(status="unverified"), "unverified but states"),
+            (lambda d: d["requirements"].append(dict(first(d))), "listed twice"),
+        )
+        for change, word in cases:
+            rc, out = run_policy(change)
+            self.assertEqual(rc, 1, word)
+            self.assertIn(word.lower(), out.lower())
+
+    def test_an_unverified_requirement_states_nothing_and_passes(self):
+        def change(data):
+            entry = data["requirements"][0]
+            entry["status"] = "unverified"
+            del entry["fact"], entry["verified_on"]
+        rc, out = run_policy(change)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_policy(lambda d: [e.update(verified_on=day(-181)) for e in d["requirements"]])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
 def run_previews(change):
     with open(os.path.join(ROOT, "data", "store-app-preview-specs.json"), encoding="utf-8") as f:
         data = json.load(f)
