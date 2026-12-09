@@ -19,10 +19,12 @@ nothing is stored or sent."""
 import hashlib
 import json
 import os
+import plistlib
 import re
 import subprocess
 import time
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from assets import inspect_png
 import screenshot_sizes
@@ -45,6 +47,8 @@ MAX_SHOTS = 99
 WAIT_DEFAULT = 8
 WAIT_MAX = 120
 LANGUAGE_LIST_LIMIT = 20
+PLIST_LIMIT = 1024 * 1024
+DECLARED_LIMIT = 200
 LANGUAGES_MAX = 10
 # What Apple's own Simulator shows in a store photo: the same fixed values on every device, set once and cleared.
 TIDY = ["--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active",
@@ -186,6 +190,36 @@ def app_languages(bundle):
                    if entry.name.endswith(".lproj") and entry.name != "Base.lproj" and entry.is_dir()})
 
 
+def declared_languages(bundle):
+    """The languages the app declares in `CFBundleLocalizations` of its Info.plist, which Apple's page (read on 2026-12-09)
+    calls "the localizations handled manually by your app": an app that translates in code, or has only `Base.lproj`, names
+    its languages there. An app of that kind (ImageCrate, in the iOS 27.2 simulator) switched to English with
+    `-AppleLanguages (en)` although it has no `en.lproj`. Only entries that are a language tag of the accepted shape are taken
+    (`pt_BR` is read as `pt-BR`; `Base`, a wildcard and anything else is left out). An Info.plist that is missing, a link, too
+    large or unreadable gives no language, and the folders alone decide, as before."""
+    path = Path(bundle) / "Info.plist"
+    try:
+        # A link, a folder, a pipe or a device is not read: opening a pipe would wait for a writer that never comes.
+        if path.is_symlink() or not path.is_file():
+            return []
+        with open(path, "rb") as handle:
+            raw = handle.read(PLIST_LIMIT + 1)
+        if len(raw) > PLIST_LIMIT:
+            return []
+        info = plistlib.loads(raw)
+    except (OSError, ValueError, ExpatError, OverflowError, RecursionError):
+        return []
+    entries = info.get("CFBundleLocalizations") if isinstance(info, dict) else None
+    if not isinstance(entries, list):
+        return []
+    found = set()
+    for entry in entries[:DECLARED_LIMIT]:
+        language = canonical_language(entry.replace("_", "-")) if isinstance(entry, str) else None
+        if language is not None:
+            found.add(language)
+    return sorted(found)
+
+
 def match_language(language, available):
     """The folder that would serve `language`: the exact tag, then it without the region, then without the script.
     Case does not matter, and neither does `-` against `_`: Apple's own apps name their folders `pt_BR.lproj`, `en_GB.lproj`
@@ -202,18 +236,45 @@ def match_language(language, available):
 
 def check_app_languages(udid, app, languages):
     """Refuse every language the app does not ship, before anything is changed: a shot would silently be in another
-    language. The bundle is read once for all of them. A folder is no promise that the strings in it are translated."""
+    language. The bundle is read once for all of them. The app's languages are its `<language>.lproj` folders and the
+    languages its Info.plist declares; a folder wins when a language has both. Neither is a promise that the strings are
+    translated. `folders` names, for each language, the folder or declaration that serves it, and `declared_only` lists
+    the languages that only a declaration serves."""
     try:
-        available = app_languages(installed_bundle(udid, app))
+        bundle = installed_bundle(udid, app)
+        folders = app_languages(bundle)
     except OSError:
         raise ValueError("アプリの言語フォルダを読めませんでした。") from None
-    folders = {language: match_language(language, available) for language in languages}
-    missing = [language for language, folder in folders.items() if folder is None]
+    declared = declared_languages(bundle)
+    available = sorted(set(folders) | set(declared))
+
+    def key(name):
+        return name.lower().replace("_", "-")
+
+    folder_names = {key(name): name for name in sorted(folders, reverse=True)}
+    matched, declared_only = {}, {}
+    for language in languages:
+        found = match_language(language, available)
+        if found is not None and key(found) in folder_names:
+            found = folder_names[key(found)]
+        elif found is not None:
+            declared_only[language] = found
+        matched[language] = found
+    missing = [language for language, name in matched.items() if name is None]
     if missing:
         shown = "、".join(available[:LANGUAGE_LIST_LIMIT]) + ("…" if len(available) > LANGUAGE_LIST_LIMIT else "")
         raise ValueError(f"そのアプリに言語{''.join(f'「{language}」' for language in missing)}が入っていないため、撮りませんでした。"
-                         f"アプリが持つ言語フォルダ: {shown or 'なし'}。別の言語を指定してください。")
-    return {"folders": folders, "available": available[:LANGUAGE_LIST_LIMIT]}
+                         f"アプリが持つ言語（言語フォルダと、Info.plistのCFBundleLocalizationsの宣言）: {shown or 'なし'}。"
+                         "別の言語を指定してください。")
+    return {"folders": matched, "declared_only": declared_only, "available": available[:LANGUAGE_LIST_LIMIT]}
+
+
+def matched_fields(shipped, language):
+    """What the result says about the folder that serves a language; for a language only a declaration serves, no folder
+    and the declared tag instead."""
+    if language in shipped["declared_only"]:
+        return {"matched_folder": None, "matched_declaration": shipped["declared_only"][language]}
+    return {"matched_folder": shipped["folders"][language]}
 
 
 def check_language_options(languages, relaunch, locale, wait, app):
@@ -513,17 +574,23 @@ def language_notes(plan, shipped, state, files):
         if bare:
             notes.append("地域（--locale）を渡していない言語があります: " + "、".join(bare)
                          + "。その言語では、日付や数値の形式はシミュレータの設定のままです。")
-        by_folder = {}
+        by_source = {}
         for item in items:
-            by_folder.setdefault(shipped["folders"][item["language"]], []).append(item["language"])
-        for folder, languages in by_folder.items():
+            by_source.setdefault((shipped["folders"][item["language"]], item["language"] in shipped["declared_only"]), []).append(item["language"])
+        for (name, only_declared), languages in by_source.items():
             if len(languages) > 1:
-                notes.append(f"{'、'.join(f'「{language}」' for language in languages)} は、アプリでは同じ言語フォルダ「{folder}」から"
+                where = f"同じ宣言「{name}」" if only_declared else f"同じ言語フォルダ「{name}」"
+                notes.append(f"{'、'.join(f'「{language}」' for language in languages)} は、アプリでは{where}から"
                              "表示されるため、文字は同じになります。")
         sizes = {(file["width"], file["height"]) for file in files}
         if len(sizes) > 1:
             notes.append("画像の寸法が言語ごとに違います。撮影の途中で画面の向きや機種を変えていないか確認してください。"
                          "寸法の判定は、最初の画像のものです。")
+    declared = [item["language"] for item in items if item["language"] in shipped["declared_only"]]
+    if declared:
+        notes.append(f"{'、'.join(f'「{language}」' for language in declared)} は、アプリの言語フォルダではなく、Info.plistのCFBundleLocalizationsに"
+                     "宣言された言語として扱いました。コードで多言語化したアプリでは指定どおり切り替わりますが、宣言は翻訳済みの証明では"
+                     "ありません。撮った画像で確かめてください。")
     notes.append("シミュレータ本体の言語は変えていません。キーボードや権限のダイアログなど、システムの画面は元の言語のままです。")
     return notes
 
@@ -581,10 +648,10 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
         if single:
             item = plan["items"][0]
             result["language"] = {"requested": item["language"], "locale": item["locale"],
-                                  "matched_folder": shipped["folders"][item["language"]], **details}
+                                  **matched_fields(shipped, item["language"]), **details}
         else:
             result["languages"] = {"items": [{"requested": item["language"], "locale": item["locale"],
-                                              "matched_folder": shipped["folders"][item["language"]]} for item in plan["items"]],
+                                              **matched_fields(shipped, item["language"])} for item in plan["items"]],
                                    **details}
             if identical:
                 result["languages"]["identical"] = identical
