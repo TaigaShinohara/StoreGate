@@ -34,6 +34,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from assets import inspect_png
+import png_pixels
 import screenshot_sizes
 
 XCRUN = "/usr/bin/xcrun"
@@ -69,6 +70,11 @@ WAIT_MAX = 120
 # Seconds between opening the link and the shot, and its upper limit.
 OPEN_WAIT_DEFAULT = 3
 OPEN_WAIT_MAX = 60
+
+# A picture is "nearly one colour" when its most common colour covers this share of it: a launch screen or a white screen shot
+# before the app drew still has the status bar on it, so the picture is never exactly one colour. This is a first value, to be
+# replaced by what real pictures give (docs/DEVICE-CAPTURE.md says what was measured).
+NEARLY_ONE_COLOR = 0.99
 LANGUAGE_LIST_LIMIT = 20
 PLIST_LIMIT = 1024 * 1024
 DECLARED_LIMIT = 200
@@ -920,6 +926,68 @@ def identical_languages(files):
     return [languages for languages in by_hash.values() if len(languages) > 1]
 
 
+UNCHECKED = {
+    "not_png": "PNGとして読めませんでした。", "truncated": "PNGとして読めませんでした。", "unreadable": "PNGの中身を読めませんでした。",
+    "unsupported_format": "この形式のPNG（8ビットのRGB・RGBA以外）は判定の対象外です。",
+    "interlaced": "インターレースのPNGは判定の対象外です。", "too_large": "画像が大きすぎて、判定しませんでした。",
+    "too_slow": "判定に時間がかかりすぎるため、途中でやめました。", "no_array": "判定に必要な機能がこのPythonにありません。",
+    "error": "判定の途中で予期しないエラーが起きました。",
+}
+
+
+def check_content(path):
+    """How much of a saved picture is one colour: `varied`, `nearly_one_color`, or `unchecked` with the reason. This never
+    raises, never changes the picture and never stops a shot: a picture that cannot be judged is still a picture. The
+    colour and its share are given when the whole picture was read, which is always so for a nearly one colour picture; a
+    picture that is plainly not one colour is not read to the end and has neither."""
+    try:
+        found = png_pixels.dominant_color(Path(path).read_bytes(), NEARLY_ONE_COLOR)
+    except Exception:  # The shot is taken and the device is put back; whatever goes wrong here is only a check that did not run.
+        found = {"state": "unchecked", "reason": "error"}
+    if found["state"] != "ok":
+        return {"state": "unchecked", "reason": found["reason"], "message": UNCHECKED.get(found["reason"], UNCHECKED["error"])}
+    check = {"state": "varied", "threshold": NEARLY_ONE_COLOR}
+    if found["complete"]:
+        check.update(dominant_color=found["color"], dominant_share=found["count"] * 10000 // found["pixels"] / 10000)
+        if found["share"] >= NEARLY_ONE_COLOR:
+            check["state"] = "nearly_one_color"
+    return check
+
+
+def content_notes(files, plan):
+    """What the person has to know about pictures that look like a launch screen or a screen not drawn yet, or that could not
+    be judged. Nothing is said about a picture that is `varied`: that check cannot tell a real screen from one that only
+    looks like one."""
+    many = len(files) > 1
+    blank, unchecked = [], []
+    for file in files:
+        label = f"「{file['language']}」" if many else ""
+        check = file["content_check"]
+        if check["state"] == "nearly_one_color":
+            blank.append(f"{label}（{check['dominant_color']}が{check['dominant_share'] * 100:.2f}%）" if many
+                         else f"{check['dominant_color']}が全体の{check['dominant_share'] * 100:.2f}%")
+        elif check["state"] == "unchecked":
+            unchecked.append(f"{label}（{check['message']}）" if many else check["message"])
+    notes = []
+    if blank:
+        share = f"{NEARLY_ONE_COLOR * 100:g}%"
+        where = f"次の言語の画像が、ほぼ1色（同じ1色が全体の{share}以上）でした: {'、'.join(blank)}。" if many \
+            else f"撮れた画像は、ほぼ1色（同じ1色が全体の{share}以上）でした（{blank[0]}）。"
+        if plan is not None and plan.get("open") is not None:
+            advice = (f"リンクを開いてから撮るまでの待ちは{plan['open']['wait']}秒でした。--open-wait を長くして撮り直すと、"
+                      "リンク先の画面が出てから撮れることがあります。")
+        elif plan is not None:
+            advice = f"再起動から撮るまでの待ちは{plan['wait']}秒でした。--wait を長くして撮り直すと、画面が出てから撮れることがあります。"
+        else:
+            advice = "撮りたい画面がシミュレータに出ているか確認してください。"
+        notes.append(where + "起動画面や、画面が出る前の画像を撮った可能性があります。画像は消さずに残してあります。"
+                     "本当にその色の画面なら、そのままで構いません。" + advice)
+    if unchecked:
+        head = "判定できなかった画像があります: " + "、".join(unchecked) if many else "撮れた画像は、ほぼ1色かどうかを判定できませんでした。" + unchecked[0]
+        notes.append(head + " 画像を見て、撮りたい画面になっているか確認してください。")
+    return notes
+
+
 def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, locale=None, wait=None,
          require_system_language=False, open_url=None, open_wait=None):
     """The whole command for one shot, or for one shot per language. Nothing is changed unless the checks before it pass."""
@@ -950,6 +1018,8 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
     if system is not None and plan["require_system"]:
         require_system_match(system)
     files, bar, state = take(device["udid"], folder, tidy, plan)
+    for file in files:
+        file["content_check"] = check_content(file["path"])
     if bar["changed"] and bar["restored"]:
         notes.append("ステータスバーを撮影のために整え、撮影後に元に戻しました。")
     if bar["changed"] and not bar["restored"]:
@@ -964,6 +1034,7 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
                      + " / ".join("、".join(f"「{language}」" for language in group) for group in identical)
                      + "。言語の指定が効いていない（アプリが言語を切り替えられていない）可能性があります。"
                      "文字のない画面を撮ったときは、同じ画像になることもあります。")
+    notes.extend(content_notes(files, plan))
     notes.append("撮った画像は素材パックには入れていません。確認してから自分でパックへ入れてください。")
     single = plan is None or len(plan["items"]) == 1
     result = {"device": device, "app": app, **({"file": files[0]} if single else {"files": files}),
@@ -981,6 +1052,9 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
                                    **details}
             if identical:
                 result["languages"]["identical"] = identical
+            if any(file["content_check"]["state"] == "nearly_one_color" for file in files):
+                result["languages"]["nearly_one_color"] = [file["language"] for file in files
+                                                           if file["content_check"]["state"] == "nearly_one_color"]
         if state.get("restore_command"):
             result["language" if single else "languages"]["restore_command"] = state["restore_command"]
         if plan.get("open") is not None:
