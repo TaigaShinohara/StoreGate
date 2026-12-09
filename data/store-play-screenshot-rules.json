@@ -1,0 +1,45 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-09",
+  "description": "The pixel ranges and file form Google Play accepts for screenshots, each tied to Google's page and the day it was read. Unlike Apple's exact size list (store-screenshot-sizes.json), Play states ranges, so an entry holds a range and not a list of sizes. StoreGate uses them to say, before anything is uploaded, whether a screenshot's pixel size is inside a range, and never rounds, crops or converts an image. Only the phone and the Chromebook and tablet ranges are stated here: foldable, Wear OS, TV, Automotive OS and XR have their own rules on the same page, which are not read into this file, and a pixel size alone cannot say which device type a picture is for. An entry with status unverified states no range.",
+  "screenshot_rules": [
+    {
+      "id": "PLAY-SHOT-PHONE",
+      "family": "google-play",
+      "kind": "phone",
+      "status": "verified",
+      "title": "phone",
+      "min_side": 320,
+      "max_side": 3840,
+      "max_ratio": 2.3,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The page says to upload between 2 and 8 phone screenshots, each side between 320 px and 3,840 px, and that for standard phone and tablet screenshots the longer side may be at most 2.3 times the shorter. The ratio is the page's own figure and is applied as long * 10 <= short * 23, as delivery/assets.py does."
+    },
+    {
+      "id": "PLAY-SHOT-TABLET",
+      "family": "google-play",
+      "kind": "tablet",
+      "status": "verified",
+      "title": "Chromebook and tablet (7-inch and 10-inch)",
+      "min_side": 1080,
+      "max_side": 7680,
+      "max_ratio": 2.3,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app). For Chromebook and tablets the page says screenshots go between 1,080 and 7,680 px, and that standard phone and tablet screenshots may be at most 2.3 times as long as they are wide. The page's general requirements block lists 320 to 3,840 px without naming a device type; the device-specific line is followed here, as delivery/assets.py does. The 7-inch and 10-inch slots are not told apart by pixel size, and the ratio limit is not checked by delivery/assets.py for tablets (it checks only the range)."
+    },
+    {
+      "id": "PLAY-SHOT-FORMAT",
+      "family": "google-play",
+      "kind": "format",
+      "status": "verified",
+      "title": "screenshot file form",
+      "alpha_allowed": false,
+      "max_bytes": 8388608,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
+      "verified_on": "2026-12-09",
+      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app): JPEG or 24-bit PNG (no alpha), up to 8 MB each. The page does not say whether MB means 10^6 or 2^20 bytes; 8 * 1024 * 1024 is used here, as delivery/assets.py does, so a file between 8,000,000 and 8,388,608 bytes is not flagged. A PNG with an alpha channel (colour type 4 or 6, or a tRNS chunk) is reported and never converted."
+    }
+  ]
+}

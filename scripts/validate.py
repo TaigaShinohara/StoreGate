@@ -230,6 +230,7 @@ def main():
     validate_distribution_regions()
     validate_id_rules()
     validate_screenshot_sizes()
+    validate_play_screenshot_rules()
     validate_store_locales()
     validate_creative_assets()
     validate_policy_sentences()
@@ -505,6 +506,65 @@ def validate_screenshot_sizes():
                 errors.append(f"screenshot size '{did}' has verified_on {day} in the future")
             elif (today - day).days > SOURCE_STALE_DAYS:
                 warnings.append(f"screenshot size '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
+PLAY_SCREENSHOT_RULES = os.environ.get("PLAY_SCREENSHOT_RULES_FILE", os.path.join(ROOT, "data", "store-play-screenshot-rules.json"))
+PLAY_RULE_KINDS = ("phone", "tablet", "format")
+
+
+def validate_play_screenshot_rules():
+    """Each Google Play screenshot rule names the operator's page. A verified one carries the day it was read and whole
+    numbers (a range for a phone or tablet, a byte limit and the alpha answer for the file form); an unverified one states
+    no number. A kind is listed at most once, because the first entry for a kind is the one used."""
+    try:
+        with open(PLAY_SCREENSHOT_RULES, encoding="utf-8") as f:
+            entries = json.load(f)["screenshot_rules"]
+    except Exception as e:
+        errors.append(f"Failed to parse store-play-screenshot-rules.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids, seen_kinds = set(), set()
+    numbers = ("min_side", "max_side", "max_ratio", "max_bytes", "alpha_allowed")
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"play screenshot rule '{did}' is listed twice")
+        seen_ids.add(did)
+        for key in ("id", "family", "kind", "status", "title", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"play screenshot rule '{did}' is missing {key}")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"play screenshot rule '{did}' has a source_url that is not an https address")
+        kind = d.get("kind")
+        if kind not in PLAY_RULE_KINDS:
+            errors.append(f"play screenshot rule '{did}' has kind '{kind}', must be one of {', '.join(PLAY_RULE_KINDS)}")
+        elif kind in seen_kinds:
+            errors.append(f"play screenshot rule '{did}' lists the kind '{kind}' a second time")
+        seen_kinds.add(kind)
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"play screenshot rule '{did}' has status '{status}', must be verified or unverified")
+        elif status == "unverified" and any(k in d for k in numbers + ("verified_on",)):
+            errors.append(f"play screenshot rule '{did}' is unverified but states a number or a read date")
+        elif status == "verified":
+            if kind in ("phone", "tablet"):
+                low, high, ratio = d.get("min_side"), d.get("max_side"), d.get("max_ratio")
+                if any(type(n) is not int or n <= 0 for n in (low, high)) or low > high:
+                    errors.append(f"play screenshot rule '{did}' needs min_side and max_side as whole pixels, the minimum not above the maximum")
+                if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not 1 <= ratio <= 100:
+                    errors.append(f"play screenshot rule '{did}' needs max_ratio as a number from 1 to 100")
+            elif kind == "format":
+                if type(d.get("max_bytes")) is not int or d["max_bytes"] <= 0 or not isinstance(d.get("alpha_allowed"), bool):
+                    errors.append(f"play screenshot rule '{did}' needs max_bytes as whole bytes and alpha_allowed as true or false")
+            if not str(d.get("source_note") or "").strip():
+                errors.append(f"play screenshot rule '{did}' needs a source_note saying what was read")
+            day = parse_day(d.get("verified_on"))
+            if not day:
+                errors.append(f"play screenshot rule '{did}' needs verified_on as YYYY-MM-DD")
+            elif day > today:
+                errors.append(f"play screenshot rule '{did}' has verified_on {day} in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"play screenshot rule '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
 STORE_LOCALES = os.environ.get("STORE_LOCALES_FILE", os.path.join(ROOT, "data", "store-locales.json"))
@@ -959,7 +1019,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
