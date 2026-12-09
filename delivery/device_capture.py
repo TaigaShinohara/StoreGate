@@ -6,6 +6,10 @@ Stage 3 lets --language be given more than once: each language is restarted, wai
 its own under --out, and the app is started again without a language once, at the end.
 Nothing here installs, deletes, erases or boots anything. A simulator or an app that is not running is reported and left
 alone, and the app is restarted only when --relaunch is given.
+With --language the simulator's own language and region are also read (`defaults read` of two global settings, never a
+write) and compared with the languages asked for, so that the result says whether the keyboard and the system dialogs,
+which this module never changes, are in the language of the shot. --require-system-language stops before any change
+when they are not.
 
 Every call to the system is `xcrun simctl <subcommand> ...` with a fixed program path and an argument list, never a
 shell. A call runs only when it has exactly one of the shapes in `allowed_shape` (a flag or a trailing argument that is not
@@ -33,6 +37,11 @@ XCRUN = "/usr/bin/xcrun"
 # The simctl subcommands this module may call, each only in the shapes of `allowed_shape`. None of them boots, installs,
 # erases or deletes anything; `launch` restarts an app that is already running, and only on request.
 ALLOWED = ("list", "io", "status_bar", "spawn", "launch", "get_app_container")
+# `spawn` runs only two things inside the simulator: `launchctl list`, and `defaults read NSGlobalDomain <key>` for the
+# keys below (the simulator's own language list and region). Nothing is written to the device's settings.
+SYSTEM_KEYS = ("AppleLanguages", "AppleLocale")
+SYSTEM_LANGUAGES_LIMIT = 10
+SYSTEM_LOCALE = re.compile(r"[A-Za-z0-9_@=;.-]{2,40}")
 UDID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 APP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,154}")
 # A language tag: language, then an optional script (Hans) and an optional region (JP, 419). Nothing else is accepted.
@@ -91,7 +100,10 @@ def allowed_shape(args):
     if sub == "list":
         return rest == ["-j", "devices"]
     if sub == "spawn":
-        return len(rest) == 3 and valid_udid(rest[0]) and rest[1:] == ["launchctl", "list"]
+        if len(rest) == 3:
+            return valid_udid(rest[0]) and rest[1:] == ["launchctl", "list"]
+        return (len(rest) == 5 and valid_udid(rest[0]) and rest[1:4] == ["defaults", "read", "NSGlobalDomain"]
+                and rest[4] in SYSTEM_KEYS)
     if sub == "get_app_container":
         return len(rest) == 2 and valid_udid(rest[0]) and valid_app_id(rest[1])
     if sub == "status_bar":
@@ -296,12 +308,93 @@ def language_part_differs(language, locale):
     return language.split("-")[0] != locale.split("_")[0]
 
 
-def check_language_options(languages, relaunch, locale, wait, app):
-    """The values of --language (once or several times, each as `tag` or `tag=locale`), --relaunch, --locale and --wait,
-    before anything else. None when no language was asked for."""
+def defaults_strings(text):
+    """The strings of a `defaults read` array: `(`, one string a line (quoted unless it is plain, a comma after all but the
+    last), `)`. None when the text is not of that shape; an empty array gives an empty list."""
+    lines = [line.strip() for line in text.strip().splitlines()]
+    if len(lines) < 2 or lines[0] != "(" or lines[-1] != ")":
+        return None
+    found = []
+    for line in lines[1:-1]:
+        line = line.rstrip(",").strip()
+        if len(line) >= 2 and line[0] == line[-1] == '"':
+            line = line[1:-1]
+        found.append(line)
+    return found
+
+
+def read_system_language(udid):
+    """The simulator's own language list and region, from its global settings (`AppleLanguages`, whose first entry is the
+    language the system is in, and `AppleLocale`), by `defaults read` only: nothing is written. `primary` is None when
+    the language could not be read; the region is only reported, never compared. The values are the simulator's own
+    text, so only entries of a language tag's shape are kept."""
+    def read(key):
+        try:
+            code, out, _ = simctl(["spawn", udid, "defaults", "read", "NSGlobalDomain", key], 15)
+        except ValueError:
+            return None
+        return out if code == 0 else None
+
+    listed = defaults_strings(read("AppleLanguages") or "")
+    languages = []
+    for entry in (listed or [])[:SYSTEM_LANGUAGES_LIMIT]:
+        language = canonical_language(entry)
+        if language is not None and language not in languages:
+            languages.append(language)
+    raw = (read("AppleLocale") or "").strip()
+    return {"primary": languages[0] if languages else None, "languages": languages,
+            "locale": raw if SYSTEM_LOCALE.fullmatch(raw) else None}
+
+
+def system_relation(primary, requested):
+    """How the simulator's own language relates to a language asked for, tag against tag: `same` (one tag is the other
+    with more parts, so `zh-Hans` and `zh-Hans-CN` are the same, and so are `en` and `en-US`), `other_variant` (the
+    same language with another script or region: `en-US` and `en-GB`, `zh-Hans` and `zh-Hant`; `zh-CN` and `zh-Hans-CN`
+    are not known to be the same and are reported so), `different`, or `unknown` when the system's could not be read."""
+    if primary is None:
+        return "unknown"
+    system, asked = primary.lower().split("-"), requested.lower().split("-")
+    if system[0] != asked[0]:
+        return "different"
+    shared = min(len(system), len(asked))
+    return "same" if system[:shared] == asked[:shared] else "other_variant"
+
+
+def system_language(udid, plan):
+    """What the simulator's own language is, and how it relates to each language asked for. Read before anything is changed."""
+    system = read_system_language(udid)
+    system["requested"] = [{"language": item["language"], "relation": system_relation(system["primary"], item["language"])}
+                           for item in plan["items"]]
+    system["required"] = plan["require_system"]
+    return system
+
+
+def require_system_match(system):
+    """Refuse, before anything is changed, a language that is not the simulator's own when --require-system-language says
+    so. The simulator's language is only read here; this module never changes it."""
+    for entry in system["requested"]:
+        if entry["relation"] == "same":
+            continue
+        if entry["relation"] == "unknown":
+            raise ValueError("シミュレータ本体の言語を読めなかったため、--require-system-language を満たすか確かめられず、撮りませんでした。"
+                             "--require-system-language なしで撮るか、設定アプリで本体の言語を確かめてください。")
+        variant = entry["relation"] == "other_variant"
+        raise ValueError(f"シミュレータ本体の言語は「{system['primary']}」で、指定した言語「{entry['language']}」とは"
+                         + ("同じ言語ですが、字体や地域の書き方が違います" if variant else "違う言語です")
+                         + "。--require-system-language のため、撮りませんでした。このコマンドは本体の言語を変えません。"
+                         + (f"本体の書き方（「{system['primary']}」）に合わせて --language を指定するか、" if variant else "")
+                         + "その言語にしたシミュレータを `device-capture list` で選んで `--device` に渡すか、"
+                           "設定アプリで本体の言語を変えてから実行してください。")
+
+
+def check_language_options(languages, relaunch, locale, wait, app, require_system=False):
+    """The values of --language (once or several times, each as `tag` or `tag=locale`), --relaunch, --locale, --wait and
+    --require-system-language, before anything else. None when no language was asked for."""
     if languages is None or (isinstance(languages, (list, tuple)) and not languages):
         if relaunch or locale is not None or wait is not None:
             raise ValueError("--relaunch・--locale・--wait は、--language と一緒に指定してください。")
+        if require_system:
+            raise ValueError("--require-system-language は、--language と一緒に指定してください。")
         return None
     if app is None or not relaunch:
         raise ValueError("--language は、--app（再起動するアプリ）と --relaunch（再起動してよい）の両方と一緒に指定してください。"
@@ -322,6 +415,9 @@ def check_language_options(languages, relaunch, locale, wait, app):
     if locale is not None and len(canonical) > 1:
         raise ValueError("--locale は、言語を1つだけ指定したときに使えます。複数の言語では、どの言語の地域か決められないため、"
                          "--language en=en_GB のように言語ごとに地域を付けるか、ja-JP のように地域まで書いた言語から自動で作ります。")
+    if require_system and len(canonical) > 1:
+        raise ValueError("--require-system-language は、言語を1つだけ指定したときに使えます。シミュレータ本体の言語は1つなので、"
+                         "複数の言語を同時には満たせません。言語ごとにシミュレータを用意し、`--device` を変えて1つずつ実行してください。")
     if locale is not None and (not isinstance(locale, str) or LOCALE.fullmatch(locale) is None):
         raise ValueError("--locale は、ja_JP のような形で指定してください。")
     if locale is not None:
@@ -331,6 +427,7 @@ def check_language_options(languages, relaunch, locale, wait, app):
         raise ValueError(f"--wait は、0〜{WAIT_MAX}秒の整数で指定してください。")
     # `locale_given`: any region was passed by the person, as --locale or as `tag=locale`; `explicit` names which languages.
     return {"app": app, "locale_given": bool(given), "explicit": list(given), "wait": seconds,
+            "require_system": bool(require_system),
             "items": [{"language": language, "locale": given[language] if language in given else default_locale(language)}
                       for language in canonical]}
 
@@ -575,7 +672,7 @@ def describe_size(width, height, kind):
                        + ("（確認から日数がたっています。公式ページで再確認してください）" if first["stale"] else "")}
 
 
-def language_notes(plan, shipped, state, files):
+def language_notes(plan, shipped, state, files, system=None):
     """What the person has to know about the language shots: what was restarted, what was put back, what stayed as it was."""
     items = plan["items"]
     notes = []
@@ -630,7 +727,43 @@ def language_notes(plan, shipped, state, files):
         notes.append(f"{'、'.join(f'「{language}」' for language in declared)} は、アプリの言語フォルダではなく、Info.plistのCFBundleLocalizationsに"
                      "宣言された言語として扱いました。コードで多言語化したアプリでは指定どおり切り替わりますが、宣言は翻訳済みの証明では"
                      "ありません。撮った画像で確かめてください。")
-    notes.append("シミュレータ本体の言語は変えていません。キーボードや権限のダイアログなど、システムの画面は元の言語のままです。")
+    notes.extend(system_language_notes(system))
+    return notes
+
+
+def system_language_notes(system):
+    """What the person has to know about the simulator's own language: it was not changed, what it is, and whether the
+    system's screens (the keyboard, the permission dialogs) can be in the language of the shot. `system` is None when it
+    was not read."""
+    kept = "シミュレータ本体の言語は変えていません"
+    if system is None:
+        return [kept + "。キーボードや権限のダイアログなど、システムの画面は元の言語のままです。"]
+    if system["primary"] is None:
+        return [kept + "。本体の言語を読めなかったため、指定した言語と同じかは確かめていません。"
+                "キーボードや権限のダイアログなど、システムの画面は本体の言語のままです。"]
+    kept += f"（本体の言語: 「{system['primary']}」）"
+    by_relation = {}
+    for entry in system["requested"]:
+        by_relation.setdefault(entry["relation"], []).append(entry["language"])
+
+    def named(relation):
+        return "、".join(f"「{language}」" for language in by_relation[relation])
+
+    if set(by_relation) == {"same"}:
+        return [kept + "。指定した言語と同じなので、キーボードや権限のダイアログなど、システムの画面も同じ言語のはずです。撮った画像で確かめてください。"]
+    notes = []
+    if "same" in by_relation:
+        notes.append(kept + f"。{named('same')} は本体の言語と同じなので、システムの画面も同じ言語のはずです。撮った画像で確かめてください。")
+        kept = None
+    if "other_variant" in by_relation:
+        notes.append((kept + "。" if kept else "") + f"{named('other_variant')} は本体の言語と同じ言語ですが、字体や地域の書き方が違います。"
+                     "キーボードや権限のダイアログなど、システムの画面は本体の言語のままです。")
+        kept = None
+    if "different" in by_relation:
+        notes.append((kept + "。" if kept else "") + f"{named('different')} は本体の言語と違うため、キーボードや権限のダイアログなど、"
+                     "システムの画面は本体の言語のままです。")
+    notes.append("システムの画面まで言語を揃えるには、言語ごとにシミュレータを用意し、その言語にしてから `--device` で選んで撮ってください。"
+                 "`--require-system-language` を付けると、本体の言語が指定と合わないときに、何も変えずに止まります（docs/DEVICE-CAPTURE.md）。")
     return notes
 
 
@@ -642,13 +775,14 @@ def identical_languages(files):
     return [languages for languages in by_hash.values() if len(languages) > 1]
 
 
-def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, locale=None, wait=None):
+def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, locale=None, wait=None,
+         require_system_language=False):
     """The whole command for one shot, or for one shot per language. Nothing is changed unless the checks before it pass."""
     if not valid_udid(udid):
         raise ValueError("--device は、`device-capture list` に出た端末ID（UUID）を指定してください。")
     if app is not None and not valid_app_id(app):
         raise ValueError("--app は、バンドルIDの形（英数字・ピリオド・ハイフン・アンダースコア）にしてください。")
-    plan = check_language_options(language, relaunch, locale, wait, app)
+    plan = check_language_options(language, relaunch, locale, wait, app, require_system_language)
     folder = check_out(out, workspace, root)
     languages = [item["language"] for item in plan["items"]] if plan is not None else []
     if len(languages) > 1:
@@ -665,6 +799,9 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
     shipped = check_app_languages(device["udid"], app, languages) if plan is not None else None
+    system = system_language(device["udid"], plan) if plan is not None else None
+    if system is not None and plan["require_system"]:
+        require_system_match(system)
     files, bar, state = take(device["udid"], folder, tidy, plan)
     if bar["changed"] and bar["restored"]:
         notes.append("ステータスバーを撮影のために整え、撮影後に元に戻しました。")
@@ -672,7 +809,7 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
         notes.append("ステータスバーを元に戻せませんでした。次を実行して戻してください: " + bar["restore_command"])
     identical = identical_languages(files) if len(files) > 1 else []
     if plan is not None:
-        notes.extend(language_notes(plan, shipped, state, files))
+        notes.extend(language_notes(plan, shipped, state, files, system))
     if identical:
         notes.append("言語が違うのに、同じ画像になったものがあります: "
                      + " / ".join("、".join(f"「{language}」" for language in group) for group in identical)
@@ -683,6 +820,7 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
     result = {"device": device, "app": app, **({"file": files[0]} if single else {"files": files}),
               "size": describe_size(files[0]["width"], files[0]["height"], device["kind"]), "status_bar": bar, "notes": notes}
     if plan is not None:
+        result["system_language"] = {key: system[key] for key in ("primary", "languages", "locale", "requested", "required")}
         details = {"app_languages": shipped["available"], "wait_seconds": plan["wait"], "relaunched": True, "restored": state["restored"]}
         if single:
             item = plan["items"][0]

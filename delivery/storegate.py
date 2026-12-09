@@ -2048,6 +2048,7 @@ def parse():
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language を1つだけ指定したときに一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る。複数の言語では、--language en=en_GB の形で言語ごとに渡す（--locale とは一緒に使えない）")
     device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    device_shot.add_argument("--require-system-language", action="store_true", help="--language を1つだけ指定するときに、シミュレータ本体の言語がその言語と同じでなければ、何も変えずに止める（本体の言語は変えない。キーボードや権限のダイアログも揃えて撮るための確認）")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2255,7 +2256,7 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "device-capture":
         if args.device_action == "list":
             return {"device_capture": device_capture.list_devices()}
-        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False))}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
