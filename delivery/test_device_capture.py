@@ -43,25 +43,38 @@ STANDARD = object()
 
 
 class Fake:
-    """A stand-in for subprocess.run that answers like simctl and keeps every call."""
+    """A stand-in for subprocess.run that answers like simctl and keeps every call.
+
+    `launches` are the exit codes of the successive `launch` calls (all 0 when not given). `bundle` is what
+    get_app_container prints. `after_launch` is the process list once any launch has happened (the same as `launchctl`
+    when not given)."""
     def __init__(self, devices=None, launchctl=f"123\t0\tUIKitApplication:{APP}[0xabc][rb-legacy]\n", overrides="",
-                 shot=0, override=0, clear=0, picture=STANDARD, raises=None):
+                 shot=0, override=0, clear=0, picture=STANDARD, raises=None, launches=(), bundle=None, container_code=0,
+                 after_launch=None):
         self.devices = devices if devices is not None else [(UDID, "iPhone 17 Pro Max", "Booted", "iPhone-17-Pro-Max")]
         self.launchctl, self.overrides, self.codes = launchctl, overrides, {"shot": shot, "override": override, "clear": clear}
         self.picture = png(*IPHONE_LARGE) if picture is STANDARD else picture
         self.raises = raises or {}
+        self.launches, self.bundle, self.container_code, self.after_launch = list(launches), bundle, container_code, after_launch
+        self.launched = 0
         self.calls = []
 
     def __call__(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
         sub = argv[2]
-        if sub in self.raises and (sub != "status_bar" or argv[4] in self.raises.get("status_bar_actions", (argv[4],))):
+        if sub == "launch":
+            self.launched += 1
+        if sub in self.raises and self.raises_now(argv, sub):
             raise self.raises[sub]
         done = lambda code=0, out="": subprocess.CompletedProcess(argv, code, out, "")
         if sub == "list":
             return done(0, json.dumps(listing(*self.devices)))
+        if sub == "get_app_container":
+            return done(self.container_code, f"{self.bundle}\n" if self.bundle is not None else "")
+        if sub == "launch":
+            return done(self.launches[self.launched - 1] if self.launched <= len(self.launches) else 0, f"{argv[-1]}: 1\n")
         if sub == "spawn":
-            return done(0, self.launchctl)
+            return done(0, self.after_launch if self.launched and self.after_launch is not None else self.launchctl)
         if sub == "status_bar":
             action = argv[4]
             return done(self.codes[{"list": "override", "override": "override", "clear": "clear"}[action]] if action != "list" else 0,
@@ -72,8 +85,20 @@ class Fake:
             return done(self.codes["shot"])
         raise AssertionError(f"unexpected simctl {sub}")
 
+    def raises_now(self, argv, sub):
+        """`status_bar_actions` limits an exception to those status bar actions, `launch_on` to those launch calls (1 is the first)."""
+        if sub == "status_bar":
+            return argv[4] in self.raises.get("status_bar_actions", (argv[4],))
+        if sub == "launch":
+            return self.launched in self.raises.get("launch_on", (self.launched,))
+        return True
+
     def subs(self):
         return [(argv[2], argv[4] if argv[2] == "status_bar" else None) for argv, _ in self.calls]
+
+    def launch_args(self):
+        """The argument list of every launch, after the app ID."""
+        return [argv[6:] for argv, _ in self.calls if argv[2] == "launch"]
 
 
 class Folders(unittest.TestCase):
@@ -135,8 +160,9 @@ class RunnerTests(unittest.TestCase):
 
     def test_the_source_never_uses_a_shell_or_starts_a_device(self):
         source = Path(device_capture.__file__).read_text(encoding="utf-8")
-        self.assertIsNone(re.search(r"shell\\s*=\\s*True|os\\.system|os\\.popen|Popen|check_output|\\bshlex\\b", source))
-        self.assertEqual(("list", "io", "status_bar", "spawn"), device_capture.ALLOWED)
+        self.assertIsNone(re.search(r"shell\s*=\s*True|os\.system|os\.popen|Popen|check_output|\bshlex\b", source))
+        self.assertEqual(("list", "io", "status_bar", "spawn", "launch", "get_app_container"), device_capture.ALLOWED)
+        self.assertNotRegex(" ".join(device_capture.ALLOWED), r"boot|install|erase|delete|terminate|openurl|shutdown")
 
     def test_a_missing_tool_a_timeout_and_an_os_error_become_messages_without_a_trace(self):
         cases = ((FileNotFoundError("x"), "xcrun simctl"), (subprocess.TimeoutExpired(["xcrun"], 20), "20秒"), (PermissionError("x"), "xcrun simctl"))
@@ -398,7 +424,8 @@ class ShotTests(Folders):
 class CommandTests(Folders):
     def call(self, **kwargs):
         with database(self.workspace) as db:
-            return execute(self.workspace, db, argparse.Namespace(command="device-capture", **kwargs))
+            options = {"language": None, "relaunch": False, "locale": None, "wait": None, **kwargs}
+            return execute(self.workspace, db, argparse.Namespace(command="device-capture", **options))
 
     def counts(self):
         with database(self.workspace) as db:
@@ -418,6 +445,420 @@ class CommandTests(Folders):
     def test_the_command_refuses_an_output_folder_inside_the_workspace(self):
         with patch("device_capture.subprocess.run", Fake()), self.assertRaisesRegex(ValueError, "外のフォルダ"):
             self.call(device_action="shot", device=UDID, out=str(self.workspace / "shots"), app=None, clean_status_bar=False)
+
+
+def launch_form(*extra):
+    return ["launch", "--terminate-running-process", UDID, APP, *extra]
+
+
+class ShapeTests(unittest.TestCase):
+    """simctl() runs a call only when it has exactly one of the shapes this module makes."""
+    GOOD = (["list", "-j", "devices"], ["spawn", UDID, "launchctl", "list"], ["get_app_container", UDID, APP],
+            ["status_bar", UDID, "list"], ["status_bar", UDID, "clear"], ["status_bar", UDID, "override", *TIDY],
+            ["io", UDID, "screenshot", "--type=png", "--mask=ignored", "/tmp/shots/.shot-0A1B2C3D.part"],
+            launch_form(), launch_form("-AppleLanguages", "(ja-JP)"), launch_form("-AppleLanguages", "(ja)"),
+            launch_form("-AppleLanguages", "(zh-Hans)", "-AppleLocale", "ja_JP"))
+    BAD = (["list"], ["list", "-j", "runtimes"], ["list", "-j", "devices", "x"],
+           ["spawn", UDID, "sh", "-c", "id"], ["spawn", UDID, "launchctl", "list", "x"], ["spawn", UDID, "launchctl", "remove", "x"], ["spawn", UDID],
+           ["get_app_container", UDID, APP, "data"], ["get_app_container", UDID], ["get_app_container", "x", APP], ["get_app_container", UDID, "-x"],
+           ["status_bar", UDID], ["status_bar", UDID, "list", "x"], ["status_bar", UDID, "override"], ["status_bar", UDID, "override", "--time", "1:11"],
+           ["io", UDID, "screenshot", "--type=jpeg", "--mask=ignored", "/tmp/a.part"], ["io", UDID, "screenshot", "--type=png", "/tmp/a.part"],
+           ["io", UDID, "screenshot", "--type=png", "--mask=ignored", "relative.part"], ["io", UDID, "screenshot", "--type=png", "--mask=ignored", "/tmp/a.png"],
+           ["io", UDID, "recordVideo", "--type=png", "--mask=ignored", "/tmp/a.part"],
+           ["io", UDID, "screenshot", "--display=external", "--type=png", "--mask=ignored", "/tmp/a.part"],
+           ["launch", UDID, APP], ["launch", "--terminate-running-process", UDID], launch_form("--console"),
+           ["launch", "--terminate-running-process", "--console", UDID, APP], ["launch", "--console", UDID, APP],
+           ["launch", "--terminate-running-process", UDID, APP, "--stdout=/tmp/x"], launch_form("-NSDoubleLocalizedStrings", "YES"),
+           launch_form("-AppleLanguages"), launch_form("-AppleLanguages", "ja-JP"), launch_form("-AppleLanguages", "(ja_JP)"),
+           launch_form("-AppleLanguages", "(ja-jp)"), launch_form("-AppleLanguages", "(ja;id)"), launch_form("-AppleLanguages", "()"),
+           launch_form("-AppleLanguages", "(--console)"), launch_form("-AppleLocale", "ja_JP"),
+           launch_form("-AppleLocale", "ja_JP", "-AppleLanguages", "(ja)"), launch_form("-AppleLanguages", "(ja)", "-AppleLocale"),
+           launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja-JP"), launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "JA_JP"),
+           launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-x", "1"), launch_form("-AppleLanguages", "(ja)", "x"),
+           ["launch", "--terminate-running-process", "x", APP], ["launch", "--terminate-running-process", UDID, "-x"],
+           ["install", UDID, "/tmp/a.app"], ["terminate", UDID, APP], ["boot", UDID], ["openurl", UDID, "x://y"])
+
+    def test_every_call_this_module_makes_has_an_allowed_shape(self):
+        for args in self.GOOD:
+            with self.subTest(args):
+                self.assertTrue(device_capture.allowed_shape(args))
+
+    def test_every_other_shape_is_refused_before_anything_runs(self):
+        with patch("device_capture.subprocess.run") as run:
+            for args in self.BAD:
+                with self.subTest(args):
+                    self.assertFalse(device_capture.allowed_shape(args))
+                    with self.assertRaises(ValueError):
+                        simctl(args, 10)
+            run.assert_not_called()
+
+    def test_an_allowed_shape_runs_as_one_argument_list_with_the_program_in_front(self):
+        fake = Fake()
+        with patch("device_capture.subprocess.run", fake):
+            simctl(launch_form("-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"), 30)
+        argv, kwargs = fake.calls[0]
+        self.assertEqual([XCRUN, "simctl", *launch_form("-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP")], argv)
+        self.assertEqual((30, False), (kwargs["timeout"], kwargs["shell"]))
+
+    def test_the_tidy_values_are_not_a_free_form(self):
+        self.assertFalse(device_capture.allowed_shape(["status_bar", UDID, "override", *TIDY, "--batteryLevel", "1"]))
+        self.assertFalse(device_capture.allowed_shape(["status_bar", UDID, "override", *TIDY[:-2]]))
+
+
+class LanguageTagTests(unittest.TestCase):
+    def test_a_tag_is_spelled_the_standard_way(self):
+        for given, expected in (("ja", "ja"), ("JA", "ja"), ("ja-jp", "ja-JP"), ("en-US", "en-US"), ("zh-hans", "zh-Hans"),
+                                ("zh-Hans-CN", "zh-Hans-CN"), ("zh-hant-tw", "zh-Hant-TW"), ("es-419", "es-419"), ("fil-ph", "fil-PH")):
+            with self.subTest(given):
+                self.assertEqual(expected, device_capture.canonical_language(given))
+
+    def test_anything_else_is_not_a_language(self):
+        for bad in ("", "j", "japanese", "ja_JP", "ja JP", "-ja", "ja-", "ja--JP", "ja-JP-x", "ja-JPN", "ja;id", "(ja)", "--console",
+                    "ja\n", " ja", "ja ", "ＪＡ", "日本語", "ja-" + "x" * 30, "a" * 40, None, 5, ["ja"], "ja-JP-Hans"):
+            with self.subTest(repr(bad)):
+                self.assertIsNone(device_capture.canonical_language(bad))
+
+    def test_a_locale_is_made_only_from_a_language_that_names_a_region_and_nothing_else(self):
+        for language, locale in (("ja-JP", "ja_JP"), ("en-US", "en_US"), ("pt-BR", "pt_BR"), ("fil-PH", "fil_PH"),
+                                 ("ja", None), ("zh-Hans", None), ("zh-Hans-CN", None), ("es-419", None)):
+            with self.subTest(language):
+                self.assertEqual(locale, device_capture.default_locale(language))
+
+    def test_the_folder_that_serves_a_language_is_the_exact_tag_then_less_of_it(self):
+        folders = ["en", "ja", "pt-BR", "zh-Hans"]
+        for language, found in (("ja", "ja"), ("ja-JP", "ja"), ("en-US", "en"), ("pt-BR", "pt-BR"), ("zh-Hans", "zh-Hans"),
+                                ("zh-Hans-CN", "zh-Hans"), ("PT-br", "pt-BR"), ("pt-PT", None), ("pt", None), ("zh-Hant", None),
+                                ("zh", None), ("fr", None), ("ko-KR", None)):
+            with self.subTest(language):
+                self.assertEqual(found, device_capture.match_language(language, folders))
+        self.assertIsNone(device_capture.match_language("ja", []))
+
+
+class Languages(Folders):
+    """A simulator with an app installed: a bundle with language folders, and the app running."""
+    def setUp(self):
+        super().setUp()
+        self.bundle = self.root / "Containers" / "Bundle" / "Application" / "ABC" / "Sample.app"
+        self.bundle.mkdir(parents=True)
+        for name in ("Base.lproj", "en.lproj", "ja.lproj", "zh-Hans.lproj", "pt-BR.lproj"):
+            (self.bundle / name).mkdir()
+        (self.bundle / "fr.lproj").write_text("a file, not a language folder")
+        (self.bundle / "Info.plist").write_text("x")
+        self.sleep = patch("device_capture.time.sleep").start()
+        self.addCleanup(patch.stopall)
+
+    def fake(self, **kwargs):
+        return Fake(bundle=self.bundle, **kwargs)
+
+    def go(self, fake, **kwargs):
+        return self.run_shot(fake, **{"app": APP, "language": "ja-JP", "relaunch": True, **kwargs})
+
+
+class OptionTests(Languages):
+    def refused(self, pattern, **kwargs):
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, pattern):
+            self.run_shot(fake, **kwargs)
+        self.assertEqual([], fake.calls)
+        self.assertFalse(self.out.exists())
+
+    def test_the_app_is_restarted_only_when_asked_for_in_so_many_words(self):
+        self.refused("--relaunch", app=APP, language="ja-JP")
+        self.refused("--relaunch", app=APP, language="ja-JP", relaunch=False)
+        self.refused("--app", language="ja-JP", relaunch=True)
+        self.refused("--app", language="ja-JP")
+
+    def test_the_other_options_mean_nothing_without_a_language(self):
+        self.refused("--language", app=APP, relaunch=True)
+        self.refused("--language", app=APP, locale="ja_JP")
+        self.refused("--language", app=APP, wait=5)
+        self.refused("--language", relaunch=True, locale="ja_JP", wait=1)
+
+    def test_bad_languages_locales_and_waits_are_refused_before_any_call(self):
+        for language in ("japanese", "ja_JP", "ja;id", "--console", "", "ja\n", "(ja)"):
+            with self.subTest(language):
+                self.refused("言語の形", app=APP, relaunch=True, language=language)
+        for locale in ("ja-JP", "JA_JP", "ja_jp", "ja", "ja_JP;id", "", "--x", 5):
+            with self.subTest(locale):
+                self.refused("--locale", app=APP, relaunch=True, language="ja", locale=locale)
+        for wait in (-1, 121, 1000, "3", "", 1.5, True, [3]):
+            with self.subTest(wait):
+                self.refused("--wait", app=APP, relaunch=True, language="ja", wait=wait)
+
+    def test_the_limits_of_the_wait_are_allowed(self):
+        for wait in (0, 1, 120):
+            with self.subTest(wait):
+                self.go(self.fake(), wait=wait, out=self.root / f"w{wait}")
+                self.sleep.assert_called_with(wait)
+
+    def test_a_shot_without_a_language_never_restarts_anything_or_waits(self):
+        fake = self.fake()
+        result = self.run_shot(fake, app=APP)
+        self.assertEqual([("list", None), ("spawn", None), ("io", None)], fake.subs())
+        self.assertNotIn("language", result)
+        self.sleep.assert_not_called()
+
+
+class RelaunchTests(Languages):
+    def test_the_app_is_restarted_in_the_language_then_shot_then_started_again_without_it(self):
+        fake = self.fake()
+        result = self.go(fake)
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("launch", None), ("spawn", None),
+                          ("io", None), ("launch", None)], fake.subs())
+        self.assertEqual([["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"], []], fake.launch_args())
+        first = [argv for argv, _ in fake.calls if argv[2] == "launch"][0]
+        self.assertEqual([XCRUN, "simctl", "launch", "--terminate-running-process", UDID, APP], first[:6])
+        self.assertEqual({"requested": "ja-JP", "locale": "ja_JP", "matched_folder": "ja", "app_languages": ["en", "ja", "pt-BR", "zh-Hans"],
+                          "wait_seconds": 3, "relaunched": True, "restored": True}, result["language"])
+        self.assertTrue((self.out / "01.png").is_file())
+
+    def test_the_wait_comes_after_the_restart_and_before_the_shot(self):
+        fake = self.fake()
+        seen = []
+        self.sleep.side_effect = lambda seconds: seen.append((seconds, fake.launched, [c[0][2] for c in fake.calls].count("io")))
+        self.go(fake)
+        self.assertEqual([(3, 1, 0)], seen)
+        seen.clear()
+        self.go(fake, wait=45, out=self.root / "w")
+        self.assertEqual([(45, 3, 1)], seen)  # the third launch of this fake, after the first run's one shot
+
+    def test_the_language_is_passed_in_its_standard_spelling(self):
+        fake = self.fake()
+        self.go(fake, language="JA-jp")
+        self.assertEqual(["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"], fake.launch_args()[0])
+
+    def test_a_language_without_a_region_passes_no_locale_unless_one_is_given(self):
+        fake = self.fake()
+        result = self.go(fake, language="ja")
+        self.assertEqual(["-AppleLanguages", "(ja)"], fake.launch_args()[0])
+        self.assertIsNone(result["language"]["locale"])
+        self.assertTrue(any("--locale" in note for note in result["notes"]))
+        fake = self.fake()
+        result = self.go(fake, language="zh-Hans", locale="zh_CN", out=self.root / "b")
+        self.assertEqual(["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"], fake.launch_args()[0])
+        self.assertEqual("zh_CN", result["language"]["locale"])
+        self.assertFalse(any("--locale" in note for note in result["notes"]))
+
+    def test_a_given_locale_wins_over_the_one_made_from_the_language(self):
+        fake = self.fake()
+        self.go(fake, language="ja-JP", locale="en_US")
+        self.assertEqual(["-AppleLanguages", "(ja-JP)", "-AppleLocale", "en_US"], fake.launch_args()[0])
+
+    def test_the_result_says_what_changed_and_what_did_not(self):
+        notes = " ".join(self.go(self.fake())["notes"])
+        for word in ("再起動してから撮りました", "再起動前に開いていた画面には戻りません", "言語は元に戻っています", "シミュレータ本体の言語は変えていません"):
+            self.assertIn(word, notes)
+
+    def test_every_launch_stops_the_running_copy_and_none_blocks_or_writes_a_file(self):
+        fake = self.fake()
+        self.go(fake)
+        for argv, kwargs in fake.calls:
+            if argv[2] == "launch":
+                self.assertEqual("--terminate-running-process", argv[3])
+                self.assertEqual(30, kwargs["timeout"])
+                self.assertFalse([item for item in argv if item.startswith(("--console", "--stdout", "--stderr", "--wait"))])
+
+    def test_the_status_bar_is_tidied_around_the_restart_and_cleared_last(self):
+        fake = self.fake()
+        result = self.go(fake, tidy=True)
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("status_bar", "list"), ("status_bar", "override"),
+                          ("launch", None), ("spawn", None), ("io", None), ("launch", None), ("status_bar", "clear")], fake.subs())
+        self.assertEqual({"requested": True, "changed": True, "restored": True}, result["status_bar"])
+
+    def test_the_languages_the_app_ships_are_matched_loosely_but_never_invented(self):
+        for language, folder in (("en-US", "en"), ("ja", "ja"), ("pt-BR", "pt-BR"), ("zh-Hans-CN", "zh-Hans")):
+            fake = self.fake()
+            with self.subTest(language):
+                self.assertEqual(folder, self.go(fake, language=language, out=self.root / language)["language"]["matched_folder"])
+
+    def test_a_language_the_app_does_not_ship_stops_everything_before_a_change(self):
+        for language in ("fr", "ko-KR", "pt-PT", "zh-Hant", "de"):
+            fake = self.fake()
+            with self.subTest(language), self.assertRaisesRegex(ValueError, "入っていない") as caught:
+                self.go(fake, language=language, tidy=True)
+            self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None)], fake.subs())
+            self.assertFalse(self.out.exists())
+            self.assertIn("en、ja、pt-BR、zh-Hans", str(caught.exception))
+            self.assertNotIn("Base", str(caught.exception))
+            self.assertNotIn("fr、", str(caught.exception))
+
+    def test_an_app_with_no_language_folders_stops_too(self):
+        for child in list(self.bundle.iterdir()):
+            if child.suffix == ".lproj" and child.is_dir():
+                child.rmdir()
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, "なし"):
+            self.go(fake, language="en")
+        self.assertNotIn(("launch", None), fake.subs())
+
+    def test_a_long_list_of_languages_is_cut_short(self):
+        for number in range(30):
+            (self.bundle / f"x{number:02d}.lproj").mkdir()
+        with self.assertRaisesRegex(ValueError, "…"):
+            self.go(self.fake(), language="de")
+
+    def test_an_app_that_is_not_installed_or_not_findable_stops_before_a_change(self):
+        for label, fake in (("exit code", self.fake(container_code=1)), ("no output", Fake(bundle=None)),
+                            ("relative path", Fake(bundle="Sample.app")), ("not an app folder", Fake(bundle=self.root)),
+                            ("missing folder", Fake(bundle=self.root / "Nope.app")),
+                            ("two lines", Fake(bundle=f"{self.bundle}\n{self.bundle}")), ("a file", Fake(bundle=self.bundle / "Info.plist"))):
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "アプリの場所を取得できません"):
+                self.go(fake)
+            self.assertNotIn(("launch", None), fake.subs())
+            self.assertFalse(self.out.exists())
+
+    def test_an_unreadable_bundle_stops_before_a_change(self):
+        fake = self.fake()
+        with patch("device_capture.app_languages", side_effect=PermissionError("x")), self.assertRaisesRegex(ValueError, "言語フォルダを読めません"):
+            self.go(fake)
+        self.assertNotIn(("launch", None), fake.subs())
+
+    def test_an_app_that_is_not_running_is_not_restarted(self):
+        fake = self.fake(launchctl="1\t0\tUIKitApplication:com.example.other[0x1]\n")
+        with self.assertRaisesRegex(ValueError, "起動していません"):
+            self.go(fake, tidy=True)
+        self.assertEqual([("list", None), ("spawn", None)], fake.subs())
+
+    def test_a_simulator_that_is_not_running_is_not_started_for_a_language(self):
+        fake = self.fake(devices=[])
+        with self.assertRaisesRegex(ValueError, "起動しません"):
+            self.go(fake)
+        self.assertEqual([("list", None)], fake.subs())
+
+
+class PutBackTests(Languages):
+    def assert_put_back(self, fake, out, tidy=False):
+        launches = fake.launch_args()
+        self.assertEqual([], launches[-1], "the last launch is the one without a language")
+        self.assertEqual(2, len(launches))
+        if tidy:
+            self.assertEqual(("status_bar", "clear"), fake.subs()[-1])
+        self.assertFalse(out.exists())
+
+    def test_the_app_is_started_again_after_every_kind_of_failure(self):
+        cases = (("restart fails", dict(launches=[1])),
+                 ("restart times out", dict(raises={"launch": subprocess.TimeoutExpired(["xcrun"], 30), "launch_on": (1,)})),
+                 ("app is gone after the restart", dict(after_launch="")),
+                 ("shot fails", dict(shot=1)), ("no file appears", dict(picture=None)), ("not a png", dict(picture=b"hello")),
+                 ("shot times out", dict(raises={"io": subprocess.TimeoutExpired(["xcrun"], 30)})),
+                 ("tool vanishes", dict(raises={"io": FileNotFoundError("x")})))
+        for tidy in (False, True):
+            for label, options in cases:
+                fake = self.fake(**options)
+                out = self.root / f"{label}-{tidy}".replace(" ", "-")
+                with self.subTest(label, tidy=tidy), self.assertRaises(ValueError):
+                    self.go(fake, tidy=tidy, out=out)
+                self.assert_put_back(fake, out, tidy)
+
+    def test_the_app_is_started_again_when_the_run_is_interrupted(self):
+        fake = self.fake(raises={"io": KeyboardInterrupt()})
+        with self.assertRaises(KeyboardInterrupt):
+            self.go(fake, tidy=True)
+        self.assert_put_back(fake, self.out, tidy=True)
+
+    def test_the_wait_being_interrupted_still_starts_the_app_again(self):
+        self.sleep.side_effect = KeyboardInterrupt()
+        fake = self.fake()
+        with self.assertRaises(KeyboardInterrupt):
+            self.go(fake, tidy=True)
+        self.assert_put_back(fake, self.out, tidy=True)
+
+    def test_a_restart_that_cannot_be_undone_says_how_after_a_good_shot(self):
+        cases = (dict(launches=[0, 1]), dict(raises={"launch": subprocess.TimeoutExpired(["xcrun"], 30), "launch_on": (2,)}),
+                 dict(raises={"launch": FileNotFoundError("x"), "launch_on": (2,)}))
+        for number, options in enumerate(cases):
+            fake = self.fake(**options)
+            out = self.root / f"good-{number}"
+            with self.subTest(list(options)):
+                result = self.go(fake, out=out)
+                command = f"xcrun simctl launch --terminate-running-process {UDID} {APP}"
+                self.assertEqual((False, command), (result["language"]["restored"], result["language"]["restore_command"]))
+                self.assertTrue(any(command in note for note in result["notes"]))
+                self.assertTrue((out / "01.png").is_file())
+
+    def test_a_restart_that_cannot_be_undone_says_how_after_a_failed_shot(self):
+        command = f"xcrun simctl launch --terminate-running-process {UDID} {APP}"
+        with self.assertRaisesRegex(ValueError, re.escape(command)):
+            self.go(self.fake(launches=[0, 1], shot=1))
+
+    def test_both_commands_are_named_when_neither_the_app_nor_the_status_bar_comes_back(self):
+        app = f"xcrun simctl launch --terminate-running-process {UDID} {APP}"
+        bar = f"xcrun simctl status_bar {UDID} clear"
+        with self.assertRaises(ValueError) as caught:
+            self.go(self.fake(launches=[0, 1], clear=1, shot=1), tidy=True)
+        self.assertIn(app, str(caught.exception))
+        self.assertIn(bar, str(caught.exception))
+        result = self.go(self.fake(launches=[0, 1], clear=1), tidy=True, out=self.root / "ok")
+        self.assertEqual((False, False), (result["language"]["restored"], result["status_bar"]["restored"]))
+        self.assertIn(app, " ".join(result["notes"]))
+        self.assertIn(bar, " ".join(result["notes"]))
+
+    def test_the_status_bar_is_cleared_even_when_putting_the_app_back_is_interrupted(self):
+        fake = self.fake(raises={"launch": KeyboardInterrupt(), "launch_on": (2,)})
+        with self.assertRaises(KeyboardInterrupt):
+            self.go(fake, tidy=True)
+        self.assertEqual(("status_bar", "clear"), fake.subs()[-1])
+
+    def test_nothing_is_started_again_when_nothing_was_stopped(self):
+        fake = self.fake()
+        with self.assertRaises(ValueError):
+            self.go(fake, language="fr")
+        self.assertEqual([], fake.launch_args())
+
+
+class LanguageCommandTests(Languages):
+    def call(self, **kwargs):
+        options = {"device_action": "shot", "device": UDID, "out": str(self.out), "app": APP, "clean_status_bar": False,
+                   "language": "ja-JP", "relaunch": True, "locale": None, "wait": None}
+        with database(self.workspace) as db:
+            return execute(self.workspace, db, argparse.Namespace(command="device-capture", **{**options, **kwargs}))
+
+    def test_the_command_passes_the_options_on_and_saves_nothing_in_storegate(self):
+        def counts():
+            with database(self.workspace) as db:
+                return {name: db.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+                        for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
+        before = counts()
+        fake = self.fake()
+        with patch("device_capture.subprocess.run", fake):
+            taken = self.call(wait=7, locale="ja_JP", clean_status_bar=True)["device_capture"]
+        self.assertEqual(["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"], fake.launch_args()[0])
+        self.assertEqual((7, True), (taken["language"]["wait_seconds"], taken["language"]["restored"]))
+        self.sleep.assert_called_with(7)
+        self.assertEqual(before, counts())
+
+    def test_the_command_refuses_a_language_without_the_two_flags(self):
+        for options in ({"relaunch": False}, {"app": None}):
+            fake = self.fake()
+            with self.subTest(options), patch("device_capture.subprocess.run", fake), self.assertRaisesRegex(ValueError, "--relaunch"):
+                self.call(**options)
+            self.assertEqual([], fake.calls)
+
+
+class CliTests(unittest.TestCase):
+    """The real command line, with the system's simulator tool left alone: every case here stops before it is called."""
+    def run_cli(self, *args):
+        import os
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(Path(directory) / "ws")}
+            done = subprocess.run([sys.executable, str(Path(device_capture.__file__).with_name("storegate.py")), "device-capture", "shot",
+                                   "--device", UDID, "--out", str(Path(directory) / "out"), *args],
+                                  capture_output=True, encoding="utf-8", env=env, timeout=60, stdin=subprocess.DEVNULL)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_the_new_options_exist_and_a_language_alone_is_refused(self):
+        code, text = self.run_cli("--language", "ja-JP")
+        self.assertNotEqual(0, code)
+        self.assertIn("--relaunch", text)
+        code, text = self.run_cli("--relaunch")
+        self.assertNotEqual(0, code)
+        self.assertIn("--language", text)
+
+    def test_a_wait_that_is_not_a_number_is_refused_by_the_parser(self):
+        code, text = self.run_cli("--language", "ja", "--app", APP, "--relaunch", "--wait", "soon")
+        self.assertEqual(2, code)
+        self.assertIn("--wait", text)
 
 
 if __name__ == "__main__":
