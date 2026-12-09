@@ -464,7 +464,7 @@ def workflows(release, state, readbacks):
     flown = (any(row["outcome"] == "pass" for row in testing.get("stages", {}).get("installation", []))
              and not held_operations(testing))
     return {"default_phase": "production" if published and "production" in phases else default, "phases": phases,
-            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING, flown, published)
+            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING, flown, published, journeys[phase]["next"])
                        for phase, steps in phases.items()},
             "journey": journeys,
             "pending_audits": audits,

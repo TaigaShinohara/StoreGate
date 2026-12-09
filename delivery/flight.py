@@ -29,8 +29,9 @@ def systems(checks, non_gating, test_steps=None, flown=False):
     return result
 
 
-def flight(phase, steps, checks, non_gating, flown=False, published=False):
-    """flown はテスト版を端末に入れて保留なく確かめた事実、published は過去に公開を確認した記録。"""
+def flight(phase, steps, checks, non_gating, flown=False, published=False, focus=None):
+    """flown はテスト版を端末に入れて保留なく確かめた事実、published は過去に公開を確認した記録。
+    focus は現在地パネル（journey.next）が示す一手。テスト phase のホールドはこれで判定し、パネルの要対応と揃える。"""
     parts = systems(checks, non_gating, steps if phase == "test" else None, flown)
     counted = [item for item in parts if item["status"] != "none"]
     ready = sum(item["status"] == "complete" for item in counted)
@@ -43,6 +44,8 @@ def flight(phase, steps, checks, non_gating, flown=False, published=False):
     else:
         attention = ""
     reason = first["reason"]
+    # テスト phase の工程には前提条件（アカウント・成果物など）が現れないので、パネルが選んだ一手で止まっているかを見る。
+    held = (focus or first) if phase == "test" else first
     if code == "complete" or phase == "production" and published:
         # 公開は起きた事実として残し、後から古くなった確認とは分けて伝える。
         state, label, headline = "launched", "打ち上げ成功", "打ち上げ成功。公開を確認した版です"
@@ -60,7 +63,7 @@ def flight(phase, steps, checks, non_gating, flown=False, published=False):
     elif code == "publication":
         state, label = "confirming", "公開を確認中" + attention
         headline = "打ち上げを追跡中。予定地域での公開を確認します" + ("・要対応あり" if attention else "")
-    elif code == "review_feedback" or first["state"] == "blocked" and (
+    elif code == "review_feedback" or held["state"] == "blocked" and (
             phase == "test" or code in failed or code in ("store_build", "store_connection")):
         # 作業名は言わない。次にする作業は journey.next だけが示し、止まっている事実だけをここで伝える。
         state, label, headline = "hold", "ホールド", "ホールド：要対応あり"
