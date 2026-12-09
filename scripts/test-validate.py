@@ -233,6 +233,71 @@ def size_entry(**over):
     return base
 
 
+def run_play_rules(*entries):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "rules.json")
+        with open(path, "w") as f:
+            json.dump({"version": "0", "screenshot_rules": list(entries)}, f)
+        env = dict(os.environ, PLAY_SCREENSHOT_RULES_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+def play_entry(**over):
+    base = {"id": "TEST-PLAY-PHONE", "family": "google-play", "kind": "phone", "status": "verified", "title": "phone",
+            "min_side": 320, "max_side": 3840, "max_ratio": 2.3, "source_url": "https://example.org/play",
+            "verified_on": day(-1), "source_note": "Fixture"}
+    base.update(over)
+    return base
+
+
+class TestPlayScreenshotRules(unittest.TestCase):
+    def test_verified_entries_pass(self):
+        rc, out = run_play_rules(play_entry(), play_entry(id="TEST-PLAY-FORMAT", kind="format", title="form", max_bytes=8388608, alpha_allowed=False,
+                                                          min_side=None, max_side=None, max_ratio=None))
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_entry_fails(self):
+        for over, word in (({"min_side": "320"}, "whole pixels"), ({"min_side": 4000}, "whole pixels"), ({"max_side": 0}, "whole pixels"),
+                           ({"max_ratio": True}, "max_ratio"), ({"max_ratio": 0.5}, "max_ratio"), ({"max_ratio": "2.3"}, "max_ratio"),
+                           ({"verified_on": day(3)}, "in the future"), ({"verified_on": None}, "verified_on"),
+                           ({"source_url": "docs/GOOGLE-PLAY.md"}, "https"), ({"source_note": " "}, "source_note"), ({"kind": "foldable"}, "must be one of"),
+                           ({"status": "maybe"}, "must be verified or unverified"), ({"title": ""}, "missing title")):
+            rc, out = run_play_rules(play_entry(**over))
+            self.assertEqual(rc, 1, over)
+            self.assertIn(word, out, over)
+
+    def test_the_file_form_needs_its_own_numbers(self):
+        for over in ({"max_bytes": "8"}, {"max_bytes": 0}, {"alpha_allowed": "no"}):
+            rc, out = run_play_rules(play_entry(kind="format", title="form", **{"max_bytes": 8388608, "alpha_allowed": False, **over}))
+            self.assertEqual(rc, 1, over)
+            self.assertIn("max_bytes", out)
+
+    def test_a_kind_or_an_id_listed_twice_fails(self):
+        rc, out = run_play_rules(play_entry(), play_entry(id="OTHER"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("a second time", out)
+        rc, out = run_play_rules(play_entry(), play_entry(kind="tablet"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("listed twice", out)
+
+    def test_an_unverified_entry_states_no_number(self):
+        rc, out = run_play_rules(play_entry(status="unverified"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unverified but states", out)
+        entry = play_entry(status="unverified")
+        for key in ("min_side", "max_side", "max_ratio", "verified_on"):
+            del entry[key]
+        rc, out = run_play_rules(entry)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_play_rules(play_entry(verified_on=day(-181)))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
 class TestScreenshotSizes(unittest.TestCase):
     def test_a_verified_entry_passes(self):
         rc, out = run_sizes(size_entry())
