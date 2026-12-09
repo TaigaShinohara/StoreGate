@@ -311,5 +311,52 @@ class TestAppPreviewSpecs(unittest.TestCase):
         self.assertIn("Re-read", out)
 
 
+
+def run_lookup(change):
+    with open(os.path.join(ROOT, "data", "store-lookup-facts.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    change(data)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "lookup.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        env = dict(os.environ, LOOKUP_FACTS_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+class TestLookupFacts(unittest.TestCase):
+    def test_the_real_file_passes(self):
+        rc, out = run_lookup(lambda data: None)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_fact_fails(self):
+        first = lambda d: d["lookup_facts"][0]
+        unread = lambda d: next(e for e in d["lookup_facts"] if e["status"] == "unverified")
+        cases = (
+            (lambda d: first(d).update(source_url="docs/APPLE.md"), "https"),
+            (lambda d: first(d).update(endpoint="http://lookup.example.com/"), "endpoint that is not"),
+            (lambda d: first(d).pop("endpoint"), "needs the endpoint"),
+            (lambda d: first(d).update(fact=""), "needs fact"),
+            (lambda d: first(d).update(source_note=""), "needs source_note"),
+            (lambda d: first(d).update(verified_on=day(3)), "in the future"),
+            (lambda d: first(d).update(status="observed"), "must be verified or unverified"),
+            (lambda d: unread(d).update(fact="The country parameter selects a storefront."), "unverified but states"),
+            (lambda d: unread(d).update(verified_on=day(0)), "unverified but states"),
+            (lambda d: d["lookup_facts"].append(dict(first(d))), "listed twice"),
+            (lambda d: d.update(lookup_facts={}), "Failed to parse"),
+        )
+        for change, word in cases:
+            rc, out = run_lookup(change)
+            self.assertEqual(rc, 1, word)
+            self.assertIn(word, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_lookup(lambda d: d["lookup_facts"][0].update(verified_on=day(-181)))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
 if __name__ == "__main__":
     unittest.main()

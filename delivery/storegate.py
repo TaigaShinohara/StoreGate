@@ -25,6 +25,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
                     declaration_questions, identity as intake_identity, open_questions, registration_matches, save_answers,
                     unresolved as unanswered)
 import app_preview
+import store_lookup
 import fixplan
 from idrules import bundle_problem
 from jdk import resolve_jdk
@@ -2008,6 +2009,11 @@ def parse():
     noted.add_argument("--values-json", help="store.listing_text のみ。画面の掲載文を {言語: {項目: 文}} で渡す")
     noted.add_argument("--source", help="読み取った管理画面のURL")
     commands.add_parser("tester-check", help="標準入力のテスターのメールアドレスを数える（件数と無効の位置だけを出す。アドレスは保存も表示もしない）")
+    looked = commands.add_parser("published-check", help="公開中の版とBundle IDを、Appleの公開情報と照合する（実行したときだけ通信する。読み取りだけで、何も保存しない。手入力は書き換えない）")
+    looked.add_argument("--store-id", required=True, help="App Storeの数字のアプリID（URLやアプリ名は受け取らない）")
+    looked.add_argument("--country", required=True, help="照合するストアの国コード（例: jp）。公開情報は国で違う")
+    looked.add_argument("--published-version", help="手入力した公開中の版。指定すると照合する")
+    looked.add_argument("--bundle", help="手入力したBundle ID。指定すると照合する")
     previewed = commands.add_parser("preview-check", help="App Preview動画のヘッダーを読み、Appleの仕様（拡張子・容量・長さ・解像度・コーデック）と照合する（読み取りだけ。何も保存しない）")
     previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ")
     previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
@@ -2204,6 +2210,9 @@ def execute(folder, db, args, *, already_locked=False):
         return adopt_update(folder, db, args)
     if command == "tester-check":
         return {"testers": testers.check(sys.stdin.read())}
+    if command == "published-check":
+        return {"published_check": store_lookup.check(args.store_id, args.country, args.published_version, args.bundle,
+                                                      fetch=store_lookup.fetch)}
     if command == "preview-check":
         return {"preview_check": app_preview.check(args.path, args.kind)}
     if command == "pages-check":

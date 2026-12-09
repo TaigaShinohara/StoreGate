@@ -231,6 +231,7 @@ def main():
     validate_id_rules()
     validate_screenshot_sizes()
     validate_app_preview_specs()
+    validate_lookup_facts()
     validate_update_checks()
     check_versions()
     return finish(
@@ -503,6 +504,56 @@ def validate_screenshot_sizes():
                 warnings.append(f"screenshot size '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+LOOKUP_FACTS = os.environ.get("LOOKUP_FACTS_FILE", os.path.join(ROOT, "data", "store-lookup-facts.json"))
+
+
+def validate_lookup_facts():
+    """What the operator's pages state about the public lookup. A verified fact carries the day it was read; an
+    unverified one states nothing, so the code can tell a documented behaviour from an observed one."""
+    try:
+        with open(LOOKUP_FACTS, encoding="utf-8") as f:
+            entries = json.load(f)["lookup_facts"]
+        if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+            raise ValueError("lookup_facts must be a list of objects")
+    except Exception as e:
+        errors.append(f"Failed to parse store-lookup-facts.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"lookup fact '{did}' is listed twice")
+        seen_ids.add(did)
+        for key in ("id", "status", "title", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"lookup fact '{did}' is missing {key}")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"lookup fact '{did}' has a source_url that is not an https address")
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"lookup fact '{did}' has status '{status}', must be verified or unverified")
+        elif status == "unverified" and any(k in d for k in ("fact", "endpoint", "verified_on")):
+            errors.append(f"lookup fact '{did}' is unverified but states a fact, an endpoint or a read date")
+        elif status == "verified":
+            for key in ("fact", "source_note"):
+                if not str(d.get(key) or "").strip():
+                    errors.append(f"lookup fact '{did}' needs {key}")
+            if "endpoint" in d and not str(d["endpoint"]).startswith("https://"):
+                errors.append(f"lookup fact '{did}' has an endpoint that is not an https address")
+            day = parse_day(d.get("verified_on"))
+            if not day:
+                errors.append(f"lookup fact '{did}' needs verified_on as YYYY-MM-DD")
+            elif day > today:
+                errors.append(f"lookup fact '{did}' has verified_on {day} in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"lookup fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+    by_id = {d.get("id"): d for d in entries}
+    asked = by_id.get("APPLE-LOOKUP-BY-ID", {})
+    if asked.get("status") == "verified" and not asked.get("endpoint"):
+        errors.append("lookup fact 'APPLE-LOOKUP-BY-ID' needs the endpoint published-check asks")
+
+
 APP_PREVIEW_SPECS = os.environ.get("APP_PREVIEW_SPECS_FILE", os.path.join(ROOT, "data", "store-app-preview-specs.json"))
 
 
@@ -659,7 +710,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-app-preview-specs.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-app-preview-specs.json", "store-lookup-facts.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
