@@ -222,4 +222,4 @@ Checked on 2026-12-09 on one emulator: Android Emulator 36.3.10.0, system image 
 - Another language, several languages and a tidy status bar for Android. Android changes an app's language through the device's per-app language setting, which stays on the device after the run, so a later stage has to read the old value and put it back.
 - A picture taken from an app that blocks screenshots (`FLAG_SECURE`) is black, and the command does not notice. Neither does it notice a blank picture.
 - Converting a picture to a 24-bit PNG, or any change to a picture.
-- Putting pictures into the store pack or the image manifest.
+- Putting pictures into the store pack or the image manifest. `device-capture import` takes the pictures of an iOS Simulator only, and refuses an Android release.
