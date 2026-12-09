@@ -42,6 +42,10 @@ def listing(*devices):
 
 
 STANDARD = object()
+# What `defaults read NSGlobalDomain AppleLanguages` and `... AppleLocale` printed on a real iOS 27.2 simulator (Xcode 27.2,
+# a simulator in Japanese, read on 2026-12-09).
+SYSTEM_LANGUAGES = '(\n    "ja-JP",\n    "en-JP"\n)\n'
+SYSTEM_LOCALE = "ja_JP\n"
 
 
 class Fake:
@@ -54,13 +58,15 @@ class Fake:
     number of the launch after which the app is no longer in the process list."""
     def __init__(self, devices=None, launchctl=f"123\t0\tUIKitApplication:{APP}[0xabc][rb-legacy]\n", overrides="",
                  shot=0, override=0, clear=0, picture=STANDARD, raises=None, launches=(), bundle=None, container_code=0,
-                 after_launch=None, pictures=None, io_codes=None, gone_after=None):
+                 after_launch=None, pictures=None, io_codes=None, gone_after=None, system_languages=SYSTEM_LANGUAGES,
+                 system_locale=SYSTEM_LOCALE, defaults_code=0):
         self.devices = devices if devices is not None else [(UDID, "iPhone 17 Pro Max", "Booted", "iPhone-17-Pro-Max")]
         self.launchctl, self.overrides, self.codes = launchctl, overrides, {"shot": shot, "override": override, "clear": clear}
         self.picture = png(*IPHONE_LARGE) if picture is STANDARD else picture
         self.raises = raises or {}
         self.launches, self.bundle, self.container_code, self.after_launch = list(launches), bundle, container_code, after_launch
         self.pictures, self.io_codes, self.gone_after = pictures, io_codes, gone_after
+        self.system_languages, self.system_locale, self.defaults_code = system_languages, system_locale, defaults_code
         self.launched = 0
         self.shots = 0
         self.calls = []
@@ -81,6 +87,8 @@ class Fake:
             return done(self.container_code, f"{self.bundle}\n" if self.bundle is not None else "")
         if sub == "launch":
             return done(self.launches[self.launched - 1] if self.launched <= len(self.launches) else 0, f"{argv[-1]}: 1\n")
+        if sub == "spawn" and argv[4] == "defaults":
+            return done(self.defaults_code, {"AppleLanguages": self.system_languages, "AppleLocale": self.system_locale}[argv[7]])
         if sub == "spawn":
             if self.gone_after is not None and self.launched >= self.gone_after:
                 return done(0, "")
@@ -109,6 +117,10 @@ class Fake:
 
     def subs(self):
         return [(argv[2], argv[4] if argv[2] == "status_bar" else None) for argv, _ in self.calls]
+
+    def defaults_calls(self):
+        """The argument list of every `defaults` call, after `spawn <device>`."""
+        return [argv[4:] for argv, _ in self.calls if argv[2] == "spawn" and argv[4] == "defaults"]
 
     def launch_args(self):
         """The argument list of every launch, after the app ID."""
@@ -497,7 +509,9 @@ class ShapeTests(unittest.TestCase):
             ["status_bar", UDID, "list"], ["status_bar", UDID, "clear"], ["status_bar", UDID, "override", *TIDY],
             ["io", UDID, "screenshot", "--type=png", "--mask=ignored", "/tmp/shots/.shot-0A1B2C3D.part"],
             launch_form(), launch_form("-AppleLanguages", "(ja-JP)"), launch_form("-AppleLanguages", "(ja)"),
-            launch_form("-AppleLanguages", "(zh-Hans)", "-AppleLocale", "ja_JP"))
+            launch_form("-AppleLanguages", "(zh-Hans)", "-AppleLocale", "ja_JP"),
+            ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLanguages"],
+            ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLocale"])
     BAD = (["list"], ["list", "-j", "runtimes"], ["list", "-j", "devices", "x"],
            ["spawn", UDID, "sh", "-c", "id"], ["spawn", UDID, "launchctl", "list", "x"], ["spawn", UDID, "launchctl", "remove", "x"], ["spawn", UDID],
            ["get_app_container", UDID, APP, "data"], ["get_app_container", UDID], ["get_app_container", "x", APP], ["get_app_container", UDID, "-x"],
@@ -516,7 +530,20 @@ class ShapeTests(unittest.TestCase):
            launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja-JP"), launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "JA_JP"),
            launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-x", "1"), launch_form("-AppleLanguages", "(ja)", "x"),
            ["launch", "--terminate-running-process", "x", APP], ["launch", "--terminate-running-process", UDID, "-x"],
-           ["install", UDID, "/tmp/a.app"], ["terminate", UDID, APP], ["boot", UDID], ["openurl", UDID, "x://y"])
+           ["install", UDID, "/tmp/a.app"], ["terminate", UDID, APP], ["boot", UDID], ["openurl", UDID, "x://y"],
+           # The simulator's own settings are read and never written: only these two keys, only `read`, only the global domain.
+           ["spawn", UDID, "defaults", "write", "NSGlobalDomain", "AppleLanguages"], ["spawn", UDID, "defaults", "write", "NSGlobalDomain", "AppleLocale"],
+           ["spawn", UDID, "defaults", "write", "NSGlobalDomain", "AppleLanguages", "-array", "ja"],
+           ["spawn", UDID, "defaults", "delete", "NSGlobalDomain", "AppleLanguages"], ["spawn", UDID, "defaults", "import", "NSGlobalDomain", "AppleLanguages"],
+           ["spawn", UDID, "defaults", "read", "NSGlobalDomain"], ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLanguages", "x"],
+           ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleKeyboards"], ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLanguage"],
+           ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "applelanguages"], ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLanguages "],
+           ["spawn", UDID, "defaults", "read", "-g", "AppleLanguages"], ["spawn", UDID, "defaults", "read", "com.apple.springboard", "AppleLanguages"],
+           ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "-array"], ["spawn", UDID, "defaults", "read", "AppleLanguages"],
+           ["spawn", UDID, "defaults"], ["spawn", UDID, "defaults", "read"], ["spawn", "x", "defaults", "read", "NSGlobalDomain", "AppleLanguages"],
+           ["spawn", "--standalone", UDID, "defaults", "read", "NSGlobalDomain", "AppleLanguages"],
+           ["spawn", UDID, "launchctl", "read", "NSGlobalDomain", "AppleLanguages"], ["spawn", UDID, "sh", "read", "NSGlobalDomain", "AppleLanguages"],
+           ["spawn", UDID, "/usr/bin/defaults", "read", "NSGlobalDomain", "AppleLanguages"])
 
     def test_every_call_this_module_makes_has_an_allowed_shape(self):
         for args in self.GOOD:
@@ -656,8 +683,8 @@ class RelaunchTests(Languages):
     def test_the_app_is_restarted_in_the_language_then_shot_then_started_again_without_it(self):
         fake = self.fake()
         result = self.go(fake)
-        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("launch", None), ("spawn", None),
-                          ("io", None), ("launch", None)], fake.subs())
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None),
+                          ("launch", None), ("spawn", None), ("io", None), ("launch", None)], fake.subs())
         self.assertEqual([["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"], []], fake.launch_args())
         first = [argv for argv, _ in fake.calls if argv[2] == "launch"][0]
         self.assertEqual([XCRUN, "simctl", "launch", "--terminate-running-process", UDID, APP], first[:6])
@@ -695,6 +722,11 @@ class RelaunchTests(Languages):
         self.assertEqual(["-AppleLanguages", "(ja)"], fake.launch_args()[0])
         self.assertIsNone(result["language"]["locale"])
         self.assertTrue(any("--locale" in note for note in result["notes"]))
+        # On a real simulator (2026-12-09), `--language en` alone kept the region's short date and currency, while the spelled-out
+        # date followed the language, so the note must say both: what stays and what can change.
+        [note] = [note for note in result["notes"] if "--locale" in note]
+        for word in ("地域の書式", "シミュレータの設定のまま", "言語に従って"):
+            self.assertIn(word, note)
         fake = self.fake()
         result = self.go(fake, language="zh-Hans", locale="zh_CN", out=self.root / "b")
         self.assertEqual(["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"], fake.launch_args()[0])
@@ -723,7 +755,8 @@ class RelaunchTests(Languages):
     def test_the_status_bar_is_tidied_around_the_restart_and_cleared_last(self):
         fake = self.fake()
         result = self.go(fake, tidy=True)
-        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("status_bar", "list"), ("status_bar", "override"),
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None),
+                          ("status_bar", "list"), ("status_bar", "override"),
                           ("launch", None), ("spawn", None), ("io", None), ("launch", None), ("status_bar", "clear")], fake.subs())
         self.assertEqual({"requested": True, "changed": True, "restored": True}, result["status_bar"])
 
@@ -953,7 +986,7 @@ class ManyShotTests(Languages):
     def test_each_language_is_restarted_waited_for_and_shot_in_turn_and_the_app_is_started_again_once(self):
         fake = self.fake()
         result = self.go(fake, language=TWO)
-        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None),
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None),
                           ("launch", None), ("spawn", None), ("io", None),
                           ("launch", None), ("spawn", None), ("io", None),
                           ("launch", None)], fake.subs())
@@ -1009,6 +1042,8 @@ class ManyShotTests(Languages):
         self.assertEqual(1, len(note))
         self.assertIn("ja", note[0])
         self.assertNotIn("en-US", note[0])
+        for word in ("地域の書式", "シミュレータの設定のまま", "言語に従って"):
+            self.assertIn(word, note[0])
 
     def test_the_languages_are_matched_to_the_folders_the_app_ships_each_on_its_own(self):
         result = self.go(self.fake(), language=["en-US", "zh-Hans-CN", "pt-BR"])
@@ -1068,7 +1103,7 @@ class ManyShotTests(Languages):
         for result, folder in ((first, "a"), (second, "b")):
             result["file"]["path"] = result["file"]["path"].replace(str((self.root / folder).resolve()), "OUT")
         self.assertEqual(first, second)
-        self.assertEqual({"device", "app", "file", "size", "status_bar", "notes", "language"}, set(second))
+        self.assertEqual({"device", "app", "file", "size", "status_bar", "notes", "language"}, set(second) - {"system_language"})
         self.assertTrue((self.root / "b" / "01.png").is_file())
         self.assertFalse((self.root / "b" / "ja-JP").exists())
 
@@ -1552,9 +1587,10 @@ class ContentCheckTests(Languages):
     def test_a_blank_picture_still_gets_its_app_and_status_bar_put_back(self):
         fake = self.fake(picture=self.BLANK)
         result = self.go(fake, tidy=True)
-        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("status_bar", "list"),
-                          ("status_bar", "override"), ("launch", None), ("spawn", None), ("io", None), ("launch", None),
-                          ("status_bar", "clear")], fake.subs())
+        # The two spawns after the container read the simulator's own language and region, which is not this check's.
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None),
+                          ("status_bar", "list"), ("status_bar", "override"), ("launch", None), ("spawn", None), ("io", None),
+                          ("launch", None), ("status_bar", "clear")], fake.subs())
         self.assertEqual({"requested": True, "changed": True, "restored": True}, result["status_bar"])
         self.assertTrue(result["language"]["restored"])
 
@@ -1703,10 +1739,282 @@ class CliTests(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertIn("--relaunch", text)
 
+    def test_the_system_language_flag_exists_and_needs_a_language(self):
+        code, text = self.run_cli("--require-system-language")
+        self.assertNotEqual(0, code)
+        self.assertIn("--language", text)
+        self.assertNotIn("unrecognized", text)
+        code, text = self.run_cli("--language", "ja", "--language", "en", "--app", APP, "--relaunch", "--require-system-language")
+        self.assertNotEqual(0, code)
+        self.assertIn("言語を1つだけ", text)
+        self.assertNotIn("unrecognized", text)
+
     def test_a_wait_that_is_not_a_number_is_refused_by_the_parser(self):
         code, text = self.run_cli("--language", "ja", "--app", APP, "--relaunch", "--wait", "soon")
         self.assertEqual(2, code)
         self.assertIn("--wait", text)
+
+
+def defaults_array(*items):
+    """What `defaults read` prints for an array of strings: quoted when it has a hyphen or more, plain when it has not."""
+    quoted = [item if item.isalnum() else f'"{item}"' for item in items]
+    return "(\n" + ",\n".join(f"    {item}" for item in quoted) + ("\n" if quoted else "") + ")\n"
+
+
+class SystemLanguageReadTests(Languages):
+    """The simulator's own language is read with `defaults read` and never written."""
+    def read(self, **kwargs):
+        fake = self.fake(**kwargs)
+        with patch("device_capture.subprocess.run", fake):
+            return device_capture.read_system_language(UDID), fake
+
+    def test_the_answer_of_a_real_simulator_is_read(self):
+        # Read on a real iOS 27.2 simulator (Xcode 27.2, in Japanese) on 2026-12-09.
+        system, fake = self.read()
+        self.assertEqual({"primary": "ja-JP", "languages": ["ja-JP", "en-JP"], "locale": "ja_JP"}, system)
+        self.assertEqual([["defaults", "read", "NSGlobalDomain", "AppleLanguages"], ["defaults", "read", "NSGlobalDomain", "AppleLocale"]],
+                         fake.defaults_calls())
+        self.assertEqual({15}, {kwargs["timeout"] for _, kwargs in fake.calls})
+
+    def test_a_plain_entry_is_read_as_well_as_a_quoted_one_and_the_first_is_the_primary(self):
+        system, _ = self.read(system_languages=defaults_array("en", "ja-JP", "zh-Hans-CN"))
+        self.assertEqual((["en", "ja-JP", "zh-Hans-CN"], "en"), (system["languages"], system["primary"]))
+
+    def test_the_spelling_is_made_standard_and_a_repeat_is_left_out(self):
+        system, _ = self.read(system_languages=defaults_array("JA-jp", "ja-JP", "zh-hans"))
+        self.assertEqual(["ja-JP", "zh-Hans"], system["languages"])
+
+    def test_an_entry_that_is_not_a_language_tag_is_left_out_and_never_passed_on(self):
+        hostile = defaults_array("--console", "ja;id", "ja_JP", "日本語", "x" * 80, "en-US")
+        system, _ = self.read(system_languages=hostile)
+        self.assertEqual((["en-US"], "en-US"), (system["languages"], system["primary"]))
+
+    def test_the_list_is_cut_at_the_limit(self):
+        many = [f"a{chr(97 + number)}" for number in range(20)]
+        system, _ = self.read(system_languages=defaults_array(*many))
+        self.assertEqual(device_capture.SYSTEM_LANGUAGES_LIMIT, len(system["languages"]))
+
+    def test_an_answer_that_cannot_be_read_gives_no_language_and_no_error(self):
+        for label, kwargs in (("a failing exit code", {"defaults_code": 1}), ("an empty array", {"system_languages": "(\n)\n"}),
+                              ("an empty text", {"system_languages": ""}), ("not an array", {"system_languages": "ja-JP\n"}),
+                              ("an unclosed array", {"system_languages": "(\n    \"ja-JP\"\n"}),
+                              ("only hostile entries", {"system_languages": defaults_array("--x", "ja;id")})):
+            with self.subTest(label):
+                system, _ = self.read(**kwargs)
+                self.assertEqual(({"primary": None, "languages": []}), {key: system[key] for key in ("primary", "languages")})
+
+    def test_a_timeout_or_a_missing_tool_gives_no_language_and_no_error(self):
+        for error in (subprocess.TimeoutExpired(["xcrun"], 15), FileNotFoundError("x"), PermissionError("x")):
+            with self.subTest(type(error).__name__):
+                system, _ = self.read(raises={"spawn": error})
+                self.assertEqual((None, [], None), (system["primary"], system["languages"], system["locale"]))
+
+    def test_the_region_is_only_reported_when_it_has_the_shape_of_one(self):
+        for text, locale in (("ja_JP\n", "ja_JP"), ("en_US@rg=jpzzzz\n", "en_US@rg=jpzzzz"), ("ja_JP@calendar=japanese;numbers=jpan\n", "ja_JP@calendar=japanese;numbers=jpan"),
+                             ("ja JP\n", None), ("ja_JP\nx\n", None), ("", None), ("x", None), ("a" * 80, None), ("$(id)", None), ("ja_JP`id`", None)):
+            with self.subTest(text):
+                system, _ = self.read(system_locale=text)
+                self.assertEqual(locale, system["locale"])
+
+    def test_an_unreadable_region_does_not_hide_the_language(self):
+        system, _ = self.read(system_locale="")
+        self.assertEqual(("ja-JP", None), (system["primary"], system["locale"]))
+
+
+class SystemRelationTests(unittest.TestCase):
+    def test_how_the_simulators_language_relates_to_the_one_asked_for(self):
+        for primary, asked, relation in (
+                ("ja-JP", "ja-JP", "same"), ("ja-JP", "ja", "same"), ("ja", "ja-JP", "same"), ("en-US", "en", "same"), ("en", "en-GB", "same"),
+                ("zh-Hans-CN", "zh-Hans", "same"), ("zh-Hans", "zh-Hans-CN", "same"), ("JA-jp", "ja-JP", "same"),
+                ("en-US", "en-GB", "other_variant"), ("en-JP", "en-US", "other_variant"), ("zh-Hans", "zh-Hant", "other_variant"),
+                ("zh-Hans-CN", "zh-Hant-TW", "other_variant"), ("pt-BR", "pt-PT", "other_variant"), ("es-419", "es-MX", "other_variant"),
+                ("zh-Hans-CN", "zh-CN", "other_variant"),
+                ("ja-JP", "en-US", "different"), ("en-US", "ja", "different"), ("zh-Hans", "ja-JP", "different"), ("fr", "fil", "different"),
+                ("es", "en", "different"),
+                (None, "ja-JP", "unknown"), (None, "en", "unknown")):
+            with self.subTest(f"{primary} / {asked}"):
+                self.assertEqual(relation, device_capture.system_relation(primary, asked))
+
+
+class SystemLanguageShotTests(Languages):
+    def test_the_system_language_is_read_before_anything_is_changed(self):
+        fake = self.fake()
+        self.go(fake, tidy=True)
+        subs = fake.subs()
+        first_change = min(subs.index(("status_bar", "list")), subs.index(("launch", None)))
+        reads = [number for number, (argv, _) in enumerate(fake.calls) if argv[2] == "spawn" and argv[4] == "defaults"]
+        self.assertEqual(2, len(reads))
+        self.assertTrue(all(number < first_change for number in reads))
+        self.assertGreater(min(reads), subs.index(("get_app_container", None)))
+
+    def test_only_two_settings_are_read_and_nothing_is_written_in_any_kind_of_run(self):
+        for number, kwargs in enumerate(({}, {"language": TWO}, {"language": "ja-JP", "tidy": True})):
+            fake = self.fake()
+            with self.subTest(kwargs):
+                self.go(fake, out=self.root / f"run{number}", **kwargs)
+                self.assertEqual([["defaults", "read", "NSGlobalDomain", "AppleLanguages"], ["defaults", "read", "NSGlobalDomain", "AppleLocale"]],
+                                 fake.defaults_calls())
+                allowed = {"list", "spawn", "get_app_container", "launch", "io"} | ({"status_bar"} if kwargs.get("tidy") else set())
+                self.assertEqual(allowed, {name for name, _ in fake.subs()})
+
+    def test_a_shot_without_a_language_reads_nothing_of_the_simulators_settings(self):
+        fake = self.fake()
+        result = self.run_shot(fake, app=APP)
+        self.assertEqual([], fake.defaults_calls())
+        self.assertNotIn("system_language", result)
+
+    def test_a_language_the_app_does_not_ship_is_refused_before_the_settings_are_read(self):
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, "入っていない"):
+            self.go(fake, language="fr", require_system_language=True)
+        self.assertEqual([], fake.defaults_calls())
+
+    def test_the_result_names_the_system_language_and_how_it_relates(self):
+        result = self.go(self.fake())
+        self.assertEqual({"primary": "ja-JP", "languages": ["ja-JP", "en-JP"], "locale": "ja_JP",
+                          "requested": [{"language": "ja-JP", "relation": "same"}], "required": False}, result["system_language"])
+
+    def test_the_same_language_says_the_system_screens_should_follow_and_that_nothing_was_changed(self):
+        notes = " ".join(self.go(self.fake())["notes"])
+        for word in ("シミュレータ本体の言語は変えていません（本体の言語: 「ja-JP」）", "指定した言語と同じなので", "システムの画面も同じ言語のはず", "撮った画像で確かめてください"):
+            self.assertIn(word, notes)
+        self.assertNotIn("元の言語のまま", notes)
+        self.assertNotIn("--require-system-language", notes)
+
+    def test_another_language_says_the_system_screens_stay_as_they_are_and_how_to_get_them_right(self):
+        result = self.go(self.fake(), language="en-US")
+        self.assertEqual([{"language": "en-US", "relation": "different"}], result["system_language"]["requested"])
+        notes = " ".join(result["notes"])
+        for word in ("シミュレータ本体の言語は変えていません（本体の言語: 「ja-JP」）", "「en-US」 は本体の言語と違う", "システムの画面は本体の言語のままです",
+                     "言語ごとにシミュレータを用意", "`--device`", "`--require-system-language`"):
+            self.assertIn(word, notes)
+
+    def test_the_same_language_in_another_script_or_region_is_not_taken_for_the_same(self):
+        result = self.go(self.fake(system_languages=defaults_array("en-US")), language="en-GB")
+        self.assertEqual([{"language": "en-GB", "relation": "other_variant"}], result["system_language"]["requested"])
+        notes = " ".join(result["notes"])
+        self.assertIn("「en-GB」 は本体の言語と同じ言語ですが、字体や地域の書き方が違います", notes)
+        self.assertIn("本体の言語: 「en-US」", notes)
+        self.assertNotIn("指定した言語と同じなので", notes)
+
+    def test_a_run_of_several_languages_says_which_ones_follow_and_which_do_not(self):
+        result = self.go(self.fake(system_languages=defaults_array("ja-JP")), language=["ja-JP", "en-US", "pt-BR"], out=self.root / "many")
+        self.assertEqual(["same", "different", "different"], [entry["relation"] for entry in result["system_language"]["requested"]])
+        notes = " ".join(result["notes"])
+        self.assertIn("「ja-JP」 は本体の言語と同じなので", notes)
+        self.assertIn("「en-US」、「pt-BR」 は本体の言語と違う", notes)
+        self.assertEqual(1, notes.count("シミュレータ本体の言語は変えていません"))
+
+    def test_a_system_language_that_cannot_be_read_does_not_stop_the_shot_and_the_note_says_so(self):
+        result = self.go(self.fake(defaults_code=1))
+        self.assertEqual({"primary": None, "languages": [], "locale": None, "requested": [{"language": "ja-JP", "relation": "unknown"}],
+                          "required": False}, result["system_language"])
+        # The whole note, so that nothing is claimed about the system's screens that was not read.
+        self.assertIn("シミュレータ本体の言語は変えていません。本体の言語を読めなかったため、指定した言語と同じかは確かめていません。"
+                      "キーボードや権限のダイアログなど、システムの画面は本体の言語のままです。", result["notes"])
+        self.assertTrue((self.out / "01.png").is_file())
+
+    def test_without_the_flag_a_language_that_is_not_the_systems_is_shot_all_the_same(self):
+        fake = self.fake(system_languages=defaults_array("en-US"))
+        result = self.go(fake)
+        self.assertTrue((self.out / "01.png").is_file())
+        self.assertEqual(["(ja-JP)"], [args[1] for args in fake.launch_args() if args][:1])
+        self.assertFalse(result["system_language"]["required"])
+
+
+class RequireSystemLanguageTests(Languages):
+    def refused_before_a_change(self, pattern, fake, **kwargs):
+        """A refusal that came after the checks that read and before everything that changes: the app was not restarted,
+        the status bar was not touched, and no folder was made."""
+        with self.assertRaisesRegex(ValueError, pattern) as caught:
+            self.go(fake, require_system_language=True, **kwargs)
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None)], fake.subs())
+        self.assertEqual(0, fake.launched)
+        self.assertEqual(0, fake.shots)
+        self.assertFalse(self.out.exists())
+        self.sleep.assert_not_called()
+        return str(caught.exception)
+
+    def test_the_language_that_is_the_systems_is_shot_and_the_result_says_it_was_required(self):
+        result = self.go(self.fake(), require_system_language=True)
+        self.assertTrue((self.out / "01.png").is_file())
+        self.assertTrue(result["system_language"]["required"])
+        self.assertEqual("same", result["system_language"]["requested"][0]["relation"])
+
+    def test_a_shorter_or_longer_way_of_writing_the_systems_language_is_accepted(self):
+        for system, asked in (("ja-JP", "ja"), ("zh-Hans-CN", "zh-Hans"), ("en", "en-US"), ("pt-BR", "pt-BR")):
+            with self.subTest(system, asked=asked):
+                self.go(self.fake(system_languages=defaults_array(system)), language=asked, require_system_language=True, out=self.root / f"{system}-{asked}")
+
+    def test_another_language_stops_everything_before_any_change(self):
+        fake = self.fake()
+        text = self.refused_before_a_change("撮りませんでした", fake, language="en-US", tidy=True)
+        for word in ("「ja-JP」", "「en-US」", "違う言語です", "--require-system-language", "このコマンドは本体の言語を変えません", "`--device`"):
+            self.assertIn(word, text)
+
+    def test_the_same_language_in_another_script_or_region_stops_too_and_says_how_to_write_it(self):
+        fake = self.fake(system_languages=defaults_array("en-US"))
+        text = self.refused_before_a_change("撮りませんでした", fake, language="en-GB")
+        for word in ("「en-US」", "「en-GB」", "字体や地域の書き方が違います", "本体の書き方（「en-US」）に合わせて --language を指定する"):
+            self.assertIn(word, text)
+
+    def test_a_system_language_that_cannot_be_read_stops_too(self):
+        text = self.refused_before_a_change("読めなかったため", self.fake(defaults_code=1))
+        self.assertIn("確かめられず、撮りませんでした", text)
+
+    def test_the_status_bar_and_the_app_are_untouched_when_it_stops(self):
+        fake = self.fake()
+        self.refused_before_a_change("撮りませんでした", fake, language="zh-Hans", tidy=True)
+        self.assertNotIn(("status_bar", "list"), fake.subs())
+        self.assertNotIn(("status_bar", "override"), fake.subs())
+        self.assertNotIn(("status_bar", "clear"), fake.subs())
+
+    def test_it_means_nothing_without_a_language_and_not_with_several(self):
+        for kwargs, pattern in (({"language": None}, "--language と一緒"), ({"language": []}, "--language と一緒"),
+                                ({"language": TWO}, "言語を1つだけ"), ({"language": ["ja-JP", "ja-jp"]}, "重複|言語を1つだけ")):
+            fake = self.fake()
+            with self.subTest(kwargs), self.assertRaisesRegex(ValueError, pattern):
+                self.run_shot(fake, app=APP, relaunch=False if kwargs["language"] is None else True, require_system_language=True, **kwargs)
+            self.assertEqual([], fake.calls)
+            self.assertFalse(self.out.exists())
+
+    def test_it_is_a_word_for_the_language_run_and_does_not_change_what_the_other_options_need(self):
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, "--relaunch"):
+            self.run_shot(fake, app=APP, language="ja-JP", relaunch=False, require_system_language=True)
+        self.assertEqual([], fake.calls)
+
+    def test_the_plan_remembers_the_flag(self):
+        self.assertFalse(device_capture.check_language_options("ja", True, None, None, APP)["require_system"])
+        self.assertTrue(device_capture.check_language_options("ja", True, None, None, APP, True)["require_system"])
+        self.assertTrue(device_capture.check_language_options("ja", True, None, None, APP, require_system=True)["require_system"])
+
+
+class SystemLanguageCommandTests(Languages):
+    def call(self, **kwargs):
+        options = {"device_action": "shot", "device": UDID, "out": str(self.out), "app": APP, "clean_status_bar": False,
+                   "language": "en-US", "relaunch": True, "locale": None, "wait": None}
+        with database(self.workspace) as db:
+            return execute(self.workspace, db, argparse.Namespace(command="device-capture", **{**options, **kwargs}))
+
+    def test_the_command_passes_the_flag_on(self):
+        fake = self.fake()
+        with patch("device_capture.subprocess.run", fake), self.assertRaisesRegex(ValueError, "撮りませんでした"):
+            self.call(require_system_language=True)
+        self.assertEqual(0, fake.launched)
+
+    def test_a_command_line_without_the_flag_is_as_before(self):
+        fake = self.fake()
+        with patch("device_capture.subprocess.run", fake):
+            taken = self.call()["device_capture"]
+        self.assertFalse(taken["system_language"]["required"])
+        self.assertEqual("different", taken["system_language"]["requested"][0]["relation"])
+        self.assertEqual(2, fake.launched)
+
+    def test_the_flag_given_as_false_is_the_same_as_not_given(self):
+        with patch("device_capture.subprocess.run", self.fake()):
+            taken = self.call(require_system_language=False)["device_capture"]
+        self.assertFalse(taken["system_language"]["required"])
 
 
 if __name__ == "__main__":
