@@ -230,6 +230,7 @@ def main():
     validate_distribution_regions()
     validate_id_rules()
     validate_screenshot_sizes()
+    validate_creative_assets()
     validate_app_preview_specs()
     validate_lookup_facts()
     validate_update_checks()
@@ -504,6 +505,81 @@ def validate_screenshot_sizes():
                 warnings.append(f"screenshot size '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+CREATIVE_ASSETS = os.environ.get("CREATIVE_ASSETS_FILE", os.path.join(ROOT, "data", "store-creative-assets.json"))
+
+
+def validate_creative_assets():
+    """Each header, search or universal art entry names the operator's page. A verified one carries the day it was read,
+    an extension list, an alpha rule and either an exact size or a min and max size; an unverified one states none.
+    No entry may state what a device crops: Apple does not publish it."""
+    try:
+        with open(CREATIVE_ASSETS, encoding="utf-8") as f:
+            entries = json.load(f)["creative_assets"]
+        if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+            raise ValueError("creative_assets must be a list of objects")
+    except Exception as e:
+        errors.append(f"Failed to parse store-creative-assets.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids, seen_places = set(), set()
+
+    def pair(value):
+        return isinstance(value, list) and len(value) == 2 and all(type(n) is int and n > 0 for n in value)
+
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen_ids:
+            errors.append(f"creative asset '{did}' is listed twice")
+        seen_ids.add(did)
+        for key in ("id", "family", "placement", "status", "title", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"creative asset '{did}' is missing {key}")
+        if d.get("placement") not in ("header", "search", "universal"):
+            errors.append(f"creative asset '{did}' has placement '{d.get('placement')}', must be header, search or universal")
+        elif d["placement"] in seen_places:
+            errors.append(f"creative asset placement '{d['placement']}' is listed twice")
+        seen_places.add(d.get("placement"))
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"creative asset '{did}' has a source_url that is not an https address")
+        if any("crop" in key.lower() or "iphone" in key.lower() for key in d):
+            errors.append(f"creative asset '{did}' states a device crop, which Apple does not publish")
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"creative asset '{did}' has status '{status}', must be verified or unverified")
+        elif status == "unverified" and any(k in d for k in ("exact_size", "min_size", "max_size", "extensions", "verified_on")):
+            errors.append(f"creative asset '{did}' is unverified but states a size, an extension or a read date")
+        elif status == "verified":
+            exact = "exact_size" in d
+            if exact == ("min_size" in d or "max_size" in d):
+                errors.append(f"creative asset '{did}' needs either exact_size or both min_size and max_size")
+            elif exact and not pair(d["exact_size"]):
+                errors.append(f"creative asset '{did}' needs exact_size as [width, height] in whole pixels")
+            elif not exact and not (pair(d.get("min_size")) and pair(d.get("max_size"))
+                                    and all(a <= b for a, b in zip(d["min_size"], d["max_size"]))):
+                errors.append(f"creative asset '{did}' needs min_size and max_size as [width, height] in whole pixels, min not above max")
+            if not pair(d.get("aspect")):
+                errors.append(f"creative asset '{did}' needs aspect as [width, height] in whole numbers")
+            ext = d.get("extensions")
+            if not isinstance(ext, list) or not ext or any(not isinstance(e, str) or not e.startswith(".") or e != e.lower() for e in ext):
+                errors.append(f"creative asset '{did}' needs extensions as lower-case strings that start with a dot")
+            if d.get("alpha") is not False:
+                errors.append(f"creative asset '{did}' needs alpha set to false: the page says no alpha channel is accepted")
+            area = d.get("safe_area")
+            if area is not None and not (isinstance(area, dict) and pair(area.get("canvas"))
+                                         and all(type(area.get(k)) is int and area[k] >= 0 for k in ("x", "y"))
+                                         and all(type(area.get(k)) is int and area[k] > 0 for k in ("width", "height"))):
+                errors.append(f"creative asset '{did}' has a safe_area that is not whole pixels with a canvas")
+            if not str(d.get("source_note") or "").strip():
+                errors.append(f"creative asset '{did}' needs a source_note saying what was read")
+            day = parse_day(d.get("verified_on"))
+            if not day:
+                errors.append(f"creative asset '{did}' needs verified_on as YYYY-MM-DD")
+            elif day > today:
+                errors.append(f"creative asset '{did}' has verified_on {day} in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"creative asset '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
 LOOKUP_FACTS = os.environ.get("LOOKUP_FACTS_FILE", os.path.join(ROOT, "data", "store-lookup-facts.json"))
 
 
@@ -710,7 +786,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-app-preview-specs.json", "store-lookup-facts.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
