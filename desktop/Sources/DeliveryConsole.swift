@@ -25,19 +25,19 @@ struct DeliveryConsole: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(project.name + "  ·  " + (project.scopeConfirmed ? "Mac App Store  /  " + project.scope.version : "配信案件"))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Color.subtle)
                     Text(step.title)
                         .font(.largeTitle.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($headingFocused)
                     if !project.phase.editable && step != .review && step != .publication {
                         Label("提出時の記録を表示しています", systemImage: "lock")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.subtle)
                     }
                     if project.phase == .revision, let revision = project.revisions.last, step != .review {
                         WorkCard(title: "差し戻しで直すこと") {
                             Text(revision.note).textSelection(.enabled)
-                            Text(revision.areas.map(\.title).sorted().joined(separator: "、")).foregroundStyle(.secondary)
+                            Text(revision.areas.map(\.title).sorted().joined(separator: "、")).foregroundStyle(Color.subtle)
                         }
                     }
                     detail
@@ -72,7 +72,7 @@ struct DeliveryConsole: View {
             Spacer()
             if let date = store.workspace.savedAt {
                 Text("保存 \(date.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.subtle)
             }
         }
         .padding(17)
@@ -167,7 +167,7 @@ struct ScopePane: View {
             }
             WorkDetails(title: "地域コードの入力例") {
                 Text("JP：日本、US：米国。複数の地域はカンマで区切り、公開後に各地域を確認します。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
             }
             Picker("公開方法", selection: $draft.method) {
                 ForEach(ReleaseMethod.allCases) { Text($0.title).tag($0) }
@@ -203,7 +203,7 @@ struct AccountPane: View {
         WorkCard(title: "ストアのアプリID") {
             Link("App Store Connectを開く", destination: ReleaseLinks.connect)
             Text("「App情報」にあるApple ID（数字）を入力します。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
             if project.checks[.account] == nil && project.phase.editable {
                 TextField("Apple ID（数字）", text: $appID)
                     .accessibilityLabel("ストアのアプリID")
@@ -219,7 +219,7 @@ struct AccountPane: View {
         if project.checks[.account] == nil {
             WorkDetails(title: project.accountWait.isBlank ? "担当者の対応待ちを記録" : "対応待ちの理由を編集") {
                 Text("待機中も他の工程を準備できます。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                 TextField("例 契約をAccount Holderに確認依頼中", text: $waiting, axis: .vertical)
                     .accessibilityLabel("待機理由")
                 Button("待機理由を保存") { store.update(project.id) { $0.accountWait = waiting } }
@@ -258,7 +258,7 @@ struct CheckCard: View {
                 WorkDetails(title: "確認記録") {
                     Text(saved.note).textSelection(.enabled)
                     Text(saved.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Color.subtle)
                     if project.phase.editable {
                         Button("この確認を開き直す") {
                             form.wrappedValue = CheckEntryDraft(note: saved.note, notApplicable: saved.notApplicable)
@@ -267,7 +267,7 @@ struct CheckCard: View {
                     }
                 }
             } else {
-                Text(key.instruction).foregroundStyle(.secondary)
+                Text(key.instruction).foregroundStyle(Color.subtle)
                 if let (label, url) = action {
                     Link(label, destination: url)
                 }
@@ -275,9 +275,9 @@ struct CheckCard: View {
                     Toggle("この案件には当てはまらない", isOn: form.notApplicable)
                 }
                 if key == .source && !project.sourceReady {
-                    Text("「ソース監査」で検査を実行し、指摘を解消してください。").foregroundStyle(.secondary)
+                    Text("「ソース監査」で検査を実行し、指摘を解消してください。").foregroundStyle(Color.subtle)
                 } else if needsArchive && !project.hasMatchingArchive && !form.wrappedValue.notApplicable {
-                    Text("先に配布用ビルドの照合を済ませてください。").foregroundStyle(.secondary)
+                    Text("先に配布用ビルドの照合を済ませてください。").foregroundStyle(Color.subtle)
                 } else if project.phase.editable {
                     TextField(form.wrappedValue.notApplicable ? "対象外の理由" : "見た画面・項目・結果など", text: form.note, axis: .vertical)
                         .accessibilityLabel(form.wrappedValue.notApplicable ? "対象外の理由" : "確認した結果")

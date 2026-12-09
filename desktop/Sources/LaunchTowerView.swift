@@ -80,24 +80,24 @@ struct LaunchTowerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if flight.state == "launched" {
                     // 公開後は現在の確認状況を系統の一覧で並べず、公開時の事実と分けて伝える。
-                    Text(flight.reason).font(.callout).foregroundStyle(.secondary)
+                    Text(flight.reason).font(.callout).foregroundStyle(Color.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(flight.state == "launched" ? [] : flight.systems.filter { $0.statusLabel != "対象外" }) { system in
                     HStack(spacing: 6) {
                         Image(systemName: system.symbol)
-                            .foregroundStyle(system.status == "blocked" ? Color.orange : Color.secondary)
+                            .foregroundStyle(system.status == "blocked" ? Color.warning : Color.subtle)
                             .frame(width: 18)
                         Text(system.title)
                         Spacer(minLength: 8)
-                        Text(system.statusLabel).foregroundStyle(.secondary)
+                        Text(system.statusLabel).foregroundStyle(Color.subtle)
                     }
                     .font(.callout)
                 }
                 let skipped = flight.systems.filter { $0.statusLabel == "対象外" }.map(\.title)
                 if flight.state != "launched" && !skipped.isEmpty {
                     Text("対象外：" + skipped.joined(separator: "、"))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Color.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if flight.state == "launched" && !reduceMotion {

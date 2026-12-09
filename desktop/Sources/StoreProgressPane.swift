@@ -31,7 +31,7 @@ struct StoreProgressPane: View {
             WorkCard(title: "差し戻しの理由と修正範囲") {
                 Text(revision.note).textSelection(.enabled)
                 Text(revision.areas.map(\.title).sorted().joined(separator: "、"))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                 if revision.areas.contains(.binary) && project.identity.build == revision.oldBuild {
                     WorkNotice(text: "新しいビルド番号を保存し、アーカイブを照合してください。")
                     Button("配布用ビルドへ移動") { show(.archive) }
@@ -45,7 +45,7 @@ struct StoreProgressPane: View {
                     Button("\(item.title)を確認", systemImage: "arrow.forward") { show(item) }
                 }
                 if !project.accountWait.isBlank {
-                    Text(project.accountWait).foregroundStyle(.secondary)
+                    Text(project.accountWait).foregroundStyle(Color.subtle)
                 }
             }
         }
@@ -53,7 +53,7 @@ struct StoreProgressPane: View {
         if !publication && project.scopeConfirmed && project.phase.editable && DeliveryProject.validStoreID(project.storeAppID) {
             DisclosureGroup("すでに審査へ送った案件を再開") {
                 Text("現在App Store Connectで確認した状態から再開します。Launch Towerで未確認の項目は残ります。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                 Picker("現在のストア状態", selection: $existingState) {
                     ForEach([StoreProgress.reviewQueue, .inReview, .approved, .propagation], id: \.self) {
                         Text($0.title).tag($0)
@@ -73,7 +73,7 @@ struct StoreProgressPane: View {
                             .font(.callout.bold())
                         Text(event.note)
                         Text(event.date.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Color.subtle)
                     }
                     .padding(.vertical, 4)
                 }
@@ -99,10 +99,10 @@ struct StoreProgressPane: View {
     @ViewBuilder private var handoffActions: some View {
         if !project.uploadBlockers.isEmpty {
             Text("下の未確認項目を済ませると、アップロードへ進めます。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
         } else {
             Text("送付や選択を案内する前に、保存したアーカイブが未変更か照合します。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
             if let archiveIssue { WorkNotice(text: archiveIssue) }
             HStack {
                 Button("提出対象のアーカイブを再確認") { verifyHandoffArchive() }
@@ -279,7 +279,7 @@ private struct ObservationSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(action.label).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("照合先：Apple ID \(project.storeAppID) · 版 \(project.scope.version) · ビルド \(project.scope.build)")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
                 .fixedSize(horizontal: false, vertical: true)
             Group {
                 TextField("確認したApple ID", text: $appID)
@@ -372,7 +372,7 @@ private struct RevisionSheet: View {
             }
             .disabled(store.saveProblem != nil)
             Text("選んだ範囲に関連する確認を未確認に戻します。ビルドを変える場合は新しいビルド番号が必要です。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
             if let problem = store.saveProblem { WorkNotice(text: problem) }
             HStack {
                 Spacer()

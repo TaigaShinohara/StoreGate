@@ -54,7 +54,7 @@ struct StoreIdsPane: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("ストア側のIDを登録").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("ストアでアプリを作成した後に分かるIDだけを入力します。鍵・パスワード・認証用ファイルの中身は入力しません。登録済みのIDは変更できません。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.subtle)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let report {
@@ -69,7 +69,7 @@ struct StoreIdsPane: View {
                 .padding(12)
             }
             if saved { Text("保存しました。残りは「配信前の事前確認」で確認できます。").font(.callout) }
-            if let error { Text(error).foregroundStyle(.red).accessibilityLabel(error) }
+            if let error { Text(error).foregroundStyle(Color.danger).accessibilityLabel(error) }
             HStack {
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("処理中") }
                 Spacer()
@@ -88,7 +88,7 @@ struct StoreIdsPane: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(Self.titles[platform] ?? platform).font(.headline)
             if !value.configured.isEmpty {
-                Text("登録済み　\(value.configured.joined(separator: "、"))").font(.callout).foregroundStyle(.secondary)
+                Text("登録済み　\(value.configured.joined(separator: "、"))").font(.callout).foregroundStyle(Color.subtle)
             }
             if value.missing.isEmpty {
                 Text("このストアで不足しているIDはありません。").font(.callout)
@@ -98,7 +98,8 @@ struct StoreIdsPane: View {
                     Text(field.title)
                     TextField(field.title, text: binding(platform, field.key), prompt: Text(field.key))
                         .labelsHidden().textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                    Text(field.place).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel(field.title)
+                    Text(field.place).font(.caption).foregroundStyle(Color.subtle)
                 }
             }
         }

@@ -11,7 +11,7 @@ struct MacSourcePane: View {
             WorkDetails(title: "検査対象と範囲") {
                 Text(project.folder).textSelection(.enabled)
                 Text("SDK設定、用途説明、HTTP接続先、ポリシー参照、Privacy Manifestの静的監査です。署名資格・実機・ストア申告は「手動確認」で確認します。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
             }
             if let report = project.sourceReport {
                 WorkNotice(text: !report.complete ? "監査を完了できませんでした。下の理由を確認してください。"
@@ -29,12 +29,12 @@ struct MacSourcePane: View {
                         FindingGuidance(finding: finding)
                         WorkDetails(title: "検出箇所とルール") {
                             if let location = finding.location { Text(location).textSelection(.enabled) }
-                            Text(finding.rule).foregroundStyle(.secondary)
+                            Text(finding.rule).foregroundStyle(Color.subtle)
                         }
                     }.padding(.vertical, 5)
                 }
                 Text("\(report.checkedAt.formatted(date: .abbreviated, time: .shortened)) · \(report.fileCount)ファイル")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.subtle)
             }
             if let issue { WorkNotice(text: issue) }
             if project.phase.editable {
@@ -66,18 +66,18 @@ struct FindingGuidance: View {
     var body: some View {
         if finding.field == "source" {
             Text(finding.message)
-            Text(finding.fix).foregroundStyle(.secondary)
+            Text(finding.fix).foregroundStyle(Color.subtle)
             if let detail = finding.detail {
                 DisclosureGroup("指摘の詳細を表示") { Text(detail).textSelection(.enabled) }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.subtle)
             }
         } else {
             Text(AuditGuidance.text(for: finding.rule, part: "message"))
-            Text(AuditGuidance.text(for: finding.rule, part: "fix")).foregroundStyle(.secondary)
+            Text(AuditGuidance.text(for: finding.rule, part: "fix")).foregroundStyle(Color.subtle)
             DisclosureGroup("指摘の原文を表示") {
                 Text(finding.message).textSelection(.enabled)
                 if !finding.fix.isBlank { Text(finding.fix).textSelection(.enabled) }
-            }.font(.caption).foregroundStyle(.secondary)
+            }.font(.caption).foregroundStyle(Color.subtle)
         }
     }
 }

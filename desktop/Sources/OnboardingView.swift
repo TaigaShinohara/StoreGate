@@ -29,7 +29,7 @@ struct OnboardingView: View {
                     if !page.subtitle.isEmpty {
                         Text(page.subtitle)
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.subtle)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilitySortPriority(2)
@@ -144,9 +144,9 @@ private struct OnboardingArtwork: View {
             case .welcome:
                 HStack(spacing: 20) {
                     symbol("plus.app", label: "登録する")
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    Image(systemName: "arrow.right").foregroundStyle(Color.subtle)
                     symbol("checklist", label: "確かめる")
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    Image(systemName: "arrow.right").foregroundStyle(Color.subtle)
                     symbol("square.and.pencil", label: "記録する")
                 }
             case .stores:
@@ -162,7 +162,7 @@ private struct OnboardingArtwork: View {
                 }
             case .practice:
                 mockCard {
-                    Text("配信の工程").font(.callout).foregroundStyle(.secondary)
+                    Text("配信の工程").font(.callout).foregroundStyle(Color.subtle)
                     HStack {
                         Label(DeliveryStep.scope.title, systemImage: "arrow.right.circle.fill")
                             .font(.title2.weight(.medium))
@@ -175,7 +175,7 @@ private struct OnboardingArtwork: View {
                     Label(DeliveryStep.scope.title, systemImage: "slider.horizontal.3").font(.headline)
                     Label("バージョン", systemImage: "pencil")
                     RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12)).frame(height: 24)
-                    Text("配信する版の入力欄").font(.callout).foregroundStyle(.secondary)
+                    Text("配信する版の入力欄").font(.callout).foregroundStyle(Color.subtle)
                 }
             }
         }

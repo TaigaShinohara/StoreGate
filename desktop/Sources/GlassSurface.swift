@@ -122,3 +122,19 @@ struct FittingRow<Content: View>: View {
         }
     }
 }
+
+extension Color {
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(value >> 16 & 0xFF) / 255, green: CGFloat(value >> 8 & 0xFF) / 255,
+                           blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+        })
+    }
+    /// 補足の文字。土台の最も濃い光やガラスの上でも4.5:1を保つ。
+    static let subtle = adaptive(light: 0x4A5250, dark: 0xCCD2D0)
+    /// 要対応の文字と記号。
+    static let warning = adaptive(light: 0x8A4200, dark: 0xFFBC74)
+    /// エラーの文字。
+    static let danger = adaptive(light: 0xA81C14, dark: 0xFFB6B0)
+}

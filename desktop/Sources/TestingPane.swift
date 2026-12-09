@@ -144,15 +144,15 @@ struct TestingPane: View {
                         copied = NSPasteboard.general.setString(text, forType: .string)
                     }
                     .storeGateCheckID("test-copy")
-                    if copied { Text("コピー済み").foregroundStyle(.secondary) }
+                    if copied { Text("コピー済み").foregroundStyle(Color.subtle) }
                 }
             }
             .onChange(of: testing.invite) { _, _ in copied = false }
             if let next = nextStage {
-                Text("次に記録する項目").font(.callout).foregroundStyle(.secondary)
+                Text("次に記録する項目").font(.callout).foregroundStyle(Color.subtle)
                 stageRow(next)
             } else {
-                Text("5つの項目はすべて確認済みです。").foregroundStyle(.secondary)
+                Text("5つの項目はすべて確認済みです。").foregroundStyle(Color.subtle)
             }
             DisclosureGroup(otherStagesTitle, isExpanded: $showOtherStages) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -199,7 +199,7 @@ struct TestingPane: View {
         let items = testing.stages[stage.rawValue] ?? []
         HStack {
             Text(stage.title)
-            if items.isEmpty { Text("未記録").foregroundStyle(.secondary) }
+            if items.isEmpty { Text("未記録").foregroundStyle(Color.subtle) }
             Spacer()
             Button("記録…") { edit = .observation(stage, nil) }
                 .accessibilityLabel("\(stage.title)を記録")
@@ -220,9 +220,9 @@ struct TestingPane: View {
                 Text(item.note).textSelection(.enabled)
                 if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(item.time) {
                     Text("\(item.source.title) · \(date.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Color.subtle)
                 } else {
-                    Text(item.source.title).font(.caption).foregroundStyle(.secondary)
+                    Text(item.source.title).font(.caption).foregroundStyle(Color.subtle)
                 }
                 if !inHistory {
                     Button("再記録…") { edit = .observation(item.stage, item) }
@@ -287,7 +287,7 @@ struct TestEntrySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             Text(stage?.title ?? "参加リンク").font(.title2.bold())
-            Text(scope).foregroundStyle(.secondary)
+            Text(scope).foregroundStyle(Color.subtle)
             if let stage {
                 Form {
                     if stage == .qa {
@@ -336,10 +336,10 @@ struct TestEntrySheet: View {
                 TextField("テスト参加URL", text: $url)
                 if isTestFlight {
                     Text("内部テスターにはApp Store Connectから招待します。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.subtle)
                 }
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Color.danger) }
             HStack {
                 if stage == nil && hadInvite {
                     Button("リンクを外す") { submit(["test-link", releaseID, "--clear"]) }

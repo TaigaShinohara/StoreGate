@@ -75,7 +75,7 @@ struct ArchivePane: View {
                     WorkDetails(title: "アーカイブの確認記録") {
                         LabeledContent("識別情報", value: "\(result.identity.bundleID) / \(result.identity.version) / \(result.identity.build)")
                         Text(result.checkedAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Color.subtle)
                         Button("Finderで表示") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: result.path)])
                         }
@@ -87,7 +87,7 @@ struct ArchivePane: View {
             if project.phase.editable {
                 DisclosureGroup("別のビルド番号に差し替える") {
                     Text("旧ビルドに依存する確認が未確認に戻ります。掲載文そのものの監査結果は引き継ぎます。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.subtle)
                     TextField("新しいビルド番号", text: $newBuild)
                     Button("新しいビルド番号を保存") {
                         store.update(project.id) { $0.replaceBuild(newBuild) }

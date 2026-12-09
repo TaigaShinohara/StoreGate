@@ -141,7 +141,7 @@ struct ResumePane: View {
                                 Text([observation.version, "ビルド \(build)"].compactMap { $0 }.joined(separator: " · "))
                             }
                             Text("\(observation.source) · \(displayTime(observation.observed_at))")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Color.subtle)
                         }
                         .padding(.vertical, 4)
                     }
@@ -178,11 +178,11 @@ struct ResumePane: View {
                 Text([step.title, step.device].compactMap { $0 }.joined(separator: " · ")).font(.headline)
             }
             Text([step.stateLabel, step.ownerLabel].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.subtle)
             if !summarized { Text(step.reason) }
             if step.state != "complete" {
                 if let impact = step.impact { Text(impact).font(.callout) }
-                if !summarized { Text(step.resume_when).foregroundStyle(.secondary) }
+                if !summarized { Text(step.resume_when).foregroundStyle(Color.subtle) }
                 if let command = step.command, ["qa", "draft", "review-draft"].contains(command.first ?? ""), step.category == "runnable" {
                     Button(step.title) { run(command) }
                 }
@@ -197,7 +197,7 @@ struct ApprovalPacketBody: View {
 
     var body: some View {
         if let baseline = packet.baseline_at {
-            Text("比べる相手: \(displayTime(baseline)) に保存した内容").foregroundStyle(.secondary)
+            Text("比べる相手: \(displayTime(baseline)) に保存した内容").foregroundStyle(Color.subtle)
             if packet.changes.isEmpty {
                 Text("保存した内容から変更はありません")
             } else {
@@ -234,7 +234,7 @@ struct ApprovalPacketBody: View {
             ForEach(section.rows.indices, id: \.self) { index in
                 let row = section.rows[index]
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.label).font(.callout).foregroundStyle(.secondary)
+                    Text(row.label).font(.callout).foregroundStyle(Color.subtle)
                     Text(row.value).textSelection(.enabled)
                 }
             }

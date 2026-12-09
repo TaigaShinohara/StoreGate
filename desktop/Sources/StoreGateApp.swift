@@ -180,7 +180,7 @@ private struct StoreGateEntry: View {
                         Button("配信案件に戻る", systemImage: "chevron.left") { showingSample = false }
                         Spacer()
                         Label("サンプルモード", systemImage: "testtube.2")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.subtle)
                     }
                     .padding(12)
                     Divider()
@@ -270,7 +270,7 @@ private struct ReleaseWindow: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Launch Tower").font(.title3.weight(.semibold))
-                    Text("Mac App Store").font(.caption).foregroundStyle(.secondary)
+                    Text("Mac App Store").font(.caption).foregroundStyle(Color.subtle)
                 }
             }
 
@@ -289,7 +289,7 @@ private struct ReleaseWindow: View {
             Spacer(minLength: 8)
             Button("サンプルをリセット", systemImage: "arrow.counterclockwise") { showReset = true }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
                 .disabled(store.progress == ReleaseProgress() && store.canContinue)
         }
         .padding(19)
@@ -302,13 +302,13 @@ private struct ReleaseWindow: View {
         return HStack(spacing: 9) {
             Image(systemName: completed ? "checkmark.circle.fill" : step.symbol)
                 .frame(width: 18)
-                .foregroundStyle(completed || active ? Color.storeGate : Color.secondary)
+                .foregroundStyle(completed || active ? Color.storeGate : Color.subtle)
                 .accessibilityHidden(true)
             Text(step.title)
                 .font(.callout.weight(active ? .semibold : .regular))
             Spacer(minLength: 0)
             if active {
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.subtle)
                     .accessibilityHidden(true)
             }
         }
@@ -333,12 +333,12 @@ private struct ReleaseWindow: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Text(step.completion)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                 if step == .archive {
                     Text("試作で照合するのは識別情報です。署名・Sandbox・実機動作は未検査です。")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.subtle)
                 }
             }
 
@@ -374,7 +374,7 @@ private struct ReleaseWindow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

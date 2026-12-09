@@ -135,7 +135,7 @@ struct WorkspaceShell: View {
                     Text(onboardingFocus == .starting ? "アプリを登録して、最初の作業へ進みましょう。"
                          : onboardingFocus == .checks ? "確認したいアプリを登録しましょう。"
                          : "Mac App Storeへ配信するアプリを登録します。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,11 +180,11 @@ struct WorkspaceShell: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Text("審査に出してよいかは、基準（Go/No-Go）で確認できます。同梱の「Launch Tower Review」スキルをお使いのAIアシスタントに読み込ませ、「このアプリは審査に出せますか？」と聞くと、基準に沿って確認し、GO・NO-GO・HOLDで答えます。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
                 .fixedSize(horizontal: false, vertical: true)
             Text("提出や公開はスキルでは行いません。最終の承認は、あなたが行います。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
                 .fixedSize(horizontal: false, vertical: true)
             if let skill {
                 Button("スキルのファイルをFinderで表示") {
@@ -206,14 +206,14 @@ struct WorkspaceShell: View {
                 Text(project.name).font(.headline)
                 Text(project.bundleID)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(project.bundleID)
                 if !project.scope.version.isEmpty {
                     Text("バージョン \(project.scope.version)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.subtle)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -224,7 +224,7 @@ struct WorkspaceShell: View {
                 Text(status).font(.callout.weight(.medium))
                 Text(project.updatedAt, format: .dateTime.month().day().hour().minute())
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.subtle)
                     .accessibilityLabel("最終更新 \(project.updatedAt.formatted(date: .abbreviated, time: .shortened))")
             }
             .accessibilityElement(children: .combine)
@@ -252,7 +252,7 @@ struct WorkspaceShell: View {
             Text(store.hasBackup
                  ? "まず読み込みを再試行します。解消しない場合は、バックアップから復元できます。"
                  : "読み込みを再試行できます。解消しない場合は、Finderで保存先を確認してください。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 12) {
@@ -367,7 +367,7 @@ private struct DeliveryProjectEditor: View {
 
             if editing != nil {
                 Text("場所やBundle IDを変えると、アーカイブと関連する確認が再確認になります。Bundle IDの変更時はストアのアプリIDも記録し直します。")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Color.subtle)
             }
             if let message = store.saveProblem ?? problem {
                 Label(message, systemImage: "exclamationmark.triangle")
