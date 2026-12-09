@@ -50,9 +50,10 @@ class FlightTest(unittest.TestCase):
             self.assertIn("要対応", result["headline"], (phase, code))
 
     def test_store_wait_approval_and_publication_stay_distinct(self):
+        checks = [check(name) for name in ("source", "metadata", "account", "device")]
         for code, expected in (("review", "countdown"), ("approval", "go"), ("publication", "confirming"),
                                ("complete", "launched")):
-            self.assertEqual(flight("production", [step(code)], [], NON_GATING)["state"], expected)
+            self.assertEqual(flight("production", [step(code)], checks, NON_GATING)["state"], expected)
 
     def test_test_flight_is_not_a_launch(self):
         result = flight("test", [step("test_complete", "complete")], [], NON_GATING, flown=True)
@@ -71,6 +72,17 @@ class TruthTest(unittest.TestCase):
         result = flight("production", [step("review")], [check("source", "pending")], NON_GATING)
         self.assertEqual(result["state"], "reviewing")
         self.assertIn("1系統中0系統", result["headline"])
+
+    def test_review_without_any_checked_system_is_not_a_countdown(self):
+        # 確認対象が0件なら「全系統が確認済み」とは言えない。
+        for checks in ([], [check("qa", "pass", category="additional_qa")], [check("publication")]):
+            result = flight("production", [step("review")], checks, NON_GATING)
+            self.assertEqual(result["state"], "reviewing", checks)
+            self.assertNotIn("点火待ち", result["headline"], checks)
+
+    def test_review_with_every_system_checked_is_a_countdown(self):
+        result = flight("production", [step("review")], [check("source"), check("account")], NON_GATING)
+        self.assertEqual((result["state"], result["label"]), ("countdown", "点火待ち"))
 
     def test_held_or_never_installed_test_does_not_fly(self):
         result = flight("test", [step("test_complete", "complete")], [], NON_GATING)
