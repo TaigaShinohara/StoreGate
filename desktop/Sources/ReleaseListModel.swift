@@ -53,6 +53,84 @@ struct ReleaseAliases {
     }
 }
 
+/// 一覧の並べ方。「自分で並べた順」だけが手で動かせる。
+enum ReleaseSort: String, CaseIterable {
+    case manual, status, name, version
+
+    var title: String {
+        switch self {
+        case .manual: "自分で並べた順"
+        case .status: "状況順（対応が必要なものを先）"
+        case .name: "名前順"
+        case .version: "バージョンが新しい順"
+        }
+    }
+}
+
+/// 検索と並べ替えに使う、一覧の1件分の値。
+struct ReleaseListKey {
+    let id: String
+    let name: String
+    /// 行に見えている文字と、別名を付ける前の名前。
+    let text: String
+    let version: String
+    let build: String
+    let tone: ReleaseTone
+
+    /// 空白で区切った語がすべて含まれる行を残す。
+    func matches(_ query: String) -> Bool {
+        query.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedStandardContains($0) }
+    }
+}
+
+enum ReleaseListArrangement {
+    private static let urgency: [ReleaseTone] = [.attention, .hold, .approval, .waiting, .preparing, .tested, .published]
+
+    /// 同じ順位の行は、自分で並べた順のままにする。並べた記録がない行は後ろに登録順で置く。
+    static func arrange(_ keys: [ReleaseListKey], query: String, sort: ReleaseSort, order: [String]) -> [ReleaseListKey] {
+        let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let manual = keys.enumerated().sorted {
+            (place[$0.element.id] ?? order.count + $0.offset) < (place[$1.element.id] ?? order.count + $1.offset)
+        }.map(\.element)
+        let sorted = manual.enumerated().sorted { left, right in
+            let a = left.element, b = right.element
+            let result: ComparisonResult = switch sort {
+            case .manual: .orderedSame
+            case .name: a.name.localizedStandardCompare(b.name)
+            case .version: "\(b.version) \(b.build)".localizedStandardCompare("\(a.version) \(a.build)")
+            case .status:
+                compare(urgency.firstIndex(of: a.tone) ?? 0, urgency.firstIndex(of: b.tone) ?? 0)
+            }
+            return result == .orderedSame ? left.offset < right.offset : result == .orderedAscending
+        }.map(\.element)
+        return sorted.filter { $0.matches(query) }
+    }
+
+    private static func compare(_ a: Int, _ b: Int) -> ComparisonResult {
+        a == b ? .orderedSame : a < b ? .orderedAscending : .orderedDescending
+    }
+}
+
+/// 自分で並べた順。この Mac の表示だけに使う。
+struct ReleaseOrder {
+    let url: URL
+    private(set) var ids: [String] = []
+
+    init(url: URL) {
+        self.url = url
+        if let data = try? Data(contentsOf: url),
+           let saved = try? JSONDecoder().decode([String].self, from: data) { ids = saved }
+    }
+
+    /// 保存できなければ表示も変えない。読めないファイルは上書きしない。
+    mutating func set(_ next: [String]) -> Bool {
+        if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode([String].self, from: data)) == nil { return false }
+        guard let data = try? JSONEncoder().encode(next), (try? data.write(to: url, options: .atomic)) != nil else { return false }
+        ids = next
+        return true
+    }
+}
+
 /// プロジェクトのフォルダからアプリアイコンの画像を探す。読み取りだけで、見つからなければ nil。
 enum AppIconFinder {
     private static let skipped: Set<String> = ["node_modules", "build", "Pods", "DerivedData", "vendor", "Carthage"]
