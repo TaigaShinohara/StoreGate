@@ -28,6 +28,7 @@ import app_preview
 import creative_assets
 import android_capture
 import device_capture
+import device_import
 import policy_pages
 import store_lookup
 import fixplan
@@ -827,6 +828,24 @@ def required_sizes(target, release, images):
         return {}
     devices = prefill(release, target)[0].get("supported_devices")
     return required_gaps(images, default_locale=target["locales"][0], supported_devices=devices)
+
+
+def import_capture(db, args):
+    """`device-capture import`: the plan for putting the pictures a capture folder holds into the release's pack, or (with
+    the plan's value) the import. The pack and the listing languages are the registered ones, not paths typed here. After
+    an import, the pack's own size reports are shown as information; they do not decide whether the import happened."""
+    release = fetch(db, "releases", args.id)
+    target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+    result = device_import.run(args.id, release.get("pack"), target["platform"], target["locales"], target.get("slots", {}),
+                               args.source, locale=args.locale, locale_map=args.locale_map, slot=args.slot, pick=args.pick,
+                               reviewed=args.reviewed)
+    images = result.pop("images", None)
+    if images is not None:
+        result.update(apple_size_classes(target["platform"], images))
+        required = required_sizes(target, release, images)
+        if required:
+            result["required_sizes"] = required
+    return result
 
 
 def snapshot(db, profile, release):
@@ -2055,6 +2074,14 @@ def parse():
     device_shot.add_argument("--open-url", action="append", help="再起動して待った後、このリンク（アプリがInfo.plistに宣言した独自スキームのもの。myapp://screen の形）を開いてから撮る。--language が必要。1回の実行に1つ。Webのリンクは開かない。?と#以降は結果に出さない")
     device_shot.add_argument("--open-wait", type=int, help="リンクを開いてから撮るまで待つ秒数（0〜60、既定3）。--open-url と一緒に指定する")
     device_shot.add_argument("--require-system-language", action="store_true", help="--language を1つだけ指定するときに、シミュレータ本体の言語がその言語と同じでなければ、何も変えずに止める（本体の言語は変えない。キーボードや権限のダイアログも揃えて撮るための確認）")
+    device_put = device_actions.add_parser("import", help="撮った画像を、登録済みの対象版の素材パックと画像マニフェストへ取り込む。既定は計画の表示だけで、何も書かない。画像を自分で見てから --reviewed <値> を付けたときだけ、コピーして書く（元の画像は変えない・既存の画像は上書きしない・ストアへは送らない）")
+    device_put.add_argument("id", help="対象版のID（登録済みの素材パックと言語を使う。iOSの対象版だけ）")
+    device_put.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
+    device_put.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード。ja・en-US など）")
+    device_put.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。表にない言語は、これで指定したときだけ取り込む。複数回指定可")
+    device_put.add_argument("--slot", choices=device_import.APPLE_SLOTS, help="入れる掲載枠。省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む")
+    device_put.add_argument("--pick", nargs="+", metavar="NN", help="取り込む画像の番号（01 03 のように）。省略すると、すべて")
+    device_put.add_argument("--reviewed", metavar="値", help="計画の表示に出た確認値。画像を自分で見て確かめた後だけ付ける。付けると取り込む")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2263,6 +2290,8 @@ def execute(folder, db, args, *, already_locked=False):
         android = getattr(args, "platform", "ios") == "android"
         if args.device_action == "list":
             return {"device_capture": android_capture.list_devices() if android else device_capture.list_devices()}
+        if args.device_action == "import":
+            return {"device_capture": import_capture(db, args)}
         if android:
             android_capture.refuse_ios_options(args.clean_status_bar, args.language, args.relaunch, args.locale, args.wait,
                                                require_system_language=getattr(args, "require_system_language", False),

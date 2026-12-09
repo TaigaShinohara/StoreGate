@@ -4,7 +4,7 @@ Stage 1 lists the running simulators and takes one PNG. Stage 2 adds --language:
 running already, is restarted in that language, the PNG is taken, and the app is started again without the language.
 Stage 3 lets --language be given more than once: each language is restarted, waited for and shot in turn, into a folder of
 its own under --out, and the app is started again without a language once, at the end.
-Stage 4 adds --open-url: after each restart and its wait, a link the app itself declares (a custom URL scheme in its
+Stage 5 adds --open-url: after each restart and its wait, a link the app itself declares (a custom URL scheme in its
 Info.plist) is opened with `simctl openurl`, waited for, and only then the picture is taken, so a screen deep in the app can
 be shot in every language. A web link is never opened, and the restart at the end puts the app back on its first screen.
 Nothing here installs, deletes, erases or boots anything. A simulator or an app that is not running is reported and left
