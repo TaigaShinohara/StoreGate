@@ -721,6 +721,11 @@ class RelaunchTests(Languages):
         self.assertEqual(["-AppleLanguages", "(ja)"], fake.launch_args()[0])
         self.assertIsNone(result["language"]["locale"])
         self.assertTrue(any("--locale" in note for note in result["notes"]))
+        # On a real simulator (2026-12-09), `--language en` alone kept the region's short date and currency, while the spelled-out
+        # date followed the language, so the note must say both: what stays and what can change.
+        [note] = [note for note in result["notes"] if "--locale" in note]
+        for word in ("地域の書式", "シミュレータの設定のまま", "言語に従って"):
+            self.assertIn(word, note)
         fake = self.fake()
         result = self.go(fake, language="zh-Hans", locale="zh_CN", out=self.root / "b")
         self.assertEqual(["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"], fake.launch_args()[0])
@@ -1036,6 +1041,8 @@ class ManyShotTests(Languages):
         self.assertEqual(1, len(note))
         self.assertIn("ja", note[0])
         self.assertNotIn("en-US", note[0])
+        for word in ("地域の書式", "シミュレータの設定のまま", "言語に従って"):
+            self.assertIn(word, note[0])
 
     def test_the_languages_are_matched_to_the_folders_the_app_ships_each_on_its_own(self):
         result = self.go(self.fake(), language=["en-US", "zh-Hans-CN", "pt-BR"])
