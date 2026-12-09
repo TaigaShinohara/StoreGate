@@ -68,8 +68,11 @@ struct ReleaseIntakePane: View {
             Text("開始時の確認リスト").font(.title2.bold())
             Text(scope).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text(intake.saved_at == nil ? "今回の対応プラットフォームは合っていますか？" : "今回の対応プラットフォーム").font(.headline)
+                // プラットフォームは案件ごとに決まっていて、ここでは答えない。質問の形にしない。
+                Text("今回の対応プラットフォーム").font(.headline)
                 Text(platform).storeGateCheckID("intake-platform")
+                Text("案件ごとに1つに決まっています。ほかのプラットフォームは別の案件で確認します。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Text("分かる範囲を保存できます。送信・配信開始・公開は、対象の操作ごとに承認します。")
                 .font(.callout).foregroundStyle(.secondary)
