@@ -2,6 +2,8 @@
 
 Stage 1 lists the running simulators and takes one PNG. Stage 2 adds --language: with --relaunch the app, which must be
 running already, is restarted in that language, the PNG is taken, and the app is started again without the language.
+Stage 3 lets --language be given more than once: each language is restarted, waited for and shot in turn, into a folder of
+its own under --out, and the app is started again without a language once, at the end.
 Nothing here installs, deletes, erases or boots anything. A simulator or an app that is not running is reported and left
 alone, and the app is restarted only when --relaunch is given.
 
@@ -41,6 +43,7 @@ MAX_SHOTS = 99
 WAIT_DEFAULT = 3
 WAIT_MAX = 120
 LANGUAGE_LIST_LIMIT = 20
+LANGUAGES_MAX = 10
 # What Apple's own Simulator shows in a store photo: the same fixed values on every device, set once and cleared.
 TIDY = ["--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active",
         "--cellularBars", "4", "--operatorName", "", "--batteryState", "charged", "--batteryLevel", "100"]
@@ -193,40 +196,52 @@ def match_language(language, available):
     return None
 
 
-def check_app_language(udid, app, language):
-    """Refuse a language the app does not ship, before anything is changed: the shot would silently be in another
-    language. A folder is no promise that the strings in it are translated."""
+def check_app_languages(udid, app, languages):
+    """Refuse every language the app does not ship, before anything is changed: a shot would silently be in another
+    language. The bundle is read once for all of them. A folder is no promise that the strings in it are translated."""
     try:
         available = app_languages(installed_bundle(udid, app))
     except OSError:
         raise ValueError("アプリの言語フォルダを読めませんでした。") from None
-    folder = match_language(language, available)
-    if folder is None:
+    folders = {language: match_language(language, available) for language in languages}
+    missing = [language for language, folder in folders.items() if folder is None]
+    if missing:
         shown = "、".join(available[:LANGUAGE_LIST_LIMIT]) + ("…" if len(available) > LANGUAGE_LIST_LIMIT else "")
-        raise ValueError(f"そのアプリに言語「{language}」が入っていないため、撮りませんでした。"
+        raise ValueError(f"そのアプリに言語{''.join(f'「{language}」' for language in missing)}が入っていないため、撮りませんでした。"
                          f"アプリが持つ言語フォルダ: {shown or 'なし'}。別の言語を指定してください。")
-    return {"folder": folder, "available": available[:LANGUAGE_LIST_LIMIT]}
+    return {"folders": folders, "available": available[:LANGUAGE_LIST_LIMIT]}
 
 
-def check_language_options(language, relaunch, locale, wait, app):
-    """The values of --language, --relaunch, --locale and --wait, before anything else. None when no language was asked for."""
-    if language is None:
+def check_language_options(languages, relaunch, locale, wait, app):
+    """The values of --language (once or several times), --relaunch, --locale and --wait, before anything else.
+    None when no language was asked for."""
+    if languages is None or (isinstance(languages, (list, tuple)) and not languages):
         if relaunch or locale is not None or wait is not None:
             raise ValueError("--relaunch・--locale・--wait は、--language と一緒に指定してください。")
         return None
     if app is None or not relaunch:
         raise ValueError("--language は、--app（再起動するアプリ）と --relaunch（再起動してよい）の両方と一緒に指定してください。"
                          "言語を切り替えるにはアプリを終了して起動し直す必要があるため、明示したときだけ行います。")
-    canonical = canonical_language(language)
-    if canonical is None:
+    asked = [languages] if isinstance(languages, str) else languages
+    canonical = [canonical_language(language) for language in asked] if isinstance(asked, (list, tuple)) else [None]
+    if None in canonical:
         raise ValueError("--language は、ja・en-US・zh-Hans のような言語の形で指定してください。")
+    if len(canonical) > LANGUAGES_MAX:
+        raise ValueError(f"--language は、1回に{LANGUAGES_MAX}個までです。言語ごとにアプリを再起動して待つので、分けて実行してください。")
+    repeated = sorted({language for language in canonical if canonical.count(language) > 1})
+    if repeated:
+        raise ValueError("--language に同じ言語が重複しています（大文字小文字の違いは同じ言語として数えます）: " + "、".join(repeated))
+    if locale is not None and len(canonical) > 1:
+        raise ValueError("--locale は、言語を1つだけ指定したときに使えます。複数の言語では、どの言語の地域か決められないため、"
+                         "ja-JP のように地域まで書いた言語から自動で作ります。")
     if locale is not None and (not isinstance(locale, str) or LOCALE.fullmatch(locale) is None):
         raise ValueError("--locale は、ja_JP のような形で指定してください。")
     seconds = WAIT_DEFAULT if wait is None else wait
     if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= WAIT_MAX:
         raise ValueError(f"--wait は、0〜{WAIT_MAX}秒の整数で指定してください。")
-    return {"app": app, "language": canonical, "locale": locale if locale is not None else default_locale(canonical),
-            "locale_given": locale is not None, "wait": seconds}
+    return {"app": app, "locale_given": locale is not None, "wait": seconds,
+            "items": [{"language": language, "locale": locale if locale is not None else default_locale(language)}
+                      for language in canonical]}
 
 
 def launch_app(udid, app, language=None, locale=None):
@@ -241,23 +256,42 @@ def launch_app(udid, app, language=None, locale=None):
         raise ValueError("アプリを再起動できませんでした。")
 
 
-def check_out(out, workspace, root):
-    """The folder the pictures go to. It may already hold files; none is replaced."""
-    path = Path(out).expanduser()
-    if path.is_symlink():
-        raise ValueError("出力先にリンクは指定できません。")
-    resolved = path.resolve()
+def keep_out_of_guarded(resolved, workspace, root):
+    """Refuse a folder inside the StoreGate workspace, the playbook, or a store pack."""
     for guarded in (Path(workspace).resolve(), Path(root).resolve()):
         if resolved == guarded or guarded in resolved.parents:
             raise ValueError("出力先は、StoreGateの作業領域とリポジトリの外のフォルダにしてください。")
     if any(part in PACK_FOLDERS for part in resolved.parts):
         raise ValueError("出力先は、素材パック（07_submission・02_images）の中には指定できません。"
                          "撮影した画像は、確認してから自分でパックへ入れてください。")
+
+
+def check_out(out, workspace, root):
+    """The folder the pictures go to. It may already hold files; none is replaced."""
+    path = Path(out).expanduser()
+    if path.is_symlink():
+        raise ValueError("出力先にリンクは指定できません。")
+    resolved = path.resolve()
+    keep_out_of_guarded(resolved, workspace, root)
     if resolved.exists() and not resolved.is_dir():
         raise ValueError("出力先はフォルダにしてください。")
     if not resolved.exists() and not resolved.parent.is_dir():
         raise ValueError("出力先の親フォルダが見つかりません。")
     return resolved
+
+
+def check_language_folders(folder, languages, workspace, root):
+    """The folders a run of several languages writes into, one per language under `folder`, before anything is changed.
+    None may be a link (it could lead out of the folder, into a store pack), none may be a file, and none may be full."""
+    for language in languages:
+        path = folder / language
+        if path.is_symlink():
+            raise ValueError(f"出力先の中の「{language}」フォルダがリンクです。リンクの先に書き込まないよう、変更せずに中止しました。")
+        keep_out_of_guarded(path.resolve(), workspace, root)
+        if path.exists() and not path.is_dir():
+            raise ValueError(f"出力先の中の「{language}」がフォルダではありません。")
+        if path.is_dir():
+            next_name(path)
 
 
 def next_name(folder):
@@ -300,29 +334,34 @@ def restore_app(udid, app, state):
         state["restore_command"] = f"xcrun simctl launch --terminate-running-process {udid} {app}"
 
 
-def shoot(udid, folder, tidy, bar, plan=None, state=None):
-    """Take one PNG into `folder`. `bar` and `state` are updated as the status bar and the app change, so the caller
-    always knows what is owed."""
+def tidy_status_bar(udid, bar):
+    """Set the tidy status bar, unless it already has someone's overrides. `bar` says that a clear is owed."""
+    code, listed, _ = simctl(["status_bar", udid, "list"], 15)
+    if code:
+        raise ValueError("ステータスバーの状態を読めなかったので、変更せずに中止しました。")
+    if not status_bar_is_clear(listed):
+        raise ValueError("このシミュレータにはステータスバーの上書きが残っています。消すと元に戻せないため、"
+                         "変更せずに中止しました。`--clean-status-bar` なしで撮るか、自分で消してから実行してください。")
+    bar["changed"] = True  # From here a clear is owed, even when the override call itself fails part way.
+    code, _, _ = simctl(["status_bar", udid, "override", *TIDY], 15)
+    if code:
+        raise ValueError("ステータスバーを整えられませんでした。")
+
+
+def restart(udid, plan, item, state):
+    """Restart the running app in one language and wait until it is up. `state` says that a restart is owed."""
+    state["changed"] = True  # From here a restart is owed: the app may be stopped even when the launch then fails.
+    launch_app(udid, plan["app"], item["language"], item["locale"])
+    time.sleep(plan["wait"])
+    if not app_running(udid, plan["app"]):
+        raise ValueError("言語を指定して再起動したアプリが、起動した状態になっていません。")
+
+
+def grab(udid, folder):
+    """Take one PNG into `folder`: created when missing, and removed again when nothing ends up in it."""
     part = None
     created = not folder.exists()
     try:
-        if tidy:
-            code, listed, _ = simctl(["status_bar", udid, "list"], 15)
-            if code:
-                raise ValueError("ステータスバーの状態を読めなかったので、変更せずに中止しました。")
-            if not status_bar_is_clear(listed):
-                raise ValueError("このシミュレータにはステータスバーの上書きが残っています。消すと元に戻せないため、"
-                                 "変更せずに中止しました。`--clean-status-bar` なしで撮るか、自分で消してから実行してください。")
-            bar["changed"] = True  # From here a clear is owed, even when the override call itself fails part way.
-            code, _, _ = simctl(["status_bar", udid, "override", *TIDY], 15)
-            if code:
-                raise ValueError("ステータスバーを整えられませんでした。")
-        if plan is not None:
-            state["changed"] = True  # From here a restart is owed: the app may be stopped even when the launch then fails.
-            launch_app(udid, plan["app"], plan["language"], plan["locale"])
-            time.sleep(plan["wait"])
-            if not app_running(udid, plan["app"]):
-                raise ValueError("言語を指定して再起動したアプリが、起動した状態になっていません。")
         folder.mkdir(exist_ok=True)
         part = folder / f".shot-{udid[:8]}.part"
         part.unlink(missing_ok=True)
@@ -351,6 +390,36 @@ def shoot(udid, folder, tidy, bar, plan=None, state=None):
             folder.rmdir()
 
 
+def shoot(udid, folder, tidy, bar, plan=None, state=None):
+    """Take one PNG into `folder`. `bar` and `state` are updated as the status bar and the app change, so the caller
+    always knows what is owed."""
+    if tidy:
+        tidy_status_bar(udid, bar)
+    if plan is not None:
+        restart(udid, plan, plan["items"][0], state)
+    return grab(udid, folder)
+
+
+def shoot_many(udid, folder, tidy, bar, plan, state, taken):
+    """One PNG per language, each into a folder of its own under `folder`, the status bar tidied once. What is taken is
+    put in `taken` as it goes, so a failure part way still knows what was kept. Nothing taken is ever deleted."""
+    created = not folder.exists()
+    try:
+        if tidy:
+            tidy_status_bar(udid, bar)
+        folder.mkdir(exist_ok=True)
+        for item in plan["items"]:
+            try:
+                restart(udid, plan, item, state)
+                file = grab(udid, folder / item["language"])
+            except ValueError as error:
+                raise ValueError(f"言語「{item['language']}」の撮影で止まりました。{error}") from None
+            taken.append({"language": item["language"], **file})
+    finally:
+        if created and folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+
+
 def put_back(udid, bar, plan, state):
     """Undo what the shot changed on the device: the app first, then the status bar. Each is tried even if the other fails."""
     try:
@@ -361,20 +430,31 @@ def put_back(udid, bar, plan, state):
 
 
 def take(udid, out, tidy, plan=None):
-    """Take one PNG into `out`; the status bar and the app are put back whether the shot worked or not. Returns the file,
-    the status bar's story and the app's. A failure that also could not put something back says how to, in the same message."""
+    """Take the PNGs into `out` (one for no language or one, one per language for several); the status bar and the app
+    are put back, once, whether the shots worked or not. Returns the files, the status bar's story and the app's. A
+    failure says which pictures were kept and what could not be put back and how to, in the same message."""
     bar = {"requested": tidy, "changed": False, "restored": None}
     state = {"changed": False, "restored": None}
+    taken = []
     try:
-        file = shoot(udid, Path(out), tidy, bar, plan, state)
+        if plan is not None and len(plan["items"]) > 1:
+            shoot_many(udid, Path(out), tidy, bar, plan, state, taken)
+            files = taken
+        else:
+            files = [shoot(udid, Path(out), tidy, bar, plan, state)]
     except BaseException as error:
         put_back(udid, bar, plan, state)
+        notes = []
+        if taken:
+            notes.append("ここまでに撮れた画像は、削除せずに残してあります: " + "、".join(file["path"] for file in taken) + "。")
         owed = [command for command in (state.get("restore_command"), bar.get("restore_command")) if command]
-        if isinstance(error, ValueError) and owed:
-            raise ValueError(f"{error} さらに、元に戻せなかったものがあります。次を実行して戻してください: " + " ; ".join(owed)) from None
+        if owed:
+            notes.append("さらに、元に戻せなかったものがあります。次を実行して戻してください: " + " ; ".join(owed))
+        if isinstance(error, ValueError) and notes:
+            raise ValueError(f"{error} " + " ".join(notes)) from None
         raise
     put_back(udid, bar, plan, state)
-    return file, bar, state
+    return files, bar, state
 
 
 def describe_size(width, height, kind):
@@ -395,14 +475,65 @@ def describe_size(width, height, kind):
                        + ("（確認から日数がたっています。公式ページで再確認してください）" if first["stale"] else "")}
 
 
+def language_notes(plan, shipped, state, files):
+    """What the person has to know about the language shots: what was restarted, what was put back, what stayed as it was."""
+    items = plan["items"]
+    notes = []
+    if len(items) == 1:
+        notes.append(f"アプリを「{items[0]['language']}」で再起動してから撮りました。撮れたのは再起動直後の画面で、"
+                     "再起動前に開いていた画面には戻りません。")
+        if state["restored"]:
+            notes.append("撮影後、アプリを言語の指定なしで再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
+        else:
+            notes.append("アプリを元の言語で再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
+        if items[0]["locale"] is None:
+            notes.append("地域（--locale）を渡していないため、日付や数値の形式はシミュレータの設定のままです。")
+    else:
+        names = "、".join(f"「{item['language']}」" for item in items)
+        notes.append(f"アプリを{names}の順に、1つずつ再起動して撮りました。撮れたのは各言語での再起動直後の画面で、"
+                     "再起動前に開いていた画面には戻りません。画像は、言語ごとのフォルダに入れました。")
+        if state["restored"]:
+            notes.append("全部撮り終えた後、アプリを言語の指定なしで1回だけ再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
+        else:
+            notes.append("アプリを元の言語で再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
+        bare = [item["language"] for item in items if item["locale"] is None]
+        if bare:
+            notes.append("地域（--locale）を渡していない言語があります: " + "、".join(bare)
+                         + "。その言語では、日付や数値の形式はシミュレータの設定のままです。")
+        by_folder = {}
+        for item in items:
+            by_folder.setdefault(shipped["folders"][item["language"]], []).append(item["language"])
+        for folder, languages in by_folder.items():
+            if len(languages) > 1:
+                notes.append(f"{'、'.join(f'「{language}」' for language in languages)} は、アプリでは同じ言語フォルダ「{folder}」から"
+                             "表示されるため、文字は同じになります。")
+        sizes = {(file["width"], file["height"]) for file in files}
+        if len(sizes) > 1:
+            notes.append("画像の寸法が言語ごとに違います。撮影の途中で画面の向きや機種を変えていないか確認してください。"
+                         "寸法の判定は、最初の画像のものです。")
+    notes.append("シミュレータ本体の言語は変えていません。キーボードや権限のダイアログなど、システムの画面は元の言語のままです。")
+    return notes
+
+
+def identical_languages(files):
+    """The languages whose pictures are the same, byte for byte. A language that did not take effect gives such a picture."""
+    by_hash = {}
+    for file in files:
+        by_hash.setdefault(file["sha256"], []).append(file["language"])
+    return [languages for languages in by_hash.values() if len(languages) > 1]
+
+
 def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, locale=None, wait=None):
-    """The whole command for one shot. Nothing is changed unless the checks before it pass."""
+    """The whole command for one shot, or for one shot per language. Nothing is changed unless the checks before it pass."""
     if not valid_udid(udid):
         raise ValueError("--device は、`device-capture list` に出た端末ID（UUID）を指定してください。")
     if app is not None and not valid_app_id(app):
         raise ValueError("--app は、バンドルIDの形（英数字・ピリオド・ハイフン・アンダースコア）にしてください。")
     plan = check_language_options(language, relaunch, locale, wait, app)
     folder = check_out(out, workspace, root)
+    languages = [item["language"] for item in plan["items"]] if plan is not None else []
+    if len(languages) > 1:
+        check_language_folders(folder, languages, workspace, root)
     device = next((item for item in booted_devices() if item["udid"].lower() == udid.lower()), None)
     if device is None:
         raise ValueError("その端末は起動中のシミュレータにありません。このコマンドは起動しません。"
@@ -414,30 +545,36 @@ def shot(udid, out, app, tidy, workspace, root, language=None, relaunch=False, l
                              "自分で起動し、撮る画面まで進めてから実行してください。")
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
-    shipped = check_app_language(device["udid"], app, plan["language"]) if plan is not None else None
-    file, bar, state = take(device["udid"], folder, tidy, plan)
+    shipped = check_app_languages(device["udid"], app, languages) if plan is not None else None
+    files, bar, state = take(device["udid"], folder, tidy, plan)
     if bar["changed"] and bar["restored"]:
         notes.append("ステータスバーを撮影のために整え、撮影後に元に戻しました。")
     if bar["changed"] and not bar["restored"]:
         notes.append("ステータスバーを元に戻せませんでした。次を実行して戻してください: " + bar["restore_command"])
+    identical = identical_languages(files) if len(files) > 1 else []
     if plan is not None:
-        notes.append(f"アプリを「{plan['language']}」で再起動してから撮りました。撮れたのは再起動直後の画面で、"
-                     "再起動前に開いていた画面には戻りません。")
-        if state["restored"]:
-            notes.append("撮影後、アプリを言語の指定なしで再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
-        else:
-            notes.append("アプリを元の言語で再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
-        if plan["locale"] is None:
-            notes.append("地域（--locale）を渡していないため、日付や数値の形式はシミュレータの設定のままです。")
-        notes.append("シミュレータ本体の言語は変えていません。キーボードや権限のダイアログなど、システムの画面は元の言語のままです。")
+        notes.extend(language_notes(plan, shipped, state, files))
+    if identical:
+        notes.append("言語が違うのに、同じ画像になったものがあります: "
+                     + " / ".join("、".join(f"「{language}」" for language in group) for group in identical)
+                     + "。言語の指定が効いていない（アプリが言語を切り替えられていない）可能性があります。"
+                     "文字のない画面を撮ったときは、同じ画像になることもあります。")
     notes.append("撮った画像は素材パックには入れていません。確認してから自分でパックへ入れてください。")
-    result = {"device": device, "app": app, "file": file, "size": describe_size(file["width"], file["height"], device["kind"]),
-              "status_bar": bar, "notes": notes}
+    single = plan is None or len(plan["items"]) == 1
+    result = {"device": device, "app": app, **({"file": files[0]} if single else {"files": files}),
+              "size": describe_size(files[0]["width"], files[0]["height"], device["kind"]), "status_bar": bar, "notes": notes}
     if plan is not None:
-        language_result = {"requested": plan["language"], "locale": plan["locale"], "matched_folder": shipped["folder"],
-                           "app_languages": shipped["available"], "wait_seconds": plan["wait"], "relaunched": True,
-                           "restored": state["restored"]}
+        details = {"app_languages": shipped["available"], "wait_seconds": plan["wait"], "relaunched": True, "restored": state["restored"]}
+        if single:
+            item = plan["items"][0]
+            result["language"] = {"requested": item["language"], "locale": item["locale"],
+                                  "matched_folder": shipped["folders"][item["language"]], **details}
+        else:
+            result["languages"] = {"items": [{"requested": item["language"], "locale": item["locale"],
+                                              "matched_folder": shipped["folders"][item["language"]]} for item in plan["items"]],
+                                   **details}
+            if identical:
+                result["languages"]["identical"] = identical
         if state.get("restore_command"):
-            language_result["restore_command"] = state["restore_command"]
-        result["language"] = language_result
+            result["language" if single else "languages"]["restore_command"] = state["restore_command"]
     return result
