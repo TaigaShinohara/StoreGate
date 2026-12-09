@@ -231,6 +231,7 @@ def main():
     validate_id_rules()
     validate_screenshot_sizes()
     validate_creative_assets()
+    validate_policy_sentences()
     validate_app_preview_specs()
     validate_lookup_facts()
     validate_update_checks()
@@ -580,6 +581,116 @@ def validate_creative_assets():
                 warnings.append(f"creative asset '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+POLICY_SENTENCES = os.environ.get("POLICY_SENTENCES_FILE", os.path.join(ROOT, "data", "policy-sentences.json"))
+POLICY_CAUSE = re.compile(r"always|nothing_collected|requests|requests_days|has:(developer|email|services|purposes)"
+                          r"|answer:\w+=\w+|each:(data_types|purposes|services)")
+POLICY_PLACEHOLDERS = {"app", "developer", "date", "email", "label", "service", "deletion_days"}
+POLICY_LAW = re.compile(r"GDPR|CCPA|COPPA|個人情報保護法|法律|\blaw\b", re.IGNORECASE)
+
+
+def policy_forbidden(text, lang, words):
+    """The forbidden words in a fixed text: Japanese as written, English as whole words."""
+    hits = []
+    for word in words:
+        pattern = re.escape(word) if lang == "ja" else r"(?<![A-Za-z])" + re.escape(word) + r"(?![A-Za-z])"
+        if re.search(pattern, text, re.IGNORECASE):
+            hits.append(word)
+    return hits
+
+
+def validate_policy_sentences():
+    """The fixed sentences of the policy and support page drafts. Every sentence has both languages, one known cause (the
+    answer that selects it) and placeholders that match across languages; none holds an absolute word or cites a law,
+    because the draft may not say more than the answer does. A requirement names the operator's page and the day it was read."""
+    try:
+        with open(POLICY_SENTENCES, encoding="utf-8") as f:
+            data = json.load(f)
+        sentences, sections, requirements = data["sentences"], data["sections"], data["requirements"]
+        forbidden, ui = data["forbidden"], data["ui"]
+        labels = [data["data_type_labels"], data["purpose_labels"]]
+        if not all(isinstance(rows, list) and all(isinstance(d, dict) for d in rows) for rows in (sentences, sections, requirements)):
+            raise ValueError("sentences, sections and requirements must be lists of objects")
+        if not all(isinstance(forbidden.get(lang), list) and forbidden[lang] and all(isinstance(w, str) and w for w in forbidden[lang])
+                   for lang in ("ja", "en")):
+            raise ValueError("forbidden needs a non-empty list of words for ja and en")
+    except Exception as e:
+        errors.append(f"Failed to parse policy-sentences.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+
+    def both(label, texts):
+        if not isinstance(texts, dict) or any(not isinstance(texts.get(lang), str) or not texts[lang].strip() for lang in ("ja", "en")):
+            errors.append(f"policy {label} needs non-empty text in ja and en")
+            return False
+        for lang in ("ja", "en"):
+            hits = policy_forbidden(texts[lang], lang, forbidden[lang])
+            if hits:
+                errors.append(f"policy {label} ({lang}) holds the word {', '.join(hits)}, which states more than an answer can")
+            if POLICY_LAW.search(texts[lang]):
+                errors.append(f"policy {label} ({lang}) cites a law; the draft does not")
+        return True
+
+    for name, texts in ui.items():
+        both(f"ui text '{name}'", texts)
+    for table in labels:
+        for code, texts in table.items():
+            both(f"label '{code}'", texts)
+    section_ids = set()
+    for d in sections:
+        if d.get("id") in section_ids:
+            errors.append(f"policy section '{d.get('id')}' is listed twice")
+        section_ids.add(d.get("id"))
+        if d.get("page") not in ("privacy", "support"):
+            errors.append(f"policy section '{d.get('id')}' has page '{d.get('page')}', must be privacy or support")
+        both(f"section '{d.get('id')}' heading", d.get("heading"))
+    seen = set()
+    for d in sentences:
+        sid = d.get("id", "?")
+        if sid in seen:
+            errors.append(f"policy sentence '{sid}' is listed twice")
+        seen.add(sid)
+        if not POLICY_CAUSE.fullmatch(str(d.get("cause") or "")):
+            errors.append(f"policy sentence '{sid}' has a cause that no answer selects: '{d.get('cause')}'")
+        if d.get("section") not in section_ids:
+            errors.append(f"policy sentence '{sid}' names section '{d.get('section')}' that does not exist")
+        if d.get("kind") not in ("p", "li"):
+            errors.append(f"policy sentence '{sid}' has kind '{d.get('kind')}', must be p or li")
+        if not both(f"sentence '{sid}'", d):
+            continue
+        marks = {lang: sorted(re.findall(r"\{(\w+)\}", d[lang])) for lang in ("ja", "en")}
+        if marks["ja"] != marks["en"]:
+            errors.append(f"policy sentence '{sid}' uses different placeholders in ja and en")
+        if not set(marks["ja"]) <= POLICY_PLACEHOLDERS:
+            errors.append(f"policy sentence '{sid}' uses a placeholder the draft does not fill")
+    ids = set()
+    for d in requirements:
+        rid = d.get("id", "?")
+        if rid in ids:
+            errors.append(f"policy requirement '{rid}' is listed twice")
+        ids.add(rid)
+        if d.get("store") not in ("apple", "google"):
+            errors.append(f"policy requirement '{rid}' has store '{d.get('store')}', must be apple or google")
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"policy requirement '{rid}' has a source_url that is not an https address")
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"policy requirement '{rid}' has status '{status}', must be verified or unverified")
+        elif status == "unverified" and any(k in d for k in ("fact", "verified_on")):
+            errors.append(f"policy requirement '{rid}' is unverified but states a fact or a read date")
+        elif status == "verified":
+            if not str(d.get("fact") or "").strip():
+                errors.append(f"policy requirement '{rid}' needs a fact")
+            if not str(d.get("source_note") or "").strip():
+                errors.append(f"policy requirement '{rid}' needs a source_note saying what was read")
+            day = parse_day(d.get("verified_on"))
+            if not day:
+                errors.append(f"policy requirement '{rid}' needs verified_on as YYYY-MM-DD")
+            elif day > today:
+                errors.append(f"policy requirement '{rid}' has verified_on {day} in the future")
+            elif (today - day).days > SOURCE_STALE_DAYS:
+                warnings.append(f"policy requirement '{rid}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
 LOOKUP_FACTS = os.environ.get("LOOKUP_FACTS_FILE", os.path.join(ROOT, "data", "store-lookup-facts.json"))
 
 
@@ -786,7 +897,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
