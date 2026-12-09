@@ -785,7 +785,8 @@ class CommandTests(Folders):
         fake = FakeAdb()
         one, two, three = self.under_fakes(fake)
         with one, two, three:
-            for extra in ({"clean_status_bar": True}, {"language": ["ja"], "relaunch": True}, {"relaunch": True}, {"locale": "ja_JP"}, {"wait": 3}):
+            for extra in ({"clean_status_bar": True}, {"language": ["ja"], "relaunch": True}, {"relaunch": True}, {"locale": "ja_JP"}, {"wait": 3},
+                          {"require_system_language": True}):
                 with self.subTest(extra), self.assertRaisesRegex(ValueError, "Androidではまだ使えません"):
                     self.call(device_action="shot", device=EMULATOR, out=str(self.out), app=APP, **extra)
         self.assertEqual([], fake.calls)
