@@ -27,6 +27,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
 import app_preview
 import creative_assets
 import device_capture
+import device_import
 import policy_pages
 import store_lookup
 import fixplan
@@ -826,6 +827,24 @@ def required_sizes(target, release, images):
         return {}
     devices = prefill(release, target)[0].get("supported_devices")
     return required_gaps(images, default_locale=target["locales"][0], supported_devices=devices)
+
+
+def import_capture(db, args):
+    """`device-capture import`: the plan for putting the pictures a capture folder holds into the release's pack, or (with
+    the plan's value) the import. The pack and the listing languages are the registered ones, not paths typed here. After
+    an import, the pack's own size reports are shown as information; they do not decide whether the import happened."""
+    release = fetch(db, "releases", args.id)
+    target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+    result = device_import.run(args.id, release.get("pack"), target["platform"], target["locales"], target.get("slots", {}),
+                               args.source, locale=args.locale, locale_map=args.locale_map, slot=args.slot, pick=args.pick,
+                               reviewed=args.reviewed)
+    images = result.pop("images", None)
+    if images is not None:
+        result.update(apple_size_classes(target["platform"], images))
+        required = required_sizes(target, release, images)
+        if required:
+            result["required_sizes"] = required
+    return result
 
 
 def snapshot(db, profile, release):
@@ -2048,6 +2067,14 @@ def parse():
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language と一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る")
     device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    device_put = device_actions.add_parser("import", help="撮った画像を、登録済みの対象版の素材パックと画像マニフェストへ取り込む。既定は計画の表示だけで、何も書かない。画像を自分で見てから --reviewed <値> を付けたときだけ、コピーして書く（元の画像は変えない・既存の画像は上書きしない・ストアへは送らない）")
+    device_put.add_argument("id", help="対象版のID（登録済みの素材パックと言語を使う。iOSの対象版だけ）")
+    device_put.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
+    device_put.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード。ja・en-US など）")
+    device_put.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。表にない言語は、これで指定したときだけ取り込む。複数回指定可")
+    device_put.add_argument("--slot", choices=device_import.APPLE_SLOTS, help="入れる掲載枠。省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む")
+    device_put.add_argument("--pick", nargs="+", metavar="NN", help="取り込む画像の番号（01 03 のように）。省略すると、すべて")
+    device_put.add_argument("--reviewed", metavar="値", help="計画の表示に出た確認値。画像を自分で見て確かめた後だけ付ける。付けると取り込む")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2255,6 +2282,8 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "device-capture":
         if args.device_action == "list":
             return {"device_capture": device_capture.list_devices()}
+        if args.device_action == "import":
+            return {"device_capture": import_capture(db, args)}
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
     if command == "pages-check":
         if not args.repo and not args.url:
