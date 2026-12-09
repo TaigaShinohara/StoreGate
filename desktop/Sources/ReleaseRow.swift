@@ -57,6 +57,41 @@ struct ReleaseRow: View {
     }
 }
 
+/// アプリを追加して打ち上げ準備へ進む入口。一覧で一番目立つ操作。
+struct LaunchStartButton: View {
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "paperplane.fill").font(.title).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ローンチを始める").font(.title3.bold())
+                    Text("アプリを追加して打ち上げ準備へ").font(.caption)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            // 白い文字が読めるよう、塗りは主ボタンの緑より暗い側へだけ変化させる。
+            .background(LinearGradient(colors: [.storeGateFill, Color(red: 0.05, green: 0.24, blue: 0.38)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color(red: 0.45, green: 0.86, blue: 0.73), lineWidth: 1.5))
+            .shadow(color: .storeGateFill.opacity(0.45), radius: 8, y: 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 /// 別名を付けるシート。
 struct AliasSheet: View {
     let original: String

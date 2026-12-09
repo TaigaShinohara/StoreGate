@@ -42,6 +42,22 @@ struct ReleaseListChecks {
         check(ReleaseTone(flightState: "preparing", label: "準備中") == .preparing, "準備中")
         check(ReleaseTone(flightState: "launched", label: "打ち上げ成功") == .published, "公開")
         check(ReleaseTone(progress: .inReview) == .waiting && ReleaseTone(progress: .revision) == .attention, "Mac の段階")
+
+        func key(_ id: String, _ name: String, _ build: String, _ tone: ReleaseTone) -> ReleaseListKey {
+            ReleaseListKey(id: id, name: name, text: "\(name) Google Play", version: "1.0", build: build, tone: tone)
+        }
+        let keys = [key("a", "Beta", "9", .preparing), key("b", "Alpha", "10", .published), key("c", "Gamma", "8", .attention)]
+        func ids(_ sort: ReleaseSort, query: String = "", order: [String] = []) -> String {
+            ReleaseListArrangement.arrange(keys, query: query, sort: sort, order: order).map(\.id).joined()
+        }
+        check(ids(.manual) == "abc" && ids(.manual, order: ["c", "a"]) == "cab", "自分で並べた順と新しい行")
+        check(ids(.name) == "bac" && ids(.version) == "bac" && ids(.status) == "cab", "名前・版・状況の順")
+        check(ids(.manual, query: "gam play") == "c" && ids(.manual, query: "zzz") == "", "検索")
+        let orderFile = root.appendingPathComponent("list-order.json")
+        var order = ReleaseOrder(url: orderFile)
+        check(order.set(["b", "a"]) && ReleaseOrder(url: orderFile).ids == ["b", "a"], "並び順の保存と読み直し")
+        try Data("broken".utf8).write(to: orderFile)
+        check(!order.set(["a"]), "壊れた並び順は上書きしない")
         print("Release list checks passed.")
     }
 }

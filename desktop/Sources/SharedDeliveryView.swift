@@ -295,6 +295,9 @@ struct SharedDeliveryView: View {
     @State private var storeIdsApp: StoreIdsTarget?
     @State private var aliases: ReleaseAliases
     @State private var aliasTarget: AliasTarget?
+    @State private var order: ReleaseOrder
+    @State private var query = ""
+    @AppStorage("releaseSort") private var sort = ReleaseSort.manual
     @State private var icons: [String: NSImage] = [:]
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
@@ -342,6 +345,7 @@ struct SharedDeliveryView: View {
         self.openOnboarding = openOnboarding
         self.openSample = openSample
         _aliases = State(initialValue: ReleaseAliases(url: workspace.appendingPathComponent("list-aliases.json")))
+        _order = State(initialValue: ReleaseOrder(url: workspace.appendingPathComponent("list-order.json")))
     }
 
     private var iconSources: Set<IconSource> {
@@ -385,6 +389,116 @@ struct SharedDeliveryView: View {
                    icon: source.flatMap { icons[$0.key] }, status: status)
     }
 
+    /// 配信案件と Mac 専用の案件を、同じ並びで扱う。
+    private enum ListItem {
+        case release(SharedRelease)
+        case project(DeliveryProject)
+    }
+
+    private var listItems: [(key: ReleaseListKey, item: ListItem)] {
+        func key(id: String, app: String, detail: String, version: String, build: String,
+                 status: (label: String, symbol: String, tone: ReleaseTone)) -> ReleaseListKey {
+            ReleaseListKey(id: id, name: aliases[id] ?? app,
+                           text: [aliases[id] ?? "", app, detail, status.label].joined(separator: " "),
+                           version: version, build: build, tone: status.tone)
+        }
+        return releases.map { release in
+            (key(id: release.id, app: release.app, detail: detail(release), version: release.version,
+                 build: release.build, status: status(release)), .release(release))
+        } + delivery.workspace.projects.map { project in
+            (key(id: project.id.uuidString, app: project.name, detail: detail(project), version: project.scope.version,
+                 build: "", status: status(project)), .project(project))
+        }
+    }
+
+    private func detail(_ release: SharedRelease) -> String {
+        "\(release.platformTitle) · \(release.version) (\(release.build))"
+    }
+
+    private func detail(_ project: DeliveryProject) -> String {
+        ["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func arranged(_ query: String) -> [(id: String, item: ListItem)] {
+        let items = listItems
+        let byID = Dictionary(items.map { ($0.key.id, $0.item) }, uniquingKeysWith: { first, _ in first })
+        return ReleaseListArrangement.arrange(items.map(\.key), query: query, sort: sort, order: order.ids)
+            .compactMap { key in byID[key.id].map { (key.id, $0) } }
+    }
+
+    /// 絞り込み中は一部しか見えないので、並べ替えは全件が見えるときだけ。
+    private var canReorder: Bool { sort == .manual && query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func move(from offsets: IndexSet, to destination: Int) {
+        var ids = arranged("").map(\.id)
+        ids.move(fromOffsets: offsets, toOffset: destination)
+        if !order.set(ids) { message = "並び順を保存できませんでした。保存先を確認してください。" }
+    }
+
+    @ViewBuilder private func listRow(_ id: String, _ item: ListItem) -> some View {
+        switch item {
+        case .release(let release):
+            Button {
+                selectedID = release.id
+            } label: {
+                row(id: id, app: release.app, detail: detail(release),
+                    source: release.repo.map { IconSource(folder: $0, platform: release.platform) },
+                    status: status(release))
+            }
+            .buttonStyle(.plain)
+            .tag(release.id)
+            .contextMenu { rowMenu(id: id, app: release.app) }
+            .storeGateCheckID("release-\(release.id)")
+        case .project(let project):
+            Button { openMac(project.id) } label: {
+                row(id: id, app: project.name, detail: detail(project),
+                    source: IconSource(folder: project.folder, platform: "macos"), status: status(project))
+            }
+            .buttonStyle(.plain)
+            .contextMenu { rowMenu(id: id, app: project.name) }
+        }
+    }
+
+    @ViewBuilder private func rowMenu(id: String, app: String) -> some View {
+        Button("別名を付ける…") { aliasTarget = AliasTarget(id: id, name: app) }
+        if canReorder, let index = arranged("").firstIndex(where: { $0.id == id }) {
+            Divider()
+            Button("上へ移動") { move(from: [index], to: index - 1) }.disabled(index == 0)
+            Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == arranged("").count - 1)
+        }
+    }
+
+    private var listTools: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
+                TextField("アプリ名・状況で検索", text: $query)
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("配信案件を検索")
+                if !query.isEmpty {
+                    Button("検索を消す", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(SquareIconLabel()).buttonStyle(.borderless).tint(.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 28)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            Menu {
+                Picker("並べ替え", selection: $sort) {
+                    ForEach(ReleaseSort.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                if sort == .manual { Text("行をドラッグするか、右クリックで移動します") }
+            } label: {
+                Label("並べ替え", systemImage: "arrow.up.arrow.down")
+            }
+            .labelStyle(.iconOnly)
+            .fixedSize()
+            .tint(.primary)
+            .help("並べ替え：\(sort.title)")
+        }
+    }
+
     private struct IntakePresentation: Identifiable {
         var id: String { intake.id }
         let intake: ReleaseIntake
@@ -410,38 +524,19 @@ struct SharedDeliveryView: View {
                 Text("配信案件").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 // 空のときは、右側の主ボタン1つにする。
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty {
-                    Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
-                        .tint(.primary)
-                        .disabled(busy)
+                    LaunchStartButton { showStartGuide = true }.disabled(busy)
                 }
                 if delivery.loadProblem != nil || delivery.saveProblem != nil {
                     Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
                 }
+                if !releases.isEmpty || !delivery.workspace.projects.isEmpty { listTools }
                 List(selection: $selectedID) {
-                    ForEach(releases) { release in
-                        Button {
-                            selectedID = release.id
-                        } label: {
-                            row(id: release.id, app: release.app,
-                                detail: "\(release.platformTitle) · \(release.version) (\(release.build))",
-                                source: release.repo.map { IconSource(folder: $0, platform: release.platform) },
-                                status: status(release))
-                        }
-                        .buttonStyle(.plain)
-                        .tag(release.id)
-                        .contextMenu { Button("別名を付ける…") { aliasTarget = AliasTarget(id: release.id, name: release.app) } }
-                        .storeGateCheckID("release-\(release.id)")
+                    ForEach(arranged(query), id: \.id) { entry in
+                        listRow(entry.id, entry.item)
                     }
-                    ForEach(delivery.workspace.projects) { project in
-                        Button { openMac(project.id) } label: {
-                            row(id: project.id.uuidString, app: project.name,
-                                detail: ["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · "),
-                                source: IconSource(folder: project.folder, platform: "macos"), status: status(project))
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("別名を付ける…") { aliasTarget = AliasTarget(id: project.id.uuidString, name: project.name) }
-                        }
+                    .onMove(perform: canReorder ? { move(from: $0, to: $1) } : nil)
+                    if !query.isEmpty && arranged(query).isEmpty {
+                        Text("一致する案件はありません").foregroundStyle(Color.subtle)
                     }
                 }
                 .scrollContentBackground(.hidden)
@@ -490,11 +585,10 @@ struct SharedDeliveryView: View {
                     } else if !listed {
                         EmptyView()
                     } else if releases.isEmpty && delivery.workspace.projects.isEmpty {
-                        Text("配信するアプリを追加しましょう").font(.title2.bold())
+                        Text("最初のローンチを始めましょう").font(.title2.bold())
                         Text("いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
                             .foregroundStyle(Color.subtle)
-                        Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
-                            .buttonStyle(.borderedProminent).tint(.storeGateFill).controlSize(.large).disabled(busy)
+                        LaunchStartButton { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
                     } else {
                         Text("左の一覧からアプリを選んでください").foregroundStyle(Color.subtle)
                     }

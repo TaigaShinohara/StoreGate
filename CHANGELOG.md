@@ -6,6 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Changed
 
+- Launch Tower's delivery list can be searched, sorted and reordered by hand, and adding an app is now a large "ローンチを始める" button.
 - Guard verdicts. `CLEAR.` now needs no high finding; remaining high findings end `REVIEW.` and a web-only folder ends `WEB ONLY.`. Exit codes are unchanged for both.
 - The guard no longer scans a home or root folder, and an empty path argument fails.
 - The hook no longer stops `expo prebuild` or a Flutter `--debug` build, and now sees `eas-cli`, `asc publish`, flavored and plain Gradle bundle or assemble tasks, `publishToPlay`, and `ship` or `internal` fastlane lanes.
