@@ -2030,6 +2030,10 @@ def parse():
     device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
     device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（起動はしない）")
     device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
+    device_shot.add_argument("--language", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。撮影後は言語の指定なしで再起動し直す")
+    device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
+    device_shot.add_argument("--locale", help="--language と一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る")
+    device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定3）。撮りたい画面まで手で進める時間にも使える")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2237,7 +2241,7 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "device-capture":
         if args.device_action == "list":
             return {"device_capture": device_capture.list_devices()}
-        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT)}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")

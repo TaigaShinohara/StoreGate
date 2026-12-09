@@ -1,19 +1,19 @@
 ---
 title: Device capture by hand
-description: How to take a store screenshot from a running iOS Simulator with device-capture, and the checks only a real simulator can answer.
+description: How to take a store screenshot from a running iOS Simulator with device-capture, in the simulator's own language or in another one, and the checks only a real simulator can answer.
 ---
 
 # Device capture by hand
 
-`device-capture` takes a PNG from an iOS Simulator that is already running, into a folder you name. This is stage 1: one picture per run. Switching languages and taking several languages in one run are planned and are not in this command yet. Android is not covered.
+`device-capture` takes a PNG from an iOS Simulator that is already running, into a folder you name. One picture per run. With `--language` and `--relaunch` the app is restarted in another language first (stage 2). Taking several languages in one run is planned and is not in this command yet. Android is not covered.
 
 The unit tests mock `xcrun simctl`, so they prove the shape of every call and what is put back after a failure. They cannot prove how a real simulator answers. The checks below are the ones only a real simulator can settle. Until one is recorded here, treat it as unconfirmed.
 
 ## What it does and does not do
 
 - It lists the simulators that are running, and takes one screenshot of one of them. It reads the simulator's own process list to see whether an app is running.
-- It never boots a simulator, never starts or stops an app, and never installs, deletes or erases anything. If the simulator or the app is not running, it says so and stops.
-- Every call is `/usr/bin/xcrun simctl <subcommand> ...` with an argument list, a timeout and no shell. The subcommands are `list`, `io`, `status_bar` and `spawn` only. A device ID and an app ID are checked against a pattern before they are used.
+- It never boots a simulator and never installs, deletes or erases anything. If the simulator or the app is not running, it says so and stops. It stops and starts an app only for `--language`, only with `--relaunch`, and only for an app that was running.
+- Every call is `/usr/bin/xcrun simctl <subcommand> ...` with an argument list, a timeout and no shell. The subcommands are `list`, `io`, `status_bar`, `spawn`, `launch` and `get_app_container` only, and each only in the exact shapes the code makes: a `launch` with another flag (`--console`, `--stdout`), a command after `spawn`, or another container is refused before it runs. A device ID, an app ID, a language and a locale are checked against a pattern before they are used.
 - With `--clean-status-bar` it sets the status bar to 9:41 with full signal and battery for the shot and clears it afterwards, also when the shot fails. If the clear fails, the message carries the command to run by hand. It refuses to change a status bar that already has overrides, because clearing would erase them.
 - The pictures go only to the folder you give with `--out`: outside the StoreGate workspace and repository, and not inside a store pack (`07_submission`, `02_images`). A file is never replaced; the name counts up (`01.png`, `02.png`, ...). Put a picture into the pack yourself once you have looked at it.
 - Nothing is saved in StoreGate and nothing is sent. The result names the path, size, pixel size and hash.
@@ -37,6 +37,27 @@ The unit tests mock `xcrun simctl`, so they prove the shape of every call and wh
 4. Open the picture. Read `size` in the result: it says which Apple device size the pixel size can be treated as, from `data/store-screenshot-sizes.json`, or that Apple's page does not list it. A size that is not listed is not guessed; take the shot again on another simulator.
 5. If `status_bar.restored` is `false`, run the command in `restore_command`.
 
+## A shot in another language
+
+```bash
+python3 delivery/storegate.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --relaunch --out <folder> [--locale ja_JP] [--wait <seconds>] [--clean-status-bar]
+```
+
+- `--language` needs `--app` and `--relaunch`. `--relaunch` is your word that the app may be stopped and started again; without it nothing is restarted, and `--relaunch`, `--locale` and `--wait` alone are refused.
+- The language is a tag such as `ja`, `en-US` or `zh-Hans` and is passed in its standard spelling (`JA-jp` becomes `ja-JP`). `--locale` is the region setting, written `ja_JP`. It is made from the language only when the language names a region and nothing else (`ja-JP`); for `ja` or `zh-Hans` none is passed unless you give one, and the result says so. Dates and numbers keep the simulator's own formats until then.
+- `--wait` is the number of seconds between the restart and the shot, 0 to 120, 3 when not given. Use a longer time to go by hand to the screen you want after the restart.
+- The app must be running, and it must ship the language: before anything is changed, the `.lproj` folders in the installed app are read (`Base` is not a language), and a language with no folder is refused with the list of what the app has. A folder is no promise that its strings are translated, and an old-style folder name such as `Japanese.lproj` is not recognized.
+- The order is: check the simulator, the app and the language; tidy the status bar if asked; restart the app with `-AppleLanguages (<language>)` and `-AppleLocale <locale>`; wait; check that the app is running; take the shot; start the app again without a language; clear the status bar. The last two happen also when something fails or you interrupt the run. If the app cannot be started again, the message and `language.restore_command` carry the command to run by hand.
+
+What this cannot do, and the result says so:
+
+- The picture is of the screen right after the restart. The screen that was open before is gone and does not come back; only the language is put back.
+- Only the app's language and region change. The simulator's own language does not, so the keyboard and system dialogs stay in it.
+
+### Where the launch arguments come from
+
+Apple's Internationalization and Localization Guide, "Testing Specific Languages and Regions" (https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPInternational/TestingYourInternationalApp/TestingYourInternationalApp.html, updated 2015-09-16, read on 2026-12-09), says to add `AppleLanguages` and `AppleLocale` launch arguments in the scheme editor, for example `-AppleLanguages "(de)"` and `-AppleLocale "fr_FR"`. It is an archived page and it speaks of Xcode's scheme editor, not of `simctl`. `xcrun simctl help launch` on Xcode 27.2 (read on 2026-12-09) shows that `launch` passes the arguments after the app ID to the app (`[<argv 1> ... <argv n>]`), so this is the same mechanism, but that it takes effect on today's simulator is unconfirmed (the first row below). The Simulator User Guide's scheme chapter is retired (since Xcode 9) and does not list the arguments. The Internationalization guide above also calls changing the language and region in the simulator's own settings the most accurate test for an iOS app; that is not done here.
+
 ## Checks only a real simulator can answer
 
 Run each once on a real simulator and write the date, the Xcode version and what you saw next to it.
@@ -48,9 +69,15 @@ Run each once on a real simulator and write the date, the Xcode version and what
 | `--mask=ignored` gives the full rectangular picture at a size Apple lists. | `size.state` is `listed` for an iPhone of a listed device size. | Not checked |
 | The clear returns the status bar. | The status bar is the simulator's own again after the shot. | Not checked |
 | An existing override stops the tidy. | Set an override by hand (`xcrun simctl status_bar <ID> override --time 1:11`), run with `--clean-status-bar`, and see the refusal and that the override is still there. | Not checked |
+| `simctl launch ... -AppleLanguages (<language>) -AppleLocale <locale>` changes the app's language and formats. | Shoot an app that ships a second language with `--language`, and look at the picture. | Not checked |
+| Starting the app again without a language gives the app back its normal language. | After the run, look at the app: it is in the simulator's language, and nothing was saved in the app's settings. | Not checked |
+| `get_app_container` prints the installed `.app` folder, and the languages are `<language>.lproj` folders directly in it. | `language.app_languages` and `matched_folder` in the result list the languages the app really has. An app that keeps its strings elsewhere would be refused wrongly. | Not checked |
+| The default wait of 3 seconds is enough for the app to show its first screen. | The picture is the app's screen, not a launch screen or a blank. If not, give a longer `--wait` and note the time that worked. | Not checked |
+| `launch --terminate-running-process` returns once the app is running, and the process list then shows it. | The run does not stop at "起動した状態になっていません" for an app that is on screen. | Not checked |
 
 ## Not covered yet
 
-- Switching the app's language, and taking each language in one run. The plan relaunches the app with `-AppleLanguages` only when you ask for it with `--relaunch`. That launch argument is not documented on an Apple page read for this project, so it stays unconfirmed until it is tried on a real simulator.
+- Taking each language in one run, and a link that opens a given screen after the restart.
 - Android emulators and phones. A physical Android device would be used only when you select it yourself.
+- Changing the simulator's own language, so that the keyboard and the system dialogs follow.
 - Putting pictures into the store pack or the image manifest.
