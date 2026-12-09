@@ -1,5 +1,6 @@
 import argparse
 import json
+import plistlib
 import re
 import struct
 import subprocess
@@ -1291,6 +1292,160 @@ class ManyCommandTests(Languages):
             with self.subTest(options), patch("device_capture.subprocess.run", fake), self.assertRaisesRegex(ValueError, pattern):
                 self.call(**options)
             self.assertEqual([], fake.calls)
+
+class DeclaredLanguageTests(Languages):
+    """An app whose Info.plist declares languages in CFBundleLocalizations. ImageCrate, in the iOS 27.2 simulator (read on
+    2026-12-09), has only Base.lproj and declares en and ja; it switched to English with `-AppleLanguages (en)`."""
+    def write_plist(self, data, fmt=plistlib.FMT_XML):
+        plist = self.bundle / "Info.plist"
+        plist.unlink()
+        plist.write_bytes(plistlib.dumps(data, fmt=fmt))
+
+    def only_declared(self, entries, folders=()):
+        for child in list(self.bundle.iterdir()):
+            if child.suffix == ".lproj" and child.is_dir():
+                child.rmdir()
+        (self.bundle / "Base.lproj").mkdir()
+        for name in folders:
+            (self.bundle / f"{name}.lproj").mkdir()
+        self.write_plist({"CFBundleLocalizations": entries})
+
+    def test_an_app_with_only_base_and_a_declaration_is_shot_in_the_declared_language(self):
+        self.only_declared(["en", "ja"])
+        fake = self.fake()
+        result = self.go(fake, language="en")
+        self.assertEqual({"requested": "en", "locale": None, "matched_folder": None, "matched_declaration": "en",
+                          "app_languages": ["en", "ja"], "wait_seconds": 8, "relaunched": True, "restored": True}, result["language"])
+        self.assertEqual([["-AppleLanguages", "(en)"], []], fake.launch_args())
+        notes = [note for note in result["notes"] if "CFBundleLocalizations" in note]
+        self.assertEqual(1, len(notes))
+        self.assertIn("「en」", notes[0])
+        self.assertIn("撮った画像で確かめてください", notes[0])
+
+    def test_a_region_falls_back_to_the_declared_language(self):
+        self.only_declared(["en", "ja"])
+        result = self.go(self.fake(), language="en-US")
+        self.assertEqual((None, "en", "en_US"), (result["language"]["matched_folder"], result["language"]["matched_declaration"],
+                                                 result["language"]["locale"]))
+
+    def test_a_declared_tag_is_matched_whatever_its_case_and_separator(self):
+        self.only_declared(["pt_BR", "ZH-hans", "en_GB"])
+        for language, declared in (("pt-BR", "pt-BR"), ("zh-Hans", "zh-Hans"), ("en-GB", "en-GB")):
+            with self.subTest(language):
+                result = self.go(self.fake(), language=language, out=self.root / language)
+                self.assertEqual((None, declared), (result["language"]["matched_folder"], result["language"]["matched_declaration"]))
+
+    def test_a_folder_wins_over_a_declaration_and_says_nothing_about_one(self):
+        self.write_plist({"CFBundleLocalizations": ["en", "fr", "pt-BR"]})
+        for language, folder in (("en", "en"), ("pt-BR", "pt-BR")):
+            with self.subTest(language):
+                result = self.go(self.fake(), language=language, out=self.root / language)
+                self.assertEqual({"requested": language, "locale": device_capture.default_locale(language), "matched_folder": folder,
+                                  "app_languages": ["en", "fr", "ja", "pt-BR", "zh-Hans"], "wait_seconds": 8, "relaunched": True,
+                                  "restored": True}, result["language"])
+                self.assertEqual([], [note for note in result["notes"] if "CFBundleLocalizations" in note])
+
+    def test_a_folder_written_with_an_underscore_is_still_the_folder_when_the_declaration_uses_a_hyphen(self):
+        self.only_declared(["pt-BR"], folders=["pt_BR"])
+        result = self.go(self.fake(), language="pt-BR")
+        self.assertEqual("pt_BR", result["language"]["matched_folder"])
+        self.assertNotIn("matched_declaration", result["language"])
+
+    def test_a_language_only_the_declaration_has_is_told_apart_from_one_a_folder_has(self):
+        self.write_plist({"CFBundleLocalizations": ["en", "fr"]})
+        result = self.go(self.fake(), language=["ja-JP", "fr", "en-US"])
+        self.assertEqual([{"requested": "ja-JP", "locale": "ja_JP", "matched_folder": "ja"},
+                          {"requested": "fr", "locale": None, "matched_folder": None, "matched_declaration": "fr"},
+                          {"requested": "en-US", "locale": "en_US", "matched_folder": "en"}], result["languages"]["items"])
+        notes = [note for note in result["notes"] if "CFBundleLocalizations" in note]
+        self.assertEqual(1, len(notes))
+        self.assertIn("「fr」", notes[0])
+        self.assertNotIn("「ja-JP」", notes[0])
+        self.assertNotIn("「en-US」", notes[0])
+
+    def test_two_languages_that_one_declaration_serves_are_told_apart_in_a_note(self):
+        self.only_declared(["en", "ja"])
+        result = self.go(self.fake(), language=["en-US", "en-GB"])
+        same = [note for note in result["notes"] if "同じ" in note and "表示されるため" in note]
+        self.assertEqual(1, len(same))
+        self.assertIn("同じ宣言「en」", same[0])
+        self.assertNotIn("同じ言語フォルダ", same[0])
+
+    def test_a_language_neither_has_is_refused_with_both_lists(self):
+        self.write_plist({"CFBundleLocalizations": ["fr", "es"]})
+        fake = self.fake()
+        with self.assertRaises(ValueError) as caught:
+            self.go(fake, language="de")
+        text = str(caught.exception)
+        self.assertIn("「de」", text)
+        self.assertIn("CFBundleLocalizations", text)
+        self.assertIn("en、es、fr、ja、pt-BR、zh-Hans", text)
+        self.assertNotIn(("launch", None), fake.subs())
+        self.assertFalse(self.out.exists())
+
+    def test_an_app_with_neither_is_refused(self):
+        self.only_declared([])
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, "なし"):
+            self.go(fake, language="en")
+        self.assertNotIn(("launch", None), fake.subs())
+
+    def test_only_entries_that_are_a_language_are_taken(self):
+        self.write_plist({"CFBundleLocalizations": ["*", "Base", "english", "ja-JP-x", "en;id", "", " en", 5, True, ["en"], {"en": 1},
+                                                    "en", "ja_JP", "zh_hans", "es-419", "EN"]})
+        self.assertEqual(["en", "es-419", "ja-JP", "zh-Hans"], device_capture.declared_languages(self.bundle))
+
+    def test_only_the_first_entries_are_read(self):
+        entries = ["xx"] * device_capture.DECLARED_LIMIT + ["en"]
+        self.write_plist({"CFBundleLocalizations": entries})
+        self.assertEqual(["xx"], device_capture.declared_languages(self.bundle))
+
+    def test_a_binary_info_plist_is_read_too(self):
+        self.write_plist({"CFBundleLocalizations": ["en", "ja"]}, fmt=plistlib.FMT_BINARY)
+        self.assertEqual(["en", "ja"], device_capture.declared_languages(self.bundle))
+
+    def test_an_info_plist_that_cannot_be_used_gives_no_language_and_the_folders_decide(self):
+        plist = self.bundle / "Info.plist"
+        outside = self.root / "elsewhere.plist"
+        outside.write_bytes(plistlib.dumps({"CFBundleLocalizations": ["en"]}))
+        cases = {
+            "not a plist": lambda: plist.write_bytes(b"x"),
+            "truncated xml": lambda: plist.write_bytes(plistlib.dumps({"CFBundleLocalizations": ["en"]})[:60]),
+            "truncated binary": lambda: plist.write_bytes(plistlib.dumps({"CFBundleLocalizations": ["en"]}, fmt=plistlib.FMT_BINARY)[:12]),
+            "an array": lambda: plist.write_bytes(plistlib.dumps(["en"])),
+            "a string": lambda: plist.write_bytes(plistlib.dumps({"CFBundleLocalizations": "en"})),
+            "a dict": lambda: plist.write_bytes(plistlib.dumps({"CFBundleLocalizations": {"en": 1}})),
+            "no key": lambda: plist.write_bytes(plistlib.dumps({"CFBundleName": "x"})),
+            "too large": lambda: plist.write_bytes(plistlib.dumps({"CFBundleLocalizations": ["en"]}) + b" " * device_capture.PLIST_LIMIT),
+            "a link": lambda: plist.symlink_to(outside),
+            "a folder": lambda: plist.mkdir(),
+            "missing": lambda: None,
+        }
+        for label, make in cases.items():
+            with self.subTest(label):
+                if plist.is_symlink() or plist.is_file():
+                    plist.unlink()
+                elif plist.is_dir():
+                    plist.rmdir()
+                make()
+                self.assertEqual([], device_capture.declared_languages(self.bundle))
+                result = self.go(self.fake(), language="ja", out=self.root / label.replace(" ", "-"))
+                self.assertEqual("ja", result["language"]["matched_folder"])
+                self.assertEqual(["en", "ja", "pt-BR", "zh-Hans"], result["language"]["app_languages"])
+
+    def test_an_info_plist_of_exactly_the_limit_is_read_and_one_byte_more_is_not(self):
+        body = plistlib.dumps({"CFBundleLocalizations": ["en"]})
+        plist = self.bundle / "Info.plist"
+        for extra, expected in ((0, ["en"]), (1, [])):
+            with self.subTest(extra):
+                plist.write_bytes(body + b" " * (device_capture.PLIST_LIMIT - len(body) + extra))
+                self.assertEqual(expected, device_capture.declared_languages(self.bundle))
+
+    def test_the_declared_languages_are_listed_in_the_result_with_the_folders(self):
+        self.write_plist({"CFBundleLocalizations": ["fr", "en"]})
+        result = self.go(self.fake(), language="fr")
+        self.assertEqual(["en", "fr", "ja", "pt-BR", "zh-Hans"], result["language"]["app_languages"])
+
 
 class CliTests(unittest.TestCase):
     """The real command line, with the system's simulator tool left alone: every case here stops before it is called."""
