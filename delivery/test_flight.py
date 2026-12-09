@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from flight import flight
+from workflow import workflows
 from storegate import published_record, record
 
 NON_GATING = {"additional_qa"}
@@ -122,6 +123,37 @@ class TruthTest(unittest.TestCase):
         self.assertEqual(flight("production", [step("store_build", "blocked")], [], NON_GATING)["state"], "hold")
         result = flight("test", [step("test_complete", "complete")], [check("qa", "blocked")], NON_GATING, flown=True)
         self.assertEqual((result["state"], result["label"]), ("recorded", "要対応"))
+
+
+class JourneyAgreementTest(unittest.TestCase):
+    """発射台のホールドと現在地パネルの要対応は、同じ工程（テスト工程の前提条件を含む）から判定する。"""
+    STAGES = {name: [] for name in ("distribution", "participation", "availability", "installation", "qa")}
+
+    def workflow(self, platform, checks, stages=None):
+        release = {"id": "r", "app": "a", "platform": platform, "version": "1.0", "build": "1", "track": "internal"}
+        state = {"checks": [check(name, value, message="m") for name, value in checks.items()],
+                 "testing": {"stages": {**self.STAGES, **(stages or {})}}, "intake": {"saved_at": "t", "fields": []}}
+        result = workflows(release, state, {})
+        return result["flight"]["test"], result["journey"]["test"]
+
+    def assert_agree(self, platform, checks, stages=None):
+        tower, panel = self.workflow(platform, checks, stages)
+        attention = next(item["state"] for item in panel["stages"] if item["key"] == panel["current"]) == "attention"
+        self.assertEqual(tower["state"] == "hold", attention, (platform, checks, tower["label"], panel["current"]))
+        return tower
+
+    def test_blocked_prerequisite_holds_on_both_platforms(self):
+        passed = dict.fromkeys(("account", "account_setup", "source", "build_preflight", "artifact"), "pass")
+        for name in ("account_setup", "artifact"):
+            for platform in ("ios", "android"):
+                tower = self.assert_agree(platform, {**passed, name: "blocked"})
+                self.assertEqual(tower["state"], "hold", (platform, name))
+
+    def test_unconfirmed_prerequisite_before_a_blocked_distribution_is_not_a_hold(self):
+        # 現在地パネルが「先にアカウントを確認する」と示している間は、発射台もホールドと言わない。
+        checks = {**dict.fromkeys(("account_setup", "source", "build_preflight", "artifact"), "pass"), "account": "pending"}
+        tower = self.assert_agree("ios", checks, {"distribution": [{"outcome": "blocked", "note": "n"}]})
+        self.assertEqual(tower["label"], "準備中・要対応")
 
 
 class FreshReleaseTest(unittest.TestCase):
