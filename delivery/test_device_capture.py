@@ -542,6 +542,7 @@ class ShapeTests(unittest.TestCase):
            launch_form("-AppleLocale", "ja_JP", "-AppleLanguages", "(ja)"), launch_form("-AppleLanguages", "(ja)", "-AppleLocale"),
            launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja-JP"), launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "JA_JP"),
            launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-x", "1"), launch_form("-AppleLanguages", "(ja)", "x"),
+           launch_form("-AppleLanguages", "(en=en_GB)"), launch_form("-AppleLanguages", "(en)", "-AppleLocale", "en=en_GB"),
            ["launch", "--terminate-running-process", "x", APP], ["launch", "--terminate-running-process", UDID, "-x"],
            ["install", UDID, "/tmp/a.app"], ["terminate", UDID, APP], ["boot", UDID],
            ["openurl", UDID], ["openurl", UDID, "myapp://a", "myapp://b"], ["openurl", "x", "myapp://a"], ["openurl", UDID, "https://example.com"],
@@ -1894,6 +1895,167 @@ class OpenCommandTests(OpenBase):
             with self.subTest(options), patch("device_capture.subprocess.run", fake), self.assertRaisesRegex(ValueError, pattern):
                 self.call(**options)
             self.assertEqual([], fake.calls)
+class PerLanguageLocaleTests(Languages):
+    """`--language en=en_GB`: a locale for one language of a run, carried in the same argument as the language."""
+    TRIO = ["ja-JP", "en=en_GB", "zh-hans=zh_CN"]
+
+    def refused(self, pattern, **kwargs):
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, pattern) as caught:
+            self.run_shot(fake, **{"app": APP, "relaunch": True, **kwargs})
+        self.assertEqual([], fake.calls)
+        self.assertFalse(self.out.exists())
+        return str(caught.exception)
+
+    def plan(self, languages, locale=None):
+        return device_capture.check_language_options(languages, True, locale, None, APP)
+
+    def test_a_pair_is_split_at_the_equals_sign_and_each_language_keeps_its_own_locale(self):
+        plan = self.plan(self.TRIO)
+        self.assertEqual([{"language": "ja-JP", "locale": "ja_JP"}, {"language": "en", "locale": "en_GB"},
+                          {"language": "zh-Hans", "locale": "zh_CN"}], plan["items"])
+        self.assertEqual(["en", "zh-Hans"], plan["explicit"])
+        self.assertTrue(plan["locale_given"])
+
+    def test_a_given_locale_wins_over_the_one_made_from_the_language(self):
+        plan = self.plan(["en-US=en_GB", "pt-BR=pt_PT", "ja-JP"])
+        self.assertEqual(["en_GB", "pt_PT", "ja_JP"], [item["locale"] for item in plan["items"]])
+        self.assertEqual(["en-US", "pt-BR"], plan["explicit"])
+
+    def test_a_run_without_a_pair_is_what_it_was(self):
+        plan = self.plan(["ja", "en-US", "zh-Hans"])
+        self.assertEqual([None, "en_US", None], [item["locale"] for item in plan["items"]])
+        self.assertEqual([], plan["explicit"])
+        self.assertFalse(plan["locale_given"])
+
+    def test_one_language_takes_a_pair_as_text_or_as_a_list_of_one(self):
+        for languages in ("en=en_GB", ["en=en_GB"]):
+            with self.subTest(languages):
+                self.assertEqual([{"language": "en", "locale": "en_GB"}], self.plan(languages)["items"])
+
+    def test_the_locale_option_still_gives_a_locale_to_the_one_language_and_counts_as_given(self):
+        plan = self.plan("en", "en_GB")
+        self.assertEqual([{"language": "en", "locale": "en_GB"}], plan["items"])
+        self.assertEqual(["en"], plan["explicit"])
+        self.assertTrue(plan["locale_given"])
+
+    def test_the_locale_option_and_a_pair_are_never_taken_together(self):
+        for languages in ("en=en_GB", ["en=en_GB"], ["en=en_GB", "ja"], ["ja", "en=en_GB"]):
+            with self.subTest(languages):
+                self.refused("一緒には使えません", language=languages, locale="en_GB")
+
+    def test_the_locale_option_with_several_languages_points_to_the_pair_form(self):
+        text = self.refused("--locale は、言語を1つだけ", language=["ja", "en"], locale="ja_JP")
+        self.assertIn("--language en=en_GB", text)
+
+    def test_a_pair_that_is_not_a_language_and_a_locale_is_refused_before_anything_is_called(self):
+        for bad in ("en=", "=en_GB", "=", "en=en_GB=x", "en==en_GB", "en=en-GB", "en=EN_GB", "en=en_gb", "en=e_GB", "en=en_GBR",
+                    "en=en_GB ", "en = en_GB", " en=en_GB", "en=en_GB;id", "en=--console", "en;id=en_GB", "japanese=en_GB", "en=es_419"):
+            with self.subTest(bad):
+                text = self.refused("--language", language=["ja", bad])
+                self.assertNotIn(";id", text)
+                self.assertNotIn("console", text)
+
+    def test_the_message_tells_a_broken_pair_from_a_region_of_the_wrong_form(self):
+        for bad in ("en=", "=en_GB", "en=en_GB=x", "en==en_GB"):
+            with self.subTest(bad):
+                self.refused("「言語=地域」の形で1つだけ", language=["ja", bad])
+        for bad in ("en=en-GB", "en=EN_GB", "en=en_gb", "en=es_419"):
+            with self.subTest(bad):
+                self.refused("地域は、en_GB のような形", language=["ja", bad])
+
+    def test_a_pair_among_things_that_are_not_text_is_refused_too(self):
+        for languages in (["en=en_GB", 5], ["en=en_GB", None], [5]):
+            with self.subTest(languages):
+                self.refused("言語の形", language=languages)
+
+    def test_one_language_with_two_locales_is_refused_as_a_repeat(self):
+        for languages in (["en=en_US", "en=en_GB"], ["en", "en=en_GB"], ["en-us=en_US", "en-US"]):
+            with self.subTest(languages):
+                self.refused("重複", language=languages)
+
+    def test_the_limit_on_the_number_of_languages_counts_pairs_too(self):
+        ten = [f"a{letter}=a{letter}_GB" for letter in "abcdefghi"] + ["aj"]
+        self.assertEqual(10, len(self.plan(ten)["items"]))
+        self.refused("10個まで", language=ten + ["ak=ak_GB"])
+
+    def test_the_language_part_of_a_locale_is_compared_by_form_only(self):
+        for language, locale, differs in (("ja-JP", "en_US", True), ("ja", "en_GB", True), ("en-US", "en_GB", False),
+                                          ("zh-Hans", "zh_CN", False), ("pt-BR", "pt_PT", False), ("nb", "no_NO", True)):
+            with self.subTest((language, locale)):
+                self.assertEqual(differs, device_capture.language_part_differs(language, locale))
+
+    def test_each_restart_gets_the_locale_of_its_own_language_and_the_last_one_gets_none(self):
+        fake = self.fake()
+        result = self.go(fake, language=self.TRIO)
+        self.assertEqual([["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"],
+                          ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"],
+                          ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"], []], fake.launch_args())
+        self.assertEqual([("ja-JP", "ja_JP"), ("en", "en_GB"), ("zh-Hans", "zh_CN")],
+                         [(item["requested"], item["locale"]) for item in result["languages"]["items"]])
+        for name in ("ja-JP", "en", "zh-Hans"):
+            self.assertTrue((self.out / name / "01.png").is_file())
+        self.assertTrue(result["languages"]["restored"])
+
+    def test_the_result_keeps_its_shape_and_the_folders_are_named_by_the_language_alone(self):
+        result = self.go(self.fake(), language=["en-US=en_GB", "ja"])
+        self.assertEqual([{"requested": "en-US", "locale": "en_GB", "matched_folder": "en"},
+                          {"requested": "ja", "locale": None, "matched_folder": "ja"}], result["languages"]["items"])
+        self.assertEqual(["en-US", "ja"], sorted(child.name for child in self.out.iterdir()))
+
+    def test_one_language_with_a_pair_gives_the_single_shape_with_its_locale(self):
+        fake = self.fake()
+        result = self.go(fake, language="en=en_GB")
+        self.assertEqual([["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"], []], fake.launch_args())
+        self.assertEqual({"requested": "en", "locale": "en_GB", "matched_folder": "en"},
+                         {key: result["language"][key] for key in ("requested", "locale", "matched_folder")})
+        self.assertNotIn("languages", result)
+
+    def test_a_language_without_a_locale_next_to_pairs_is_named_with_the_form_that_would_give_it_one(self):
+        result = self.go(self.fake(), language=["ja", "en=en_GB"])
+        note = [note for note in result["notes"] if "地域（--locale）を渡していない" in note]
+        self.assertEqual(1, len(note))
+        self.assertIn("ja", note[0])
+        self.assertNotIn("「en」", note[0])
+        self.assertIn("--language zh-Hans=zh_CN", note[0])
+
+    def test_a_given_locale_is_noted_as_checked_for_its_form_only_and_a_derived_one_is_not(self):
+        result = self.go(self.fake(), language=["ja-JP", "en=en_GB"])
+        note = [note for note in result["notes"] if "形（en_GB のような形）だけ" in note]
+        self.assertEqual(1, len(note))
+        self.assertIn("「en」→ en_GB", note[0])
+        self.assertNotIn("ja_JP", note[0])
+        derived = self.go(self.fake(), language=TWO, out=self.root / "derived")
+        self.assertFalse([note for note in derived["notes"] if "形（en_GB のような形）だけ" in note])
+        self.assertFalse([note for note in derived["notes"] if "言語部分が違う" in note])
+
+    def test_a_locale_of_another_language_is_noted_and_still_used(self):
+        fake = self.fake()
+        result = self.go(fake, language=["ja-JP=en_US", "en=en_GB"])
+        self.assertEqual(["-AppleLanguages", "(ja-JP)", "-AppleLocale", "en_US"], fake.launch_args()[0])
+        note = [note for note in result["notes"] if "言語部分が違う" in note]
+        self.assertEqual(1, len(note))
+        self.assertIn("「ja-JP」→ en_US", note[0])
+        self.assertNotIn("en_GB", note[0])
+
+    def test_the_same_language_with_another_region_is_not_noted_as_a_different_language(self):
+        result = self.go(self.fake(), language=["en-US=en_GB", "zh-Hans=zh_CN", "pt-BR=pt_PT"])
+        self.assertFalse([note for note in result["notes"] if "言語部分が違う" in note])
+
+    def test_the_locale_option_for_one_language_gets_the_same_two_notes(self):
+        result = self.go(self.fake(), language="ja", locale="en_US", out=self.root / "one")
+        self.assertTrue([note for note in result["notes"] if "形（en_GB のような形）だけ" in note])
+        self.assertTrue([note for note in result["notes"] if "言語部分が違う" in note])
+        same = self.go(self.fake(), language="ja", locale="ja_JP", out=self.root / "same")
+        self.assertTrue([note for note in same["notes"] if "形（en_GB のような形）だけ" in note])
+        self.assertFalse([note for note in same["notes"] if "言語部分が違う" in note])
+
+    def test_a_refused_pair_changes_nothing_on_the_simulator_even_with_the_status_bar_asked_for(self):
+        fake = self.fake()
+        with self.assertRaisesRegex(ValueError, "--language"):
+            self.go(fake, language=["ja", "en=en-GB"], tidy=True)
+        self.assertEqual([], fake.calls)
+        self.assertFalse(self.out.exists())
 
 
 class CliTests(unittest.TestCase):
@@ -1945,6 +2107,18 @@ class CliTests(unittest.TestCase):
         code, text = self.run_cli("--language", "ja", "--app", APP, "--relaunch", "--open-url", "myapp://a", "--open-wait", "soon")
         self.assertEqual(2, code)
         self.assertIn("--open-wait", text)
+
+    def test_a_language_can_carry_its_own_locale_and_only_the_pair_form_is_checked_here(self):
+        code, text = self.run_cli("--language", "ja", "--language", "en=en-GB", "--app", APP, "--relaunch")
+        self.assertNotEqual(0, code)
+        self.assertNotIn("unrecognized", text)
+        self.assertIn("en_GB のような形", text)
+        code, text = self.run_cli("--language", "en=en_GB", "--app", APP, "--relaunch", "--locale", "en_GB")
+        self.assertNotEqual(0, code)
+        self.assertIn("一緒には使えません", text)
+        code, text = self.run_cli("--language", "ja", "--language", "en", "--app", APP, "--relaunch", "--locale", "ja_JP")
+        self.assertNotEqual(0, code)
+        self.assertIn("--language en=en_GB", text)
 
     def test_the_system_language_flag_exists_and_needs_a_language(self):
         code, text = self.run_cli("--require-system-language")
