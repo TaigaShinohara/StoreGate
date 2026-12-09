@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import plistlib
 import re
@@ -1445,6 +1446,229 @@ class DeclaredLanguageTests(Languages):
         self.write_plist({"CFBundleLocalizations": ["fr", "en"]})
         result = self.go(self.fake(), language="fr")
         self.assertEqual(["en", "fr", "ja", "pt-BR", "zh-Hans"], result["language"]["app_languages"])
+
+
+def raw_png(width, height, lines, color=2):
+    """A PNG whose scanlines are `lines` (each the bytes of one row of pixels), none of them filtered."""
+    body = b"".join(b"\x00" + line for line in lines)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0)
+    return PNG + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(body)) + chunk(b"IEND", b"")
+
+
+def two_colors(width, height, main_count, main=(255, 255, 255), other=(0, 0, 0), color=2):
+    """A picture with exactly `main_count` pixels of `main`; the rest are `other` and come first, so they are the top rows."""
+    opaque = (255,) if color == 6 else ()
+    cells = [bytes((*other, *opaque))] * (width * height - main_count) + [bytes((*main, *opaque))] * main_count
+    lines = [b"".join(cells[row * width:(row + 1) * width]) for row in range(height)]
+    return raw_png(width, height, lines, color)
+
+
+class ContentCheckTests(Languages):
+    """A picture that is nearly one colour is a launch screen or a screen not drawn yet: told in the result, never stopped."""
+    BLANK = two_colors(20, 20, 399)      # one pixel of 400 is not white: 99.75%
+    VARIED = two_colors(20, 20, 200)     # half and half: 50%
+
+    def test_a_blank_picture_is_kept_and_named_in_the_result_and_the_notes(self):
+        fake = Fake(picture=self.BLANK)
+        result = self.run_shot(fake)
+        self.assertEqual(self.BLANK, Path(result["file"]["path"]).read_bytes())
+        self.assertEqual({"state": "nearly_one_color", "dominant_color": "#ffffff", "dominant_share": 0.9975,
+                          "threshold": device_capture.NEARLY_ONE_COLOR}, result["file"]["content_check"])
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        for word in ("#ffffffが全体の99.75%", "99%以上", "起動画面", "消さずに残してあります", "そのままで構いません",
+                     "撮りたい画面がシミュレータに出ているか"):
+            self.assertIn(word, note)
+        self.assertNotIn("--wait", note)
+        self.assertEqual([("list", None), ("io", None)], fake.subs())
+        json.dumps(result)
+
+    def test_a_picture_that_is_not_nearly_one_colour_says_nothing(self):
+        result = self.run_shot(Fake(picture=self.VARIED))
+        self.assertEqual({"state": "varied", "threshold": device_capture.NEARLY_ONE_COLOR}, result["file"]["content_check"])
+        self.assertFalse(any("ほぼ1色" in note or "判定できません" in note for note in result["notes"]))
+
+    def test_a_picture_read_to_the_end_that_falls_just_short_carries_its_colour_and_share(self):
+        result = self.run_shot(Fake(picture=two_colors(10, 10, 98)))
+        self.assertEqual({"state": "varied", "dominant_color": "#ffffff", "dominant_share": 0.98,
+                          "threshold": device_capture.NEARLY_ONE_COLOR}, result["file"]["content_check"])
+        self.assertFalse(any("ほぼ1色" in note for note in result["notes"]))
+
+    def test_the_share_the_measuring_is_asked_for_is_the_threshold(self):
+        with patch("device_capture.png_pixels.dominant_color", return_value={"state": "ok", "complete": False}) as measured:
+            check = device_capture.check_content(self.write_picture())
+        self.assertEqual(self.VARIED, measured.call_args[0][0])
+        self.assertEqual(device_capture.NEARLY_ONE_COLOR, measured.call_args[0][1])
+        self.assertEqual({"state": "varied", "threshold": device_capture.NEARLY_ONE_COLOR}, check)
+
+    def test_a_share_just_under_one_is_floored_and_never_shown_as_one(self):
+        almost = {"state": "ok", "complete": True, "pixels": 100000, "color": "#123456", "count": 99996, "share": 0.99996}
+        with patch("device_capture.png_pixels.dominant_color", return_value=almost):
+            check = device_capture.check_content(self.write_picture())
+        self.assertEqual(("nearly_one_color", 0.9999), (check["state"], check["dominant_share"]))
+
+    def test_only_a_picture_read_to_the_end_can_be_nearly_one_colour(self):
+        whole = {"state": "ok", "complete": True, "pixels": 1000, "color": "#123456", "count": 995, "share": 0.995}
+        with patch("device_capture.png_pixels.dominant_color", return_value=whole):
+            self.assertEqual({"state": "nearly_one_color", "dominant_color": "#123456", "dominant_share": 0.995,
+                              "threshold": 0.99}, device_capture.check_content(self.write_picture()))
+        with patch("device_capture.png_pixels.dominant_color", return_value={**whole, "complete": False}):
+            self.assertEqual("varied", device_capture.check_content(self.write_picture())["state"])
+
+    def test_the_share_that_counts_is_99_percent_and_exactly_that_counts(self):
+        self.assertEqual(0.99, device_capture.NEARLY_ONE_COLOR)
+        for count, state in ((99, "nearly_one_color"), (100, "nearly_one_color"), (98, "varied"), (50, "varied")):
+            result = self.run_shot(Fake(picture=two_colors(10, 10, count)), out=self.root / f"out{count}")
+            self.assertEqual(state, result["file"]["content_check"]["state"], count)
+
+    def test_the_share_is_shown_rounded_down_and_never_as_a_whole(self):
+        result = self.run_shot(Fake(picture=two_colors(100, 100, 9999)))
+        check = result["file"]["content_check"]
+        self.assertEqual(0.9999, check["dominant_share"])
+        self.assertTrue(any("99.99%" in note for note in result["notes"]))
+        self.assertEqual(1.0, self.run_shot(Fake(picture=two_colors(10, 10, 100)), out=self.root / "whole")["file"]["content_check"]["dominant_share"])
+
+    def test_a_picture_with_an_alpha_channel_is_judged_too(self):
+        result = self.run_shot(Fake(picture=two_colors(20, 20, 399, color=6)))
+        self.assertEqual(("nearly_one_color", "#ffffff"), (result["file"]["content_check"]["state"], result["file"]["content_check"]["dominant_color"]))
+
+    def test_a_full_size_picture_is_judged_from_its_real_pixels(self):
+        width, height = IPHONE_LARGE
+        status_bar = 20 * width  # 20 rows of 2796 differ: 0.7% of the picture
+        result = self.run_shot(Fake(picture=two_colors(width, height, width * height - status_bar, main=(250, 250, 250), other=(10, 20, 30))))
+        check = result["file"]["content_check"]
+        self.assertEqual(("nearly_one_color", "#fafafa"), (check["state"], check["dominant_color"]))
+        self.assertEqual(0.9928, check["dominant_share"])
+        self.assertEqual("listed", result["size"]["state"])
+
+    def test_the_wait_is_named_when_the_app_was_restarted_and_not_when_it_was_not(self):
+        result = self.go(self.fake(picture=self.BLANK), wait=3)
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        for word in ("待ちは3秒でした", "--wait を長くして撮り直す"):
+            self.assertIn(word, note)
+        self.assertNotIn("シミュレータに出ているか", note)
+        self.assertEqual("nearly_one_color", result["file"]["content_check"]["state"])
+        self.assertNotIn("nearly_one_color", result["language"])
+
+    def test_a_blank_picture_still_gets_its_app_and_status_bar_put_back(self):
+        fake = self.fake(picture=self.BLANK)
+        result = self.go(fake, tidy=True)
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("status_bar", "list"),
+                          ("status_bar", "override"), ("launch", None), ("spawn", None), ("io", None), ("launch", None),
+                          ("status_bar", "clear")], fake.subs())
+        self.assertEqual({"requested": True, "changed": True, "restored": True}, result["status_bar"])
+        self.assertTrue(result["language"]["restored"])
+
+    def test_only_the_blank_languages_are_named_and_every_picture_is_kept(self):
+        fake = self.fake(pictures=[self.VARIED, self.BLANK])
+        result = self.go(fake, language=TWO)
+        self.assertEqual(["en-US"], result["languages"]["nearly_one_color"])
+        self.assertEqual(["varied", "nearly_one_color"], [file["content_check"]["state"] for file in result["files"]])
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        self.assertIn("「en-US」（#ffffffが99.75%）", note)
+        self.assertNotIn("ja-JP", note)
+        self.assertIn("待ちは8秒でした", note)
+        self.assertTrue((self.out / "ja-JP" / "01.png").is_file() and (self.out / "en-US" / "01.png").is_file())
+        self.assertEqual(1, [name for name, _ in fake.subs()].count("launch") - 2)
+
+    def test_when_every_language_is_blank_all_are_named_in_order_in_one_note(self):
+        result = self.go(self.fake(pictures=[self.BLANK, two_colors(20, 20, 400)]), language=TWO)
+        self.assertEqual(TWO, result["languages"]["nearly_one_color"])
+        notes = [note for note in result["notes"] if "ほぼ1色" in note]
+        self.assertEqual(1, len(notes))
+        self.assertLess(notes[0].index("「ja-JP」"), notes[0].index("「en-US」"))
+
+    def test_no_blank_language_leaves_the_result_as_it_was(self):
+        result = self.go(self.fake(pictures=[self.VARIED, two_colors(20, 20, 150)]), language=TWO)
+        self.assertNotIn("nearly_one_color", result["languages"])
+        self.assertFalse(any("ほぼ1色" in note for note in result["notes"]))
+
+    def test_a_picture_that_cannot_be_judged_is_kept_and_says_why(self):
+        result = self.run_shot(Fake())
+        self.assertEqual({"state": "unchecked", "reason": "unreadable", "message": device_capture.UNCHECKED["unreadable"]},
+                         result["file"]["content_check"])
+        note = next(note for note in result["notes"] if "判定できません" in note)
+        self.assertIn(device_capture.UNCHECKED["unreadable"], note)
+        self.assertIn("画像を見て", note)
+        self.assertTrue(Path(result["file"]["path"]).is_file())
+
+    def test_the_languages_that_could_not_be_judged_are_named(self):
+        result = self.go(self.fake(pictures=[png(*IPHONE_LARGE), self.BLANK]), language=TWO)
+        self.assertEqual(["unchecked", "nearly_one_color"], [file["content_check"]["state"] for file in result["files"]])
+        note = next(note for note in result["notes"] if "判定できなかった画像" in note)
+        self.assertIn("「ja-JP」", note)
+        self.assertNotIn("「en-US」", note)
+        self.assertEqual(["en-US"], result["languages"]["nearly_one_color"])
+
+    def test_every_reason_the_measuring_gives_has_a_message(self):
+        for reason in ("not_png", "truncated", "unsupported_format", "interlaced", "too_large", "unreadable", "too_slow", "no_array"):
+            self.assertIn(reason, device_capture.UNCHECKED)
+            with patch("device_capture.png_pixels.dominant_color", return_value={"state": "unchecked", "reason": reason}):
+                check = device_capture.check_content(self.write_picture())
+            self.assertEqual((reason, device_capture.UNCHECKED[reason]), (check["reason"], check["message"]))
+        with patch("device_capture.png_pixels.dominant_color", return_value={"state": "unchecked", "reason": "something new"}):
+            self.assertEqual(device_capture.UNCHECKED["error"], device_capture.check_content(self.write_picture())["message"])
+
+    def write_picture(self):
+        path = self.root / "picture.png"
+        path.write_bytes(self.VARIED)
+        return path
+
+    def test_a_check_that_fails_in_any_way_never_stops_the_shot(self):
+        for error in (RuntimeError("boom"), ValueError("bad"), MemoryError(), OSError("gone"), ZeroDivisionError(), KeyError("k")):
+            out = self.root / type(error).__name__
+            with patch("device_capture.png_pixels.dominant_color", side_effect=error):
+                result = self.go(self.fake(), out=out)
+            self.assertEqual("unchecked", result["file"]["content_check"]["state"], error)
+            self.assertEqual("error", result["file"]["content_check"]["reason"], error)
+            self.assertTrue(Path(result["file"]["path"]).is_file())
+            self.assertTrue(result["language"]["restored"])
+
+    def test_a_picture_that_cannot_be_read_back_is_unchecked(self):
+        with patch("device_capture.Path.read_bytes", side_effect=OSError("gone")):
+            check = device_capture.check_content(self.root / "missing.png")
+        self.assertEqual(("unchecked", "error"), (check["state"], check["reason"]))
+        self.assertEqual("unchecked", device_capture.check_content(self.root / "missing.png")["state"])
+
+    def test_the_check_runs_after_the_device_is_put_back_and_reads_the_saved_file(self):
+        fake = self.fake(picture=self.BLANK)
+        seen = []
+
+        def spy(data, at_least):
+            seen.append((fake.subs()[-2:], data))
+            return {"state": "unchecked", "reason": "unreadable"}
+        with patch("device_capture.png_pixels.dominant_color", side_effect=spy):
+            result = self.go(fake, tidy=True)
+        self.assertEqual([([("launch", None), ("status_bar", "clear")], self.BLANK)], seen)
+        self.assertEqual(self.BLANK, Path(result["file"]["path"]).read_bytes())
+
+    def test_an_interrupt_during_the_check_is_not_swallowed_and_leaves_the_device_and_the_picture_as_they_should_be(self):
+        fake = self.fake(picture=self.BLANK)
+        with patch("device_capture.png_pixels.dominant_color", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.go(fake, tidy=True)
+        self.assertEqual(("status_bar", "clear"), fake.subs()[-1])
+        self.assertEqual(("launch", None), fake.subs()[-2])
+        self.assertEqual(self.BLANK, (self.out / "01.png").read_bytes())
+
+    def test_the_check_leaves_the_picture_and_the_folder_as_they_were(self):
+        result = self.go(self.fake(picture=self.BLANK), language=TWO)
+        for file in result["files"]:
+            self.assertEqual(file["sha256"], hashlib.sha256(Path(file["path"]).read_bytes()).hexdigest())
+            self.assertEqual(len(self.BLANK), file["bytes"])
+        self.assertEqual(["01.png"], [child.name for child in (self.out / "ja-JP").iterdir()])
+
+    def test_a_failed_shot_runs_no_check(self):
+        with patch("device_capture.png_pixels.dominant_color", side_effect=AssertionError("checked")):
+            with self.assertRaises(ValueError):
+                self.run_shot(Fake(shot=1))
+
+    def test_a_picture_is_judged_once_per_file_and_never_a_leftover_in_the_folder(self):
+        (self.out / "ja-JP").mkdir(parents=True)
+        (self.out / "ja-JP" / "01.png").write_bytes(self.VARIED)
+        seen = []
+        with patch("device_capture.png_pixels.dominant_color", side_effect=lambda data, at_least: seen.append(data) or {"state": "unchecked", "reason": "error"}):
+            self.go(self.fake(picture=self.BLANK), language=TWO)
+        self.assertEqual([self.BLANK, self.BLANK], seen)
 
 
 class CliTests(unittest.TestCase):
