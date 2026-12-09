@@ -36,7 +36,6 @@ struct ReleaseIntake: Decodable, Identifiable, Sendable {
 struct ReleaseIntakePane: View {
     let intake: ReleaseIntake
     let scope: String
-    let platform: String
     let busy: Bool
     let error: String?
     let close: () -> Void
@@ -49,11 +48,10 @@ struct ReleaseIntakePane: View {
     private static let regions = [("JP", "日本"), ("US", "米国"), ("GB", "英国"), ("DE", "ドイツ"), ("FR", "フランス"),
                                   ("CA", "カナダ"), ("AU", "オーストラリア"), ("KR", "韓国"), ("TW", "台湾"), ("CN", "中国本土")]
 
-    init(intake: ReleaseIntake, scope: String, platform: String, busy: Bool, error: String?, close: @escaping () -> Void,
+    init(intake: ReleaseIntake, scope: String, busy: Bool, error: String?, close: @escaping () -> Void,
          save: @escaping ([String: String]) -> Void) {
         self.intake = intake
         self.scope = scope
-        self.platform = platform
         self.busy = busy
         self.error = error
         self.close = close
@@ -66,14 +64,8 @@ struct ReleaseIntakePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("開始時の確認リスト").font(.title2.bold())
-            Text(scope).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                // プラットフォームは案件ごとに決まっていて、ここでは答えない。質問の形にしない。
-                Text("今回の対応プラットフォーム").font(.headline)
-                Text(platform).storeGateCheckID("intake-platform")
-                Text("案件ごとに1つに決まっています。ほかのプラットフォームは別の案件で確認します。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            // プラットフォームは対象の行に含まれる。別の欄で繰り返さない。
+            Text(scope).foregroundStyle(.secondary).storeGateCheckID("intake-platform")
             Text("分かる範囲を保存できます。送信・配信開始・公開は、対象の操作ごとに承認します。")
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {

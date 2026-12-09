@@ -300,6 +300,9 @@ struct SharedDeliveryView: View {
     @State private var activity: JourneyActivity?
     @State private var jump = Jump()
 
+    /// 読み込み中は進行表示を現在地に出すので残し、案件がないと分かったら出さない。
+    private var hasRail: Bool { !listed || !releases.isEmpty }
+
     /// 現在地パネルから中央への移動先。
     private struct Jump: Equatable {
         var target = ""
@@ -466,19 +469,21 @@ struct SharedDeliveryView: View {
 
             VStack(spacing: 0) {
             // スクロールしても同じ場所で開閉できるようにする。
-            Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
-                .buttonStyle(.borderless)
-                .tint(.secondary)
-                .storeGateCheckID("journey-toggle")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-            Divider()
+            if hasRail {
+                Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
+                    .buttonStyle(.borderless)
+                    .tint(.secondary)
+                    .storeGateCheckID("journey-toggle")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                Divider()
+            }
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // 実行中の表示は現在地パネルが正本。閉じている間だけここに出す。
-                    if busy && !showJourney { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
+                    if busy && !(showJourney && hasRail) { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
                     if let message { Text(message).font(.callout).textSelection(.enabled) }
                     if let release = releases.first(where: { $0.id == selectedID }) {
                         details(release)
@@ -509,7 +514,9 @@ struct SharedDeliveryView: View {
             }
             .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .inspector(isPresented: $showJourney) {
+        // 案件がないうちは現在地に出すものがない。開閉の好みは変えない。
+        .inspector(isPresented: Binding(get: { showJourney && hasRail },
+                                        set: { if hasRail { showJourney = $0 } })) {
             JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage)
                 .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
         }
@@ -595,7 +602,7 @@ struct SharedDeliveryView: View {
             .frame(width: 460)
         }
         .sheet(item: $editingIntake) { item in
-            ReleaseIntakePane(intake: item.intake, scope: item.scope, platform: item.platform, busy: busy, error: intakeError,
+            ReleaseIntakePane(intake: item.intake, scope: item.scope, busy: busy, error: intakeError,
                               close: { editingIntake = nil }) { answers in
                 guard let data = try? JSONEncoder().encode(answers) else { return }
                 perform(["intake", item.id, "--revision", item.intake.revision, "--answers-json", String(decoding: data, as: UTF8.self)])
