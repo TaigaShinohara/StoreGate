@@ -2067,6 +2067,7 @@ def parse():
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language と一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る")
     device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    device_shot.add_argument("--require-system-language", action="store_true", help="--language を1つだけ指定するときに、シミュレータ本体の言語がその言語と同じでなければ、何も変えずに止める（本体の言語は変えない。キーボードや権限のダイアログも揃えて撮るための確認）")
     device_put = device_actions.add_parser("import", help="撮った画像を、登録済みの対象版の素材パックと画像マニフェストへ取り込む。既定は計画の表示だけで、何も書かない。画像を自分で見てから --reviewed <値> を付けたときだけ、コピーして書く（元の画像は変えない・既存の画像は上書きしない・ストアへは送らない）")
     device_put.add_argument("id", help="対象版のID（登録済みの素材パックと言語を使う。iOSの対象版だけ）")
     device_put.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
@@ -2284,7 +2285,7 @@ def execute(folder, db, args, *, already_locked=False):
             return {"device_capture": device_capture.list_devices()}
         if args.device_action == "import":
             return {"device_capture": import_capture(db, args)}
-        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False))}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
