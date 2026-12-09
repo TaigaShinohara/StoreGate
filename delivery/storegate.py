@@ -2071,6 +2071,8 @@ def parse():
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language を1つだけ指定したときに一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る。複数の言語では、--language en=en_GB の形で言語ごとに渡す（--locale とは一緒に使えない）")
     device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    device_shot.add_argument("--open-url", action="append", help="再起動して待った後、このリンク（アプリがInfo.plistに宣言した独自スキームのもの。myapp://screen の形）を開いてから撮る。--language が必要。1回の実行に1つ。Webのリンクは開かない。?と#以降は結果に出さない")
+    device_shot.add_argument("--open-wait", type=int, help="リンクを開いてから撮るまで待つ秒数（0〜60、既定3）。--open-url と一緒に指定する")
     device_shot.add_argument("--require-system-language", action="store_true", help="--language を1つだけ指定するときに、シミュレータ本体の言語がその言語と同じでなければ、何も変えずに止める（本体の言語は変えない。キーボードや権限のダイアログも揃えて撮るための確認）")
     device_put = device_actions.add_parser("import", help="撮った画像を、登録済みの対象版の素材パックと画像マニフェストへ取り込む。既定は計画の表示だけで、何も書かない。画像を自分で見てから --reviewed <値> を付けたときだけ、コピーして書く（元の画像は変えない・既存の画像は上書きしない・ストアへは送らない）")
     device_put.add_argument("id", help="対象版のID（登録済みの素材パックと言語を使う。iOSの対象版だけ）")
@@ -2292,11 +2294,12 @@ def execute(folder, db, args, *, already_locked=False):
             return {"device_capture": import_capture(db, args)}
         if android:
             android_capture.refuse_ios_options(args.clean_status_bar, args.language, args.relaunch, args.locale, args.wait,
-                                               require_system_language=getattr(args, "require_system_language", False))
+                                               require_system_language=getattr(args, "require_system_language", False),
+                                               open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))
             return {"device_capture": android_capture.shot(args.device, args.out, args.app, folder, ROOT, allow_physical=args.allow_physical)}
         if getattr(args, "allow_physical", False):
             raise ValueError("--allow-physical は、--platform android のときだけ指定できます。")
-        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False))}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False), open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")

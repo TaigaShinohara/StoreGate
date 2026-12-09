@@ -267,11 +267,13 @@ def grab(adb_path, serial, folder):
             folder.rmdir()
 
 
-def refuse_ios_options(clean_status_bar, language, relaunch, locale, wait, require_system_language=False):
+def refuse_ios_options(clean_status_bar, language, relaunch, locale, wait, require_system_language=False,
+                       open_url=None, open_wait=None):
     """The options of the simulator command that Android does not take yet. Refused before anything is called."""
     given = [name for name, value in (("--clean-status-bar", clean_status_bar), ("--language", language),
                                       ("--relaunch", relaunch), ("--locale", locale), ("--wait", wait),
-                                      ("--require-system-language", require_system_language)) if value]
+                                      ("--require-system-language", require_system_language),
+                                      ("--open-url", open_url), ("--open-wait", open_wait is not None)) if value]
     if given:
         raise ValueError("、".join(given) + " は、Androidではまだ使えません。Androidでは今のところ、端末の画面を1枚撮るだけで、"
                          "言語やステータスバーは変えません。")

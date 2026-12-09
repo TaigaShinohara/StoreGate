@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import device_capture
 from device_capture import TIDY, XCRUN, booted_devices, check_out, next_name, shot, simctl, status_bar_is_clear
@@ -59,13 +59,14 @@ class Fake:
     def __init__(self, devices=None, launchctl=f"123\t0\tUIKitApplication:{APP}[0xabc][rb-legacy]\n", overrides="",
                  shot=0, override=0, clear=0, picture=STANDARD, raises=None, launches=(), bundle=None, container_code=0,
                  after_launch=None, pictures=None, io_codes=None, gone_after=None, system_languages=SYSTEM_LANGUAGES,
-                 system_locale=SYSTEM_LOCALE, defaults_code=0):
+                 system_locale=SYSTEM_LOCALE, defaults_code=0, opens=(), gone_after_open=None):
         self.devices = devices if devices is not None else [(UDID, "iPhone 17 Pro Max", "Booted", "iPhone-17-Pro-Max")]
         self.launchctl, self.overrides, self.codes = launchctl, overrides, {"shot": shot, "override": override, "clear": clear}
         self.picture = png(*IPHONE_LARGE) if picture is STANDARD else picture
         self.raises = raises or {}
         self.launches, self.bundle, self.container_code, self.after_launch = list(launches), bundle, container_code, after_launch
         self.pictures, self.io_codes, self.gone_after = pictures, io_codes, gone_after
+        self.opens, self.gone_after_open, self.opened = list(opens), gone_after_open, 0
         self.system_languages, self.system_locale, self.defaults_code = system_languages, system_locale, defaults_code
         self.launched = 0
         self.shots = 0
@@ -78,6 +79,8 @@ class Fake:
             self.launched += 1
         if sub == "io":
             self.shots += 1
+        if sub == "openurl":
+            self.opened += 1
         if sub in self.raises and self.raises_now(argv, sub):
             raise self.raises[sub]
         done = lambda code=0, out="": subprocess.CompletedProcess(argv, code, out, "")
@@ -87,10 +90,14 @@ class Fake:
             return done(self.container_code, f"{self.bundle}\n" if self.bundle is not None else "")
         if sub == "launch":
             return done(self.launches[self.launched - 1] if self.launched <= len(self.launches) else 0, f"{argv[-1]}: 1\n")
+        if sub == "openurl":
+            return done(self.opens[self.opened - 1] if self.opened <= len(self.opens) else 0)
         if sub == "spawn" and argv[4] == "defaults":
             return done(self.defaults_code, {"AppleLanguages": self.system_languages, "AppleLocale": self.system_locale}[argv[7]])
         if sub == "spawn":
             if self.gone_after is not None and self.launched >= self.gone_after:
+                return done(0, "")
+            if self.gone_after_open is not None and self.opened >= self.gone_after_open:
                 return done(0, "")
             return done(0, self.after_launch if self.launched and self.after_launch is not None else self.launchctl)
         if sub == "status_bar":
@@ -113,6 +120,8 @@ class Fake:
             return self.launched in self.raises.get("launch_on", (self.launched,))
         if sub == "io":
             return self.shots in self.raises.get("io_on", (self.shots,))
+        if sub == "openurl":
+            return self.opened in self.raises.get("open_on", (self.opened,))
         return True
 
     def subs(self):
@@ -125,6 +134,10 @@ class Fake:
     def launch_args(self):
         """The argument list of every launch, after the app ID."""
         return [argv[6:] for argv, _ in self.calls if argv[2] == "launch"]
+
+    def open_args(self):
+        """The link of every openurl call, after the device ID."""
+        return [argv[4:] for argv, _ in self.calls if argv[2] == "openurl"]
 
 
 class Folders(unittest.TestCase):
@@ -164,7 +177,7 @@ class RunnerTests(unittest.TestCase):
     def test_only_the_listed_subcommands_run_and_nothing_is_called_otherwise(self):
         with patch("device_capture.subprocess.run") as run:
             for args in (["boot", UDID], ["erase", UDID], ["delete", UDID], ["install", UDID, "/tmp/a.app"], ["uninstall", UDID, APP],
-                         ["launch", UDID, APP], ["terminate", UDID, APP], ["shutdown", UDID], ["openurl", UDID, "x://y"],
+                         ["launch", UDID, APP], ["terminate", UDID, APP], ["shutdown", UDID], ["openurl", UDID, "https://example.com"],
                          ["--help"], [], ["list\0"], ["list", "a\0b"]):
                 with self.subTest(args), self.assertRaises(ValueError):
                     simctl(args, 10)
@@ -187,8 +200,8 @@ class RunnerTests(unittest.TestCase):
     def test_the_source_never_uses_a_shell_or_starts_a_device(self):
         source = Path(device_capture.__file__).read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"shell\s*=\s*True|os\.system|os\.popen|Popen|check_output|\bshlex\b", source))
-        self.assertEqual(("list", "io", "status_bar", "spawn", "launch", "get_app_container"), device_capture.ALLOWED)
-        self.assertNotRegex(" ".join(device_capture.ALLOWED), r"boot|install|erase|delete|terminate|openurl|shutdown")
+        self.assertEqual(("list", "io", "status_bar", "spawn", "launch", "get_app_container", "openurl"), device_capture.ALLOWED)
+        self.assertNotRegex(" ".join(device_capture.ALLOWED), r"boot|install|erase|delete|terminate|shutdown")
 
     def test_a_missing_tool_a_timeout_and_an_os_error_become_messages_without_a_trace(self):
         cases = ((FileNotFoundError("x"), "xcrun simctl"), (subprocess.TimeoutExpired(["xcrun"], 20), "20秒"), (PermissionError("x"), "xcrun simctl"))
@@ -476,7 +489,7 @@ class ShotTests(Folders):
 class CommandTests(Folders):
     def call(self, **kwargs):
         with database(self.workspace) as db:
-            options = {"language": None, "relaunch": False, "locale": None, "wait": None, **kwargs}
+            options = {"language": None, "relaunch": False, "locale": None, "wait": None, "open_url": None, "open_wait": None, **kwargs}
             return execute(self.workspace, db, argparse.Namespace(command="device-capture", **options))
 
     def counts(self):
@@ -510,6 +523,7 @@ class ShapeTests(unittest.TestCase):
             ["io", UDID, "screenshot", "--type=png", "--mask=ignored", "/tmp/shots/.shot-0A1B2C3D.part"],
             launch_form(), launch_form("-AppleLanguages", "(ja-JP)"), launch_form("-AppleLanguages", "(ja)"),
             launch_form("-AppleLanguages", "(zh-Hans)", "-AppleLocale", "ja_JP"),
+            ["openurl", UDID, "myapp://screen"], ["openurl", UDID, "prefs:root=General"], ["openurl", UDID, "myapp://a?b=1&c=%E3%81%82#d"],
             ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLanguages"],
             ["spawn", UDID, "defaults", "read", "NSGlobalDomain", "AppleLocale"])
     BAD = (["list"], ["list", "-j", "runtimes"], ["list", "-j", "devices", "x"],
@@ -531,7 +545,11 @@ class ShapeTests(unittest.TestCase):
            launch_form("-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-x", "1"), launch_form("-AppleLanguages", "(ja)", "x"),
            launch_form("-AppleLanguages", "(en=en_GB)"), launch_form("-AppleLanguages", "(en)", "-AppleLocale", "en=en_GB"),
            ["launch", "--terminate-running-process", "x", APP], ["launch", "--terminate-running-process", UDID, "-x"],
-           ["install", UDID, "/tmp/a.app"], ["terminate", UDID, APP], ["boot", UDID], ["openurl", UDID, "x://y"],
+           ["install", UDID, "/tmp/a.app"], ["terminate", UDID, APP], ["boot", UDID],
+           ["openurl", UDID], ["openurl", UDID, "myapp://a", "myapp://b"], ["openurl", "x", "myapp://a"], ["openurl", UDID, "https://example.com"],
+           ["openurl", UDID, "--help"], ["openurl", UDID, "-x://a"], ["openurl", UDID, "myapp://a b"], ["openurl", UDID, "myapp://a\n"],
+           ["openurl", UDID, "myapp://日本語"], ["openurl", UDID, "myapp:"], ["openurl", UDID, "myapp"], ["openurl", UDID, ""],
+           ["openurl", "--help", "myapp://a"],
            # The simulator's own settings are read and never written: only these two keys, only `read`, only the global domain.
            ["spawn", UDID, "defaults", "write", "NSGlobalDomain", "AppleLanguages"], ["spawn", UDID, "defaults", "write", "NSGlobalDomain", "AppleLocale"],
            ["spawn", UDID, "defaults", "write", "NSGlobalDomain", "AppleLanguages", "-array", "ja"],
@@ -905,7 +923,7 @@ class PutBackTests(Languages):
 class LanguageCommandTests(Languages):
     def call(self, **kwargs):
         options = {"device_action": "shot", "device": UDID, "out": str(self.out), "app": APP, "clean_status_bar": False,
-                   "language": "ja-JP", "relaunch": True, "locale": None, "wait": None}
+                   "language": "ja-JP", "relaunch": True, "locale": None, "wait": None, "open_url": None, "open_wait": None}
         with database(self.workspace) as db:
             return execute(self.workspace, db, argparse.Namespace(command="device-capture", **{**options, **kwargs}))
 
@@ -1306,7 +1324,7 @@ class ManyPutBackTests(Languages):
 class ManyCommandTests(Languages):
     def call(self, **kwargs):
         options = {"device_action": "shot", "device": UDID, "out": str(self.out), "app": APP, "clean_status_bar": False,
-                   "language": TWO, "relaunch": True, "locale": None, "wait": None}
+                   "language": TWO, "relaunch": True, "locale": None, "wait": None, "open_url": None, "open_wait": None}
         with database(self.workspace) as db:
             return execute(self.workspace, db, argparse.Namespace(command="device-capture", **{**options, **kwargs}))
 
@@ -1482,6 +1500,402 @@ class DeclaredLanguageTests(Languages):
         self.write_plist({"CFBundleLocalizations": ["fr", "en"]})
         result = self.go(self.fake(), language="fr")
         self.assertEqual(["en", "fr", "ja", "pt-BR", "zh-Hans"], result["language"]["app_languages"])
+
+
+LINK = "myapp://screen/2"
+SECRET_LINK = "myapp://screen/2?token=SECRET123#frag-SECRET456"
+
+
+class OpenUrlTextTests(unittest.TestCase):
+    """The shape of a link, judged before it is given to simctl. A letter always comes first, so it is never read as an option."""
+    def test_a_link_with_a_scheme_in_front_of_a_colon_is_accepted(self):
+        for good in (LINK, "prefs:root=General", "App-prefs:General", "a:b", "x+y.z-1://p", "MyApp://X", "myapp://a/b?c=1&d=%E3%81%82#e",
+                     "myapp:" + "a" * (device_capture.OPEN_URL_LIMIT - len("myapp:")), "a" * 32 + ":x", "myapp://[::1]/{}|^`\\\\"):
+            with self.subTest(good[:40]):
+                self.assertIsNone(device_capture.open_url_problem(good))
+                self.assertTrue(device_capture.valid_open_url(good))
+
+    def test_anything_else_is_refused_with_a_reason(self):
+        long = "myapp:" + "a" * (device_capture.OPEN_URL_LIMIT - len("myapp:") + 1)
+        cases = ((None, "指定"), (5, "指定"), ("", "指定"), ("myapp", "スキーム"), ("myapp:", "スキーム"), (":x", "スキーム"), ("1app://x", "スキーム"),
+                 ("-app://x", "スキーム"), ("--help", "スキーム"), ("my_app://x", "スキーム"), ("a" * 33 + ":x", "スキーム"),
+                 ("my app://x", "空白"), ("myapp://a b", "空白"), (" myapp://x", "空白"), ("myapp://x ", "空白"), ("myapp://a\nb", "空白"),
+                 ("myapp://a\tb", "空白"), ("myapp://a\0b", "空白"), ("myapp://a\x7fb", "空白"), ("myapp://日本語", "ASCII"),
+                 ("myapp://x\u3000", "空白"), ("myapp://é", "ASCII"), (long, "長すぎ"),
+                 ("http://example.com", "http"), ("HTTPS://example.com", "https"), ("file:///etc/passwd", "file"), ("ftp://x", "ftp"),
+                 ("data:text/html,x", "data"), ("javascript:alert(1)", "javascript"), ("about:blank", "about"), ("blob:x", "blob"))
+        for value, word in cases:
+            with self.subTest(repr(value)[:40]):
+                problem = device_capture.open_url_problem(value)
+                self.assertIsNotNone(problem)
+                self.assertIn(word, problem)
+                self.assertFalse(device_capture.valid_open_url(value))
+
+    def test_the_limits_are_exactly_these(self):
+        self.assertEqual(2048, device_capture.OPEN_URL_LIMIT)
+        self.assertEqual(("http", "https", "file", "ftp", "data", "javascript", "about", "blob"), device_capture.WEB_SCHEMES)
+
+    def test_the_query_and_the_fragment_are_never_shown(self):
+        self.assertEqual(("myapp://a", False), device_capture.public_url("myapp://a"))
+        self.assertEqual(("myapp://a", True), device_capture.public_url("myapp://a?x=1"))
+        self.assertEqual(("myapp://a", True), device_capture.public_url("myapp://a#x"))
+        self.assertEqual(("myapp://a", True), device_capture.public_url("myapp://a#x?y"))
+        self.assertEqual(("myapp://a", True), device_capture.public_url("myapp://a?x#y"))
+        shown, _ = device_capture.public_url("myapp://" + "a" * 500)
+        self.assertEqual(device_capture.OPEN_SHOWN_LIMIT + 1, len(shown))
+        self.assertTrue(shown.endswith("…"))
+
+
+class OpenBase(Languages):
+    """An app that declares the URL scheme `myapp` in its Info.plist, as ImageCrate declares its languages."""
+    def declare(self, *schemes, types=None):
+        plist = self.bundle / "Info.plist"
+        data = plistlib.dumps({"CFBundleURLTypes": types if types is not None else [{"CFBundleURLName": "x", "CFBundleURLSchemes": list(schemes)}]})
+        plist.unlink(missing_ok=True)
+        plist.write_bytes(data)
+
+    def setUp(self):
+        super().setUp()
+        self.declare("myapp")
+
+    def link(self, fake, link=LINK, **kwargs):
+        return self.go(fake, open_url=link, **kwargs)
+
+    def refused(self, pattern, fake=None, **kwargs):
+        fake = fake or self.fake()
+        with patch("device_capture.subprocess.run", fake), self.assertRaisesRegex(ValueError, pattern):
+            shot(**{**dict(udid=UDID, out=self.out, app=APP, tidy=False, workspace=self.workspace, root=self.playbook,
+                           language="ja-JP", relaunch=True), **kwargs})
+        return fake
+
+
+class OpenOptionTests(OpenBase):
+    def test_a_link_means_nothing_without_a_language(self):
+        for options in ({"open_url": LINK}, {"open_wait": 2}, {"open_url": LINK, "open_wait": 2}):
+            with self.subTest(options):
+                fake = self.refused("--language", language=None, relaunch=False, **options)
+                self.assertEqual([], fake.calls)
+
+    def test_a_wait_after_the_link_means_nothing_without_a_link(self):
+        fake = self.refused("--open-url", open_wait=2)
+        self.assertEqual([], fake.calls)
+
+    def test_a_link_that_is_not_openable_is_refused_before_any_call(self):
+        for bad in ("", "myapp", "http://example.com", "myapp://a b", "myapp://日本語", "-x://a", "myapp:", "file:///x"):
+            with self.subTest(bad):
+                fake = self.refused("--open-url", open_url=bad)
+                self.assertEqual([], fake.calls)
+                self.assertFalse(self.out.exists())
+
+    def test_only_one_link_is_taken_per_run(self):
+        fake = self.refused("1つだけ", open_url=[LINK, "myapp://screen/3"])
+        self.assertEqual([], fake.calls)
+        fake = self.refused("1つだけ", open_url=[])
+        self.assertEqual([], fake.calls)
+        fake = self.fake()
+        self.link(fake, [LINK])
+        self.assertEqual([[LINK]], fake.open_args())
+
+    def test_a_bad_wait_after_the_link_is_refused_before_any_call(self):
+        for wait in (-1, 61, 1000, "3", "", 1.5, True, [3]):
+            with self.subTest(wait):
+                fake = self.refused("--open-wait", open_url=LINK, open_wait=wait)
+                self.assertEqual([], fake.calls)
+
+    def test_the_limits_of_the_wait_after_the_link_are_allowed(self):
+        for wait in (0, 1, 60):
+            with self.subTest(wait):
+                self.link(self.fake(), out=self.root / f"w{wait}", open_wait=wait)
+                self.sleep.assert_called_with(wait)
+
+    def test_the_wait_after_the_link_defaults_to_three_seconds(self):
+        result = self.link(self.fake())
+        self.assertEqual(3, result["open_url"]["wait_seconds"])
+        self.assertEqual([call(8), call(3)], self.sleep.call_args_list)
+
+
+class DeclaredSchemeTests(OpenBase):
+    def test_the_schemes_come_from_every_entry_in_lowercase(self):
+        self.declare(types=[{"CFBundleURLSchemes": ["MyApp", "other"]}, {"CFBundleURLSchemes": ["third"]}, {"CFBundleURLName": "none"}])
+        self.assertEqual(["myapp", "other", "third"], device_capture.declared_url_schemes(self.bundle))
+
+    def test_a_name_that_is_not_a_scheme_is_left_out(self):
+        self.declare("ok", "has space", "1abc", "", "a" * 33, "x_y", "-dash", "w+x.y-z")
+        self.assertEqual(["ok", "w+x.y-z"], device_capture.declared_url_schemes(self.bundle))
+        self.declare(types=[{"CFBundleURLSchemes": [5, True, 1.5, ["x"], {"a": 1}, "fine"]}])
+        self.assertEqual(["fine"], device_capture.declared_url_schemes(self.bundle))
+
+    def test_a_declaration_of_the_wrong_kind_gives_none(self):
+        for types in ("myapp", 5, {"CFBundleURLSchemes": ["myapp"]}, [5], [["myapp"]], ["myapp"], [{"CFBundleURLSchemes": "myapp"}],
+                      [{"CFBundleURLSchemes": {"a": "b"}}], []):
+            with self.subTest(repr(types)):
+                self.declare(types=types)
+                self.assertEqual([], device_capture.declared_url_schemes(self.bundle))
+
+    def test_an_info_plist_that_cannot_be_read_gives_none(self):
+        plist = self.bundle / "Info.plist"
+        plist.unlink()
+        self.assertEqual([], device_capture.declared_url_schemes(self.bundle))
+        plist.write_text("not a plist")
+        self.assertEqual([], device_capture.declared_url_schemes(self.bundle))
+        plist.unlink()
+        target = self.root / "elsewhere.plist"
+        target.write_bytes(plistlib.dumps({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["myapp"]}]}))
+        plist.symlink_to(target)
+        self.assertEqual([], device_capture.declared_url_schemes(self.bundle))
+        plist.unlink()
+        plist.write_bytes(b"x" * (device_capture.PLIST_LIMIT + 1))
+        self.assertEqual([], device_capture.declared_url_schemes(self.bundle))
+
+    def test_the_number_of_entries_read_is_bounded(self):
+        many = [f"s{number}" for number in range(device_capture.DECLARED_LIMIT + 50)]
+        self.declare(*many)
+        self.assertEqual(device_capture.DECLARED_LIMIT, len(device_capture.declared_url_schemes(self.bundle)))
+        self.declare(types=[{"CFBundleURLSchemes": [name]} for name in many])
+        self.assertEqual(device_capture.DECLARED_LIMIT, len(device_capture.declared_url_schemes(self.bundle)))
+
+    def test_the_check_itself_does_not_depend_on_the_case_it_is_given(self):
+        self.declare("myapp")
+        for scheme in ("myapp", "MyApp", "MYAPP"):
+            with self.subTest(scheme):
+                self.assertIsNone(device_capture.check_open_scheme(self.bundle, scheme))
+        with self.assertRaisesRegex(ValueError, "「other」"):
+            device_capture.check_open_scheme(self.bundle, "Other")
+
+    def test_a_scheme_the_app_does_not_declare_is_refused_before_anything_changes(self):
+        for tidy in (False, True):
+            fake = self.refused("「other」を宣言していない", open_url="other://x", tidy=tidy)
+            self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None)], fake.subs())
+            self.assertFalse(self.out.exists())
+
+    def test_the_refusal_names_what_the_app_declares_and_never_the_query(self):
+        self.declare("myapp", "other")
+        fake = self.fake()
+        with patch("device_capture.subprocess.run", fake), self.assertRaises(ValueError) as caught:
+            shot(UDID, self.out, APP, False, self.workspace, self.playbook, language="ja-JP", relaunch=True,
+                 open_url="third://x?token=SECRET123#frag-SECRET456")
+        text = str(caught.exception)
+        self.assertIn("myapp、other", text)
+        self.assertIn("CFBundleURLTypes", text)
+        self.assertNotIn("SECRET", text)
+
+    def test_an_app_that_declares_nothing_cannot_be_given_a_link(self):
+        self.declare(types=[])
+        fake = self.refused("なし", open_url=LINK)
+        self.assertEqual([], fake.launch_args())
+
+    def test_the_scheme_is_compared_without_regard_to_case(self):
+        for declared, link in (("MyApp", "myapp://x"), ("myapp", "MYAPP://x"), ("MyApp", "MyApp://X")):
+            with self.subTest(f"{declared} {link}"):
+                self.declare(declared)
+                fake = self.fake()
+                result = self.link(fake, link, out=self.root / f"{declared}-{link[:3]}")
+                self.assertEqual([[link]], fake.open_args(), "the link is passed on as it was given")
+                self.assertEqual("myapp", result["open_url"]["scheme"], "the scheme is reported in lowercase")
+
+    def test_a_web_scheme_is_refused_even_when_the_app_declares_it(self):
+        self.declare("https", "http", "myapp")
+        for link in ("https://example.com", "http://example.com", "file:///x"):
+            with self.subTest(link):
+                fake = self.refused("開くのは", open_url=link)
+                self.assertEqual([], fake.calls)
+
+    def test_the_languages_are_still_checked_first_when_a_link_is_given(self):
+        fake = self.refused("言語", open_url=LINK, language="fr")
+        self.assertEqual([], fake.open_args())
+
+
+class OpenShotTests(OpenBase):
+    def test_the_link_is_opened_after_the_restart_and_before_the_shot_and_the_app_is_started_again_without_it(self):
+        fake = self.fake()
+        self.link(fake)
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None),
+                          ("launch", None), ("spawn", None), ("openurl", None), ("spawn", None), ("io", None),
+                          ("launch", None)], fake.subs())
+        self.assertEqual([[LINK]], fake.open_args())
+        self.assertEqual([["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"], []], fake.launch_args())
+        argv = [argv for argv, _ in fake.calls if argv[2] == "openurl"][0]
+        self.assertEqual([XCRUN, "simctl", "openurl", UDID, LINK], argv)
+
+    def test_each_wait_comes_after_the_step_it_waits_for(self):
+        fake = self.fake()
+        seen = []
+        self.sleep.side_effect = lambda seconds: seen.append((seconds, fake.launched, fake.opened, fake.shots))
+        self.link(fake, wait=5, open_wait=2)
+        self.assertEqual([(5, 1, 0, 0), (2, 1, 1, 0)], seen)
+
+    def test_every_language_gets_the_restart_the_link_and_the_shot_in_that_order(self):
+        fake = self.fake()
+        seen = []
+        self.sleep.side_effect = lambda seconds: seen.append((seconds, fake.launched, fake.opened, fake.shots))
+        result = self.link(fake, language=TWO, wait=5, open_wait=2)
+        self.assertEqual([("list", None), ("spawn", None), ("get_app_container", None), ("spawn", None), ("spawn", None),
+                          ("launch", None), ("spawn", None), ("openurl", None), ("spawn", None), ("io", None),
+                          ("launch", None), ("spawn", None), ("openurl", None), ("spawn", None), ("io", None),
+                          ("launch", None)], fake.subs())
+        self.assertEqual([(5, 1, 0, 0), (2, 1, 1, 0), (5, 2, 1, 1), (2, 2, 2, 1)], seen)
+        self.assertEqual([[LINK], [LINK]], fake.open_args())
+        self.assertEqual([["-AppleLanguages", "(ja-JP)", "-AppleLocale", "ja_JP"],
+                          ["-AppleLanguages", "(en-US)", "-AppleLocale", "en_US"], []], fake.launch_args())
+        self.assertEqual(["ja-JP", "en-US"], [file["language"] for file in result["files"]])
+        self.assertTrue((self.out / "ja-JP" / "01.png").is_file() and (self.out / "en-US" / "01.png").is_file())
+
+    def test_the_status_bar_is_tidied_once_and_cleared_once_around_all_the_links(self):
+        fake = self.fake()
+        result = self.link(fake, language=TWO, tidy=True)
+        subs = fake.subs()
+        self.assertEqual((1, 1), (subs.count(("status_bar", "override")), subs.count(("status_bar", "clear"))))
+        self.assertLess(subs.index(("status_bar", "override")), subs.index(("openurl", None)))
+        self.assertEqual(("status_bar", "clear"), subs[-1])
+        self.assertEqual({"requested": True, "changed": True, "restored": True}, result["status_bar"])
+
+    def test_the_result_says_what_was_opened_and_what_was_not_checked(self):
+        result = self.link(self.fake(), wait=1, open_wait=4)
+        self.assertEqual({"shown": LINK, "scheme": "myapp", "has_query": False, "wait_seconds": 4, "declared_by_app": True,
+                          "front_checked": False}, result["open_url"])
+        self.assertEqual(1, result["language"]["wait_seconds"])
+        notes = " ".join(result["notes"])
+        for word in ("リンクを開いた後の画面", f"リンク「{LINK}」を開き、4秒待ってから撮りました", "確認していません", "確かめてください",
+                     "元に戻せません", "スキーム「myapp」を宣言している", "どのアプリが開くかは分かりません", "再起動前に開いていた画面には戻りません"):
+            self.assertIn(word, notes)
+        self.assertNotIn("再起動直後の画面", notes)
+        self.assertNotIn("結果にも注記にも出していません", notes)
+
+    def test_the_result_of_several_languages_carries_one_open_entry(self):
+        result = self.link(self.fake(), language=TWO)
+        self.assertEqual("myapp", result["open_url"]["scheme"])
+        self.assertNotIn("open_url", result["languages"])
+        notes = " ".join(result["notes"])
+        self.assertIn("各言語でのリンクを開いた後の画面", notes)
+        self.assertIn("各言語で、再起動して待った後に", notes)
+
+    def test_the_query_and_the_fragment_are_in_no_result_no_note_and_no_message(self):
+        fake = self.fake()
+        result = self.link(fake, SECRET_LINK)
+        self.assertEqual([[SECRET_LINK]], fake.open_args(), "the whole link is what is opened")
+        self.assertEqual(("myapp://screen/2", True), (result["open_url"]["shown"], result["open_url"]["has_query"]))
+        self.assertNotIn("SECRET", json.dumps(result, ensure_ascii=False))
+        self.assertIn("結果にも注記にも出していません", " ".join(result["notes"]))
+
+    def test_a_shot_without_a_link_is_the_same_as_before(self):
+        fake = self.fake()
+        result = self.go(fake)
+        self.assertNotIn("open_url", result)
+        self.assertEqual([], fake.open_args())
+        self.assertEqual(1, len(self.sleep.call_args_list))
+        notes = " ".join(result["notes"])
+        self.assertIn("再起動直後の画面", notes)
+        self.assertNotIn("リンク", notes)
+
+    def test_the_link_changes_nothing_in_the_files_the_shot_writes(self):
+        self.link(self.fake())
+        self.assertEqual(["01.png"], sorted(child.name for child in self.out.iterdir()))
+
+
+class OpenPutBackTests(OpenBase):
+    def assert_put_back(self, fake, tidy, launches=2):
+        found = fake.launch_args()
+        self.assertEqual(launches, len(found))
+        self.assertEqual([], found[-1], "the last launch is the one without a language")
+        if tidy:
+            self.assertEqual(("status_bar", "clear"), fake.subs()[-1])
+            self.assertEqual(1, fake.subs().count(("status_bar", "clear")))
+
+    def test_the_app_is_started_again_after_every_kind_of_failure_of_the_link(self):
+        cases = (("open fails", dict(opens=[1]), "リンクを開けませんでした"),
+                 ("open times out", dict(raises={"openurl": subprocess.TimeoutExpired(["xcrun"], 30)}), "simctl openurl が30秒"),
+                 ("tool vanishes", dict(raises={"openurl": FileNotFoundError("x")}), "xcrun simctl"),
+                 ("app is gone after the link", dict(gone_after_open=1), "リンクを開いた後、アプリが起動した状態になっていません"))
+        for tidy in (False, True):
+            for label, options, pattern in cases:
+                fake = self.fake(**options)
+                out = self.root / f"{label}-{tidy}".replace(" ", "-")
+                with self.subTest(label, tidy=tidy), self.assertRaisesRegex(ValueError, pattern) as caught:
+                    self.link(fake, SECRET_LINK, tidy=tidy, out=out)
+                self.assertNotIn("SECRET", str(caught.exception))
+                self.assert_put_back(fake, tidy)
+                self.assertFalse(out.exists())
+
+    def test_the_app_is_started_again_when_the_run_is_interrupted_at_the_link(self):
+        fake = self.fake(raises={"openurl": KeyboardInterrupt()})
+        with self.assertRaises(KeyboardInterrupt):
+            self.link(fake, tidy=True)
+        self.assert_put_back(fake, True)
+
+    def test_the_wait_after_the_link_being_interrupted_still_starts_the_app_again(self):
+        fake = self.fake()
+        self.sleep.side_effect = lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt()) if fake.opened else None
+        with self.assertRaises(KeyboardInterrupt):
+            self.link(fake, tidy=True)
+        self.assert_put_back(fake, True)
+
+    def test_a_failure_of_the_link_in_the_second_language_keeps_the_first_picture_and_says_so(self):
+        for tidy in (False, True):
+            fake = self.fake(opens=[0, 1])
+            out = self.root / f"second-{tidy}"
+            with self.subTest(tidy=tidy), self.assertRaises(ValueError) as caught:
+                self.link(fake, SECRET_LINK, language=TWO, tidy=tidy, out=out)
+            first = out / "ja-JP" / "01.png"
+            self.assertTrue(first.is_file())
+            self.assertFalse((out / "en-US").exists())
+            text = str(caught.exception)
+            self.assertIn("言語「en-US」の撮影で止まりました", text)
+            self.assertIn("リンクを開けませんでした", text)
+            self.assertIn(f"削除せずに残してあります: {first.resolve()}", text)
+            self.assertNotIn("SECRET", text)
+            self.assert_put_back(fake, tidy, launches=3)
+            self.assertEqual(2, len(fake.open_args()))
+
+    def test_a_failure_of_the_link_in_the_first_language_leaves_no_folder_and_stops_the_rest(self):
+        fake = self.fake(opens=[1])
+        with self.assertRaisesRegex(ValueError, "言語「ja-JP」の撮影で止まりました"):
+            self.link(fake, language=TWO)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(1, len(fake.open_args()))
+        self.assert_put_back(fake, False, launches=2)
+
+    def test_a_restart_that_cannot_be_undone_says_how_after_a_failed_link(self):
+        command = f"xcrun simctl launch --terminate-running-process {UDID} {APP}"
+        with self.assertRaisesRegex(ValueError, re.escape(command)):
+            self.link(self.fake(opens=[1], launches=[0, 1]))
+
+    def test_nothing_is_opened_when_the_restart_itself_fails(self):
+        fake = self.fake(launches=[1])
+        with self.assertRaisesRegex(ValueError, "再起動できませんでした"):
+            self.link(fake)
+        self.assertEqual([], fake.open_args())
+        self.assert_put_back(fake, False)
+
+
+class OpenCommandTests(OpenBase):
+    def call(self, **kwargs):
+        options = {"device_action": "shot", "device": UDID, "out": str(self.out), "app": APP, "clean_status_bar": False,
+                   "language": "ja-JP", "relaunch": True, "locale": None, "wait": None, "open_url": None, "open_wait": None}
+        with database(self.workspace) as db:
+            return execute(self.workspace, db, argparse.Namespace(command="device-capture", **{**options, **kwargs}))
+
+    def test_the_command_passes_the_link_and_its_wait_on_and_saves_nothing_in_storegate(self):
+        def counts():
+            with database(self.workspace) as db:
+                return {name: db.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+                        for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
+        before = counts()
+        fake = self.fake()
+        with patch("device_capture.subprocess.run", fake):
+            taken = self.call(open_url=[LINK], open_wait=6, wait=7)["device_capture"]
+        self.assertEqual([[LINK]], fake.open_args())
+        self.assertEqual((6, 7), (taken["open_url"]["wait_seconds"], taken["language"]["wait_seconds"]))
+        self.assertEqual([call(7), call(6)], self.sleep.call_args_list)
+        self.assertEqual(before, counts())
+
+    def test_the_command_refuses_a_link_that_is_wrong_before_any_call(self):
+        for options, pattern in (({"open_url": ["http://example.com"]}, "http"), ({"open_url": [LINK, LINK]}, "1つだけ"),
+                                 ({"open_wait": 3}, "--open-url"), ({"open_url": [LINK], "language": None, "relaunch": False}, "--language"),
+                                 ({"open_url": [LINK], "open_wait": 99}, "--open-wait")):
+            fake = self.fake()
+            with self.subTest(options), patch("device_capture.subprocess.run", fake), self.assertRaisesRegex(ValueError, pattern):
+                self.call(**options)
+            self.assertEqual([], fake.calls)
 
 
 def raw_png(width, height, lines, color=2):
@@ -1708,6 +2122,31 @@ class ContentCheckTests(Languages):
         self.assertEqual([self.BLANK, self.BLANK], seen)
 
 
+class OpenBlankTests(OpenBase):
+    """A blank picture taken after a link is opened points at --open-wait, the wait that decides when the opened screen is drawn."""
+    BLANK = two_colors(20, 20, 399)
+
+    def test_the_advice_names_the_link_wait_and_not_the_restart_wait(self):
+        result = self.link(self.fake(picture=self.BLANK), wait=7, open_wait=2)
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        for word in ("リンクを開いてから撮るまでの待ちは2秒でした", "--open-wait を長くして撮り直す"):
+            self.assertIn(word, note)
+        for word in ("--wait", "7秒", "再起動から撮るまで"):
+            self.assertNotIn(word, note)
+        self.assertEqual("nearly_one_color", result["file"]["content_check"]["state"])
+
+    def test_the_default_link_wait_is_named_when_none_was_given(self):
+        result = self.link(self.fake(picture=self.BLANK))
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        self.assertIn(f"待ちは{device_capture.OPEN_WAIT_DEFAULT}秒でした", note)
+
+    def test_without_a_link_the_restart_wait_is_still_the_one_named(self):
+        result = self.go(self.fake(picture=self.BLANK), wait=7)
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        self.assertIn("再起動から撮るまでの待ちは7秒でした。--wait を長くして", note)
+        self.assertNotIn("--open-wait", note)
+
+
 class PerLanguageLocaleTests(Languages):
     """`--language en=en_GB`: a locale for one language of a run, carried in the same argument as the language."""
     TRIO = ["ja-JP", "en=en_GB", "zh-hans=zh_CN"]
@@ -1902,6 +2341,24 @@ class CliTests(unittest.TestCase):
         code, text = self.run_cli("--language", "ja", "--language", "en")
         self.assertNotEqual(0, code)
         self.assertIn("--relaunch", text)
+
+    def test_the_link_options_exist_and_are_refused_before_any_call_when_wrong(self):
+        language = ("--language", "ja", "--app", APP, "--relaunch")
+        for args, pattern in (
+                (("--open-url", "myapp://screen"), "--language"), (("--open-wait", "2"), "--language"),
+                ((*language, "--open-wait", "2"), "--open-url"), ((*language, "--open-url", "http://example.com"), "http"),
+                ((*language, "--open-url", "myapp://a b"), "空白"), ((*language, "--open-url", "myapp://a", "--open-url", "myapp://b"), "1つだけ"),
+                ((*language, "--open-url", "myapp://a", "--open-wait", "61"), "--open-wait")):
+            with self.subTest(args):
+                code, text = self.run_cli(*args)
+                self.assertNotEqual(0, code)
+                self.assertIn(pattern, text)
+                self.assertNotIn("unrecognized", text)
+
+    def test_a_link_wait_that_is_not_a_number_is_refused_by_the_parser(self):
+        code, text = self.run_cli("--language", "ja", "--app", APP, "--relaunch", "--open-url", "myapp://a", "--open-wait", "soon")
+        self.assertEqual(2, code)
+        self.assertIn("--open-wait", text)
 
     def test_a_language_can_carry_its_own_locale_and_only_the_pair_form_is_checked_here(self):
         code, text = self.run_cli("--language", "ja", "--language", "en=en-GB", "--app", APP, "--relaunch")
@@ -2169,7 +2626,7 @@ class RequireSystemLanguageTests(Languages):
 class SystemLanguageCommandTests(Languages):
     def call(self, **kwargs):
         options = {"device_action": "shot", "device": UDID, "out": str(self.out), "app": APP, "clean_status_bar": False,
-                   "language": "en-US", "relaunch": True, "locale": None, "wait": None}
+                   "language": "en-US", "relaunch": True, "locale": None, "wait": None, "open_url": None, "open_wait": None}
         with database(self.workspace) as db:
             return execute(self.workspace, db, argparse.Namespace(command="device-capture", **{**options, **kwargs}))
 
