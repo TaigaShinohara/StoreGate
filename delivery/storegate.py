@@ -26,6 +26,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
                     unresolved as unanswered)
 import app_preview
 import creative_assets
+import device_capture
 import policy_pages
 import store_lookup
 import fixplan
@@ -2021,6 +2022,14 @@ def parse():
     previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
     creative.add_argument("pack", help="素材パックのフォルダ")
+    device = commands.add_parser("device-capture", help="起動中のiOSシミュレータの画面を、指定したフォルダへ撮る（シミュレータとアプリは起動しない。何も保存・送信しない）")
+    device_actions = device.add_subparsers(dest="device_action", required=True)
+    device_actions.add_parser("list", help="起動中のシミュレータを一覧する（読み取りだけ）")
+    device_shot = device_actions.add_parser("shot", help="起動中のシミュレータの画面を、PNG1枚として撮る")
+    device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（UUID）")
+    device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
+    device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（起動はしない）")
+    device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2225,6 +2234,10 @@ def execute(folder, db, args, *, already_locked=False):
         return {"preview_check": app_preview.check(args.path, args.kind)}
     if command == "creative-check":
         return {"creative_check": creative_assets.check(args.pack)}
+    if command == "device-capture":
+        if args.device_action == "list":
+            return {"device_capture": device_capture.list_devices()}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
