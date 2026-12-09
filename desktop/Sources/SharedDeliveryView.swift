@@ -492,11 +492,11 @@ struct SharedDeliveryView: View {
                     } else if releases.isEmpty && delivery.workspace.projects.isEmpty {
                         Text("配信するアプリを追加しましょう").font(.title2.bold())
                         Text("いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.subtle)
                         Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
                             .buttonStyle(.borderedProminent).tint(.storeGateFill).controlSize(.large).disabled(busy)
                     } else {
-                        Text("左の一覧からアプリを選んでください").foregroundStyle(.secondary)
+                        Text("左の一覧からアプリを選んでください").foregroundStyle(Color.subtle)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,7 +580,7 @@ struct SharedDeliveryView: View {
                 }
                 if evidenceCheck == "publication" {
                     Text("このバージョンを入手できることを各地域で確認し、確認したURLや端末での結果を記録してください。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.subtle)
                     Text(regions.joined(separator: "、"))
                 }
                 TextField("確認した内容と根拠", text: $evidenceNote, axis: .vertical)
@@ -613,7 +613,7 @@ struct SharedDeliveryView: View {
                 Text("始める前の確認").font(.title2.bold())
                 if let preflightReport {
                     Text("\(preflightReport.app) · \(preflightReport.version)（ビルド \(preflightReport.build)）")
-                    Text("\(preflightReport.bundle) · \(["internal": "内部テスト", "closed": "クローズドテスト", "production": "本番"][preflightReport.track] ?? preflightReport.track)").foregroundStyle(.secondary)
+                    Text("\(preflightReport.bundle) · \(["internal": "内部テスト", "closed": "クローズドテスト", "production": "本番"][preflightReport.track] ?? preflightReport.track)").foregroundStyle(Color.subtle)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if let conditions = preflightReport.store_conditions { storeConditions(conditions) }
@@ -621,7 +621,7 @@ struct SharedDeliveryView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     LabeledContent(check.title, value: check.status).font(.headline)
                                     Text(check.message).textSelection(.enabled)
-                                    if let date = check.observed_at { Text("確認した日時 \(date)").font(.caption).foregroundStyle(.secondary) }
+                                    if let date = check.observed_at { Text("確認した日時 \(date)").font(.caption).foregroundStyle(Color.subtle) }
                                 }
                             }
                         }
@@ -630,7 +630,7 @@ struct SharedDeliveryView: View {
                     .storeGateCheckID("preflight-content")
                 }
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
-                if let error = preflightError { Text(error).foregroundStyle(.red) }
+                if let error = preflightError { Text(error).foregroundStyle(Color.danger) }
                 HStack {
                     if let preflightID, let preflightReport {
                         Link("公式画面を開く", destination: preflightReport.console)
@@ -728,7 +728,7 @@ struct SharedDeliveryView: View {
                     }
                     .storeGateCheckID("packet-content")
                 }
-                if let packetError { Text(packetError).foregroundStyle(.red) }
+                if let packetError { Text(packetError).foregroundStyle(Color.danger) }
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("確認票を作成中") }
                 HStack {
                     Button("次回と比べるために今の内容を保存") { loadPacket(baseline: true) }
@@ -801,7 +801,7 @@ struct SharedDeliveryView: View {
                 .labelStyle(SquareIconLabel()).buttonStyle(.borderless).help("別名を付ける")
         }
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.subtle)
         let phase = currentPhase(release)
         let (askIntake, nextStep, steps) = orderedSteps(release, phase: phase)
         if let workflow = release.workflow, let phase {
@@ -841,7 +841,7 @@ struct SharedDeliveryView: View {
             } else if let step {
                 Text([stepTitle(step), step.device].compactMap { $0 }.joined(separator: " · ")).font(.title3.bold())
                     .storeGateCheckID("next-title-\(step.id)")
-                Text(step.reason).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(step.reason).foregroundStyle(Color.subtle).textSelection(.enabled)
                     .lineLimit(showFullReason ? nil : 3)
                 if step.reason.count > 120 || step.reason.split(separator: "\n").count > 3 {
                     Button(showFullReason ? "短く表示" : "全文を表示") { showFullReason.toggle() }
@@ -960,7 +960,7 @@ struct SharedDeliveryView: View {
                 Button("自動でできる作業をまとめて実行") { perform(["resume", release.id, "--phase", phase, "--run"]) }
                     .disabled(busy)
                 Text("未実施のチェックと、登録済みのテストを順に実行します。ストアには何も送りません。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.subtle)
             }
         }
         if let testing = release.testing, phase != "production" {
@@ -1009,7 +1009,7 @@ struct SharedDeliveryView: View {
             .disabled(busy)
             if release.intake?.saved_at != nil && release.intake?.needsReview == true {
                 Text("登録した設定が変わっています。回答を見直してください。")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Color.subtle)
             }
         }
         Divider()
@@ -1148,10 +1148,10 @@ struct SharedDeliveryView: View {
                                     "observed_failure": " · 確認済みの問題"][check.category ?? ""] ?? ""
                     Label(checkTitle(check.name) + category, systemImage: check.symbol)
                     if let counts = check.findingCounts {
-                        Text(counts.summary).font(.caption).foregroundStyle(.secondary)
+                        Text(counts.summary).font(.caption).foregroundStyle(Color.subtle)
                         if counts.resolved > 0 {
                             Text("確認済みの指摘 \(counts.resolved)件")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Color.subtle)
                         }
                     }
                 }

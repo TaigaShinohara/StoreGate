@@ -61,7 +61,7 @@ struct ChecksPane: View {
                     Text("台帳の照合 \(checkedAt.formatted(date: .abbreviated, time: .shortened)) · \(rules.count)件")
                     if rules.isEmpty {
                         Text("同梱台帳に該当項目はありません。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.subtle)
                     }
                 } else if project.rules != nil && !running {
                     WorkNotice(text: "前回の台帳照合は再確認待ちです。照合が完了すると提出前の確認に使えます。")
@@ -265,7 +265,7 @@ struct ListingPane: View {
     private var notesCard: some View {
         WorkCard(title: "審査メモ") {
             Text("目的と主要操作の手順を記入します。パスワードはApp Store Connectへ直接入力してください。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.subtle)
             TextEditor(text: notes)
                 .font(.body)
                 .frame(minHeight: 82)
@@ -346,7 +346,7 @@ struct ListingPane: View {
             WorkDetails(title: "検査範囲と日時") {
                 Text("URLの到達性・画像・実際の掲載内容は「ストアとの照合」で確認します。")
                 Text(report.checkedAt.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.subtle)
             }
             ForEach(Array(report.findings.enumerated()), id: \.offset) { _, item in
                 VStack(alignment: .leading, spacing: 4) {
@@ -356,12 +356,12 @@ struct ListingPane: View {
                         Button("\(fieldLabel(item.field))の入力欄に移動") { fieldFocus = item.field }
                             .disabled(!project.phase.editable)
                     }
-                    Text(item.rule).font(.caption).foregroundStyle(.secondary)
+                    Text(item.rule).font(.caption).foregroundStyle(Color.subtle)
                 }
             }
         } else if issue == nil && !savingAudit {
             Text("この言語の原稿は未検査です。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.subtle)
         }
     }
 

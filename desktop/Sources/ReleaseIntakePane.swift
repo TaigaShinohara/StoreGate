@@ -65,9 +65,9 @@ struct ReleaseIntakePane: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("開始時の確認リスト").font(.title2.bold())
             // プラットフォームは対象の行に含まれる。別の欄で繰り返さない。
-            Text(scope).foregroundStyle(.secondary).storeGateCheckID("intake-platform")
+            Text(scope).foregroundStyle(Color.subtle).storeGateCheckID("intake-platform")
             Text("分かる範囲を保存できます。送信・配信開始・公開は、対象の操作ごとに承認します。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.subtle)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     let others = intake.fields.filter { $0.primary == false }
@@ -79,12 +79,12 @@ struct ReleaseIntakePane: View {
                         .storeGateCheckID("intake-others")
                     }
                     Text("審査連絡先・テスターの宛先・パスワードは、既存の案件専用設定を使います。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(Color.subtle)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let error { Text(error).foregroundStyle(.red).accessibilityLabel(error) }
+            if let error { Text(error).foregroundStyle(Color.danger).accessibilityLabel(error) }
             HStack {
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("保存・確認中") }
                 Spacer()
@@ -118,7 +118,7 @@ struct ReleaseIntakePane: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(field.title)
-                if let status = field.status { Text(status).font(.caption).foregroundStyle(.secondary) }
+                if let status = field.status { Text(status).font(.caption).foregroundStyle(Color.subtle) }
             }
             if field.key == "price" {
                 priceInput(answer)
@@ -145,9 +145,9 @@ struct ReleaseIntakePane: View {
             }
             if let previous = field.previous {
                 Text("変更前 \(field.options.first { $0.value == previous }?.label ?? (previous.isEmpty ? "未記入" : previous))")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.subtle)
             } else if !["price", "regions"].contains(field.key) {
-                Text(field.hint).font(.caption).foregroundStyle(.secondary)
+                Text(field.hint).font(.caption).foregroundStyle(Color.subtle)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

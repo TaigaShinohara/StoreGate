@@ -103,9 +103,9 @@ struct StartGuidePane: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("アプリを追加").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません（テスターのメールアドレスも保存せず、ストア画面に入力する時に受け取ります）。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.subtle)
             if let error {
-                Text(error).foregroundStyle(.red).font(.callout.bold()).textSelection(.enabled)
+                Text(error).foregroundStyle(Color.danger).font(.callout.bold()).textSelection(.enabled)
                     .accessibilityLabel(error)
             }
             ScrollView {
@@ -137,7 +137,7 @@ struct StartGuidePane: View {
         } else if report.state == "files_ready", let folder = report.folder {
             Text("登録用ファイルを作りました").font(.headline)
             Text(folder).textSelection(.enabled).font(.callout)
-            Text((report.files ?? []).joined(separator: "\n")).font(.callout).foregroundStyle(.secondary)
+            Text((report.files ?? []).joined(separator: "\n")).font(.callout).foregroundStyle(Color.subtle)
             Text("内容を確認し、問題なければ「この端末に登録」を押します。ストアには何も送りません。")
                 .font(.callout)
         } else if report.state == "registered" {
@@ -188,18 +188,18 @@ struct StartGuidePane: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("ストアに入力する値の確認表").font(.headline)
             Text("ストアでアプリを作る前に、この表を見て確定します。変更できない値は、ここで決めたとおりに入力します。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.subtle)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 ForEach(rows) { row in
                     GridRow(alignment: .firstTextBaseline) {
                         Text(row.title).font(.callout.bold())
                         Text(row.value).font(.callout).textSelection(.enabled)
-                        Text(row.changeLabel).font(.caption).foregroundStyle(row.change == "fixed" ? .red : .secondary)
+                        Text(row.changeLabel).font(.caption).foregroundStyle(row.change == "fixed" ? Color.danger : Color.subtle)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(row.title)、\(row.value)、\(row.changeLabel)。\(row.note)")
                     GridRow {
-                        Text(row.note).font(.caption).foregroundStyle(.secondary).gridCellColumns(3)
+                        Text(row.note).font(.caption).foregroundStyle(Color.subtle).gridCellColumns(3)
                         if let link = URL(string: row.source_url), link.scheme == "https" {
                             Link("公式", destination: link).font(.caption)
                         }
@@ -229,9 +229,22 @@ struct StartGuidePane: View {
         let answer = Binding(get: { answers[question.key] ?? question.defaultValue ?? "" }, set: { answers[question.key] = $0 })
         return VStack(alignment: .leading, spacing: 4) {
             Text(question.title)
-            if question.options.isEmpty {
+            if question.key == "platforms" {
+                // 決まった3つから選ぶので、文字を打たせない。送る値はエンジンの形式のまま。
+                HStack(spacing: 16) {
+                    ForEach([("ios", "iOS／iPadOS"), ("android", "Android"), ("macos", "macOS")], id: \.0) { value, label in
+                        Toggle(label, isOn: Binding(
+                            get: { chosen(answer.wrappedValue).contains(value) },
+                            set: { on in
+                                var values = chosen(answer.wrappedValue).filter { $0 != value }
+                                if on { values.append(value) }
+                                answer.wrappedValue = values.joined(separator: ",")
+                            }))
+                    }
+                }
+            } else if question.options.isEmpty {
                 TextField(question.title, text: answer, prompt: Text(""))
-                    .labelsHidden().textFieldStyle(.roundedBorder)
+                    .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
             } else {
                 Picker(question.title, selection: answer) {
                     Text("未記入").tag("")
@@ -239,8 +252,12 @@ struct StartGuidePane: View {
                 }
                 .labelsHidden()
             }
-            Text(question.hint).font(.caption).foregroundStyle(.secondary)
+            if question.key != "platforms" { Text(question.hint).font(.caption).foregroundStyle(Color.subtle) }
         }
+    }
+
+    private func chosen(_ answer: String) -> [String] {
+        answer.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private func encodedAnswers() -> String {

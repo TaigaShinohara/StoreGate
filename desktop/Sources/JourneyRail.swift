@@ -133,11 +133,11 @@ struct JourneyRail: View {
                     if let journey = subject.journey {
                         journeyBody(journey)
                     } else {
-                        Text("この版の現在地は、まだ読み取れません。").foregroundStyle(.secondary)
+                        Text("この版の現在地は、まだ読み取れません。").foregroundStyle(Color.subtle)
                             .storeGateCheckID("journey-empty")
                     }
                 } else {
-                    Text("左の一覧からアプリを選ぶと表示します。").foregroundStyle(.secondary)
+                    Text("左の一覧からアプリを選ぶと表示します。").foregroundStyle(Color.subtle)
                 }
                 if let activity { activityLine(activity) }
             }
@@ -169,18 +169,17 @@ struct JourneyRail: View {
         let here = stage.key == journey.current
         return HStack(spacing: 8) {
             Image(systemName: stage.flagged ? "exclamationmark.circle" : stage.symbol)
-                .foregroundStyle(stage.state == "attention" || stage.flagged ? Color.orange : stage.state == "done" || here ? Color.primary : Color.secondary)
+                .foregroundStyle(stage.state == "attention" || stage.flagged ? Color.warning : stage.state == "done" || here ? Color.primary : Color.subtle)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(stage.title).fontWeight(here ? .semibold : .regular)
                 // まだ先の段階は点線の輪で分かる。同じ言葉を段階の数だけ並べない。
                 if journey.place(stage) != "これから" {
-                    Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.orange : Color.secondary)
+                    Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.warning : Color.subtle)
                 }
             }
             Spacer(minLength: 0)
         }
-        .opacity(stage.state == "skipped" ? 0.55 : 1)
         .padding(6)
         .background(here ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
@@ -194,7 +193,7 @@ struct JourneyRail: View {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                 } else {
                     Image(systemName: activity.state == .finished ? "info.circle" : "exclamationmark.circle")
-                        .foregroundStyle(activity.state == .finished ? Color.secondary : Color.orange)
+                        .foregroundStyle(activity.state == .finished ? Color.subtle : Color.warning)
                         .accessibilityHidden(true)
                 }
                 Text(activity.text).font(.callout)
