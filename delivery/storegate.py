@@ -2048,6 +2048,8 @@ def parse():
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language と一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る")
     device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    device_shot.add_argument("--open-url", action="append", help="再起動して待った後、このリンク（アプリがInfo.plistに宣言した独自スキームのもの。myapp://screen の形）を開いてから撮る。--language が必要。1回の実行に1つ。Webのリンクは開かない。?と#以降は結果に出さない")
+    device_shot.add_argument("--open-wait", type=int, help="リンクを開いてから撮るまで待つ秒数（0〜60、既定3）。--open-url と一緒に指定する")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2255,7 +2257,7 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "device-capture":
         if args.device_action == "list":
             return {"device_capture": device_capture.list_devices()}
-        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
+        return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, open_url=args.open_url, open_wait=args.open_wait)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
