@@ -26,6 +26,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
                     unresolved as unanswered)
 import app_preview
 import creative_assets
+import policy_pages
 import store_lookup
 import fixplan
 from idrules import bundle_problem
@@ -2020,6 +2021,10 @@ def parse():
     previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
     creative.add_argument("pack", help="素材パックのフォルダ")
+    pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
+    pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
+    pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
+    pages_draft.add_argument("--approved", action="store_true", help="本人が内容を読んで承認した後だけ付ける。下書きの帯と印を付けずに出力する")
     checked = commands.add_parser("pages-check", help="ポリシー・サポートページの置き場所を、ネットワークで確認する（明示したときだけ。URLは保存しない）")
     checked.add_argument("--repo", help="アプリのフォルダ。GitHubリモートがあれば、リポジトリが公開かを確認する")
     checked.add_argument("--url", action="append", default=[], help="開けるか確認するhttpsのURL（複数可。結果にはホスト名と状態だけを出す）")
@@ -2519,6 +2524,12 @@ def execute(folder, db, args, *, already_locked=False):
                             "申告の同意と審査への送信は本人が行う。"}
         if command == "product-script":
             return catalog.script(release, target)
+        if command == "pages-draft":
+            values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
+            for key, value in (target.get("declarations") or {}).items():
+                values.setdefault(key, value)
+            return {"pages_draft": policy_pages.draft(profile["name"], values, target, profile["repo"], args.out,
+                                                      folder, ROOT, approved=args.approved)}
         if command == "review-notes":
             from stores import Apple, review_notes_from_pack
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":

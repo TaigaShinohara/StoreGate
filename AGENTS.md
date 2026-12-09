@@ -96,6 +96,17 @@ When GitHub Pages is chosen, `start` asks how to connect to GitHub and the perso
 
 Publishing the pages is an external action and needs the person's approval each time: creating the pages repository, pushing the files, enabling Pages under Settings > Pages, and confirming the public URL with `pages-check --url`. None of it runs automatically. See `docs/BROWSER-PROCEDURES.md`.
 
+## Draft the privacy policy and the support page
+
+`python3 delivery/storegate.py pages-draft <ID> --out <folder>` draws the policy and support pages as static HTML (Japanese, and English when the listing has it) from the saved declarations and from `listing/policy/answers.json`. It is a starting point, not legal advice, and is never treated as approved until the person has read it.
+
+- Sentences: fixed text in `data/policy-sentences.json`, each tied to the one answer that selects it. The agent never writes or edits them to say more than the answer says, and never adds a claim about security, deletion, retention or a law. A word on the forbidden list is refused by `scripts/validate.py` and again when a page is drawn.
+- Unanswered: an unanswered declaration stops the draft and is named. It is not read as "no". A deletion period, a promise to accept requests and any service name appear only when the person answered them.
+- Gaps: what a store's own page asks a policy to cover and the answers leave out is returned as `gaps`. The agent asks the person for it and does not fill it in.
+- Marker: the pages carry a draft banner and marker. `--approved` removes them and is passed only after the person has said in chat that they read and approve the pages.
+- Email: the support address is read from `STOREGATE_PAGES_CONTACT_EMAIL` for one run, never from an argument or a file. It goes into the output HTML and nowhere else: not into the draft, the profile, the release files, the database, `approval-packet`, logs, standard output, commits or PRs. The person gives it in the chat at that moment, and the agent sets it for that one command only. The result says only that a contact was included. Tests use `example.com` dummies.
+- Output: a new or empty folder outside the StoreGate workspace and repository, so a published address is never committed here. Publishing is the person's step (`pages-connect`) and needs their approval each time.
+
 ## Update a published app
 
 Updating an app that is already on a store starts with `python3 delivery/storegate.py update`, before any build, screenshot or store edit, even when the app has never been registered. `start` is for a new app. `update --name <name> --repo <folder> --bundle <id> --method <method> --platform <platform> --version <new> --build <number> --published-version <live> --published-ref <commit or tag> --metadata <folder>` registers the app and the version on this machine, runs the source guard and the listing audit and records the results, and compares permissions, purpose strings, entitlements and the storage schema with the published commit. For an app already registered, give `--app <id>` instead of the name, folder, bundle and method.
