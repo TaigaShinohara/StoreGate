@@ -40,7 +40,9 @@ REGION_ONLY = re.compile(r"[a-z]{2,3}-[A-Z]{2}")
 PACK_FOLDERS = ("07_submission", "02_images")
 FILE_LIMIT = 64 * 1024 * 1024
 MAX_SHOTS = 99
-WAIT_DEFAULT = 3
+# Seconds between the restart and the shot. Read on a real simulator on 2026-12-09 (Xcode 27.2, Settings app, a Mac with a
+# load average near 4): 4 seconds gave a blank white picture, 5 and more gave the screen. 8 leaves room above that.
+WAIT_DEFAULT = 8
 WAIT_MAX = 120
 LANGUAGE_LIST_LIMIT = 20
 LANGUAGES_MAX = 10
@@ -162,7 +164,7 @@ def app_running(udid, app):
     code, out, _ = simctl(["spawn", udid, "launchctl", "list"], 15)
     if code:
         raise ValueError("起動中のアプリの一覧を読めませんでした。シミュレータの状態を確認してください。")
-    # The simulator lists a running app as `UIKitApplication:<bundle ID>[...]`. Not checked against this Xcode yet.
+    # The simulator lists a running app as `UIKitApplication:<bundle ID>[...]` (read on a real iOS 27.2 simulator, Xcode 27.2, on 2026-12-09).
     return f"UIKitApplication:{app}[" in out
 
 
@@ -186,8 +188,10 @@ def app_languages(bundle):
 
 def match_language(language, available):
     """The folder that would serve `language`: the exact tag, then it without the region, then without the script.
-    Case does not matter. None when the app has no folder for it."""
-    folders = {name.lower(): name for name in available}
+    Case does not matter, and neither does `-` against `_`: Apple's own apps name their folders `pt_BR.lproj`, `en_GB.lproj`
+    and `es_419.lproj` (read in the iOS 27.2 simulator on 2026-12-09), while the launch argument is written `pt-BR`. When one
+    app has both spellings of a folder, the one with the hyphen is taken. None when the app has no folder for it."""
+    folders = {name.lower().replace("_", "-"): name for name in sorted(available, reverse=True)}
     parts = language.lower().split("-")
     for count in range(len(parts), 0, -1):
         found = folders.get("-".join(parts[:count]))
@@ -301,11 +305,20 @@ def next_name(folder):
     raise ValueError(f"出力先に{MAX_SHOTS}枚あります。別のフォルダを指定してください。")
 
 
+# What `simctl status_bar <device> list` printed on a simulator with nothing overridden (Xcode 27.2, iOS 27.2, read on a real
+# simulator on 2026-12-09): two header lines and nothing else. One line `Key: value` per override follows them
+# (`Time: 1:11` after `override --time 1:11`).
+STATUS_BAR_HEADER = "Current Status Bar Overrides:"
+
+
 def status_bar_is_clear(text):
     """Whether `status_bar list` says nothing is overridden. Anything else is taken as someone's own overrides, which a
     clear afterwards would erase, so the tidy is not applied."""
     stripped = text.strip()
-    return not stripped or re.fullmatch(r"(?i)(there are )?no (status bar )?overrides?( set| active| in effect)?\.?", stripped) is not None
+    if not stripped or re.fullmatch(r"(?i)(there are )?no (status bar )?overrides?( set| active| in effect)?\.?", stripped) is not None:
+        return True
+    lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+    return len(lines) == 2 and lines[0] == STATUS_BAR_HEADER and re.fullmatch(r"=+", lines[1]) is not None
 
 
 def restore_status_bar(udid, bar):

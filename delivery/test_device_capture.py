@@ -262,6 +262,20 @@ class StatusBarTests(unittest.TestCase):
         for text in ("Time: 9:41", "time = 9:41\nbatteryLevel = 100", "Overrides: 1", "something else entirely"):
             self.assertFalse(status_bar_is_clear(text), repr(text))
 
+    def test_the_answer_of_a_real_simulator_with_nothing_overridden_is_its_two_header_lines(self):
+        # Read on a real iOS 27.2 simulator (Xcode 27.2) on 2026-12-09, with `cat -et`: two lines and nothing after them.
+        fresh = "Current Status Bar Overrides:\n=============================\n"
+        for text in (fresh, fresh.rstrip("\n"), fresh.replace("\n", "\r\n"), "\n" + fresh + "\n", "  Current Status Bar Overrides:  \n=====\n"):
+            self.assertTrue(status_bar_is_clear(text), repr(text))
+
+    def test_the_same_header_with_anything_after_it_is_somebody_elses_override(self):
+        header = "Current Status Bar Overrides:\n=============================\n"
+        for text in (header + "Time: 1:11\n", header + "Time: 9:41\nBattery Level: 100\n", header + "x\n", header + "\n=\n",
+                     "Current Status Bar Overrides:\n", "Current Status Bar Overrides:\nTime: 1:11\n=====\n",
+                     "Current Status Bar Overrides:\nTime: 1:11\n", "Current Status Bar Overrides:\nnothing\n",
+                     "Current Status Bar Overrides\n=====\n", "Some Other Header:\n=============================\n"):
+            self.assertFalse(status_bar_is_clear(text), repr(text))
+
 
 class ShotTests(Folders):
     def test_one_shot_without_the_tidy_touches_nothing_on_the_device(self):
@@ -346,6 +360,18 @@ class ShotTests(Folders):
                                                                 "status_bar_actions": ("clear",)})):
             with self.subTest(), self.assertRaisesRegex(ValueError, f"xcrun simctl status_bar {UDID} clear"):
                 self.run_shot(fake, tidy=True, out=self.root / "x")
+
+    def test_a_simulator_that_answers_with_only_its_header_is_tidied_and_cleared(self):
+        fake = Fake(overrides="Current Status Bar Overrides:\n=============================\n")
+        result = self.run_shot(fake, tidy=True)
+        self.assertEqual([("list", None), ("status_bar", "list"), ("status_bar", "override"), ("io", None), ("status_bar", "clear")], fake.subs())
+        self.assertEqual({"requested": True, "changed": True, "restored": True}, result["status_bar"])
+
+    def test_a_simulator_that_answers_with_its_header_and_an_override_is_left_alone(self):
+        fake = Fake(overrides="Current Status Bar Overrides:\n=============================\nTime: 1:11\n")
+        with self.assertRaisesRegex(ValueError, "上書きが残っています"):
+            self.run_shot(fake, tidy=True)
+        self.assertEqual([("list", None), ("status_bar", "list")], fake.subs())
 
     def test_overrides_someone_else_set_are_not_touched(self):
         fake = Fake(overrides="Time: 10:00")
@@ -545,6 +571,19 @@ class LanguageTagTests(unittest.TestCase):
                 self.assertEqual(found, device_capture.match_language(language, folders))
         self.assertIsNone(device_capture.match_language("ja", []))
 
+    def test_a_folder_written_with_an_underscore_serves_the_language_written_with_a_hyphen(self):
+        # Apple's own apps name their folders this way (read in the iOS 27.2 simulator on 2026-12-09).
+        folders = ["en", "en_GB", "es_419", "pt_BR", "zh_CN"]
+        for language, found in (("en-GB", "en_GB"), ("EN-gb", "en_GB"), ("en-US", "en"), ("pt-BR", "pt_BR"), ("es-419", "es_419"),
+                                ("zh-CN", "zh_CN"), ("pt", None), ("pt-PT", None), ("es-MX", None), ("zh-Hans", None), ("zh-Hans-CN", None)):
+            with self.subTest(language):
+                self.assertEqual(found, device_capture.match_language(language, folders))
+
+    def test_when_an_app_has_both_spellings_of_a_folder_the_hyphen_one_is_taken_in_either_order(self):
+        for folders in (["pt-BR", "pt_BR"], ["pt_BR", "pt-BR"]):
+            with self.subTest(folders):
+                self.assertEqual("pt-BR", device_capture.match_language("pt-BR", folders))
+
 
 class Languages(Folders):
     """A simulator with an app installed: a bundle with language folders, and the app running."""
@@ -621,15 +660,24 @@ class RelaunchTests(Languages):
         first = [argv for argv, _ in fake.calls if argv[2] == "launch"][0]
         self.assertEqual([XCRUN, "simctl", "launch", "--terminate-running-process", UDID, APP], first[:6])
         self.assertEqual({"requested": "ja-JP", "locale": "ja_JP", "matched_folder": "ja", "app_languages": ["en", "ja", "pt-BR", "zh-Hans"],
-                          "wait_seconds": 3, "relaunched": True, "restored": True}, result["language"])
+                          "wait_seconds": 8, "relaunched": True, "restored": True}, result["language"])
         self.assertTrue((self.out / "01.png").is_file())
+
+    def test_an_app_that_names_its_folders_with_underscores_is_matched_to_the_hyphen_spelling(self):
+        # The folders Apple's own apps have in the iOS 27.2 simulator (read on 2026-12-09): en_GB.lproj, pt_BR.lproj.
+        for name in ("en_GB.lproj", "es_419.lproj"):
+            (self.bundle / name).mkdir()
+        for language, folder in (("en-GB", "en_GB"), ("pt-BR", "pt-BR"), ("es-419", "es_419"), ("en-US", "en")):
+            with self.subTest(language):
+                result = self.go(self.fake(), language=language, out=self.root / f"u-{language}")
+                self.assertEqual(folder, result["language"]["matched_folder"])
 
     def test_the_wait_comes_after_the_restart_and_before_the_shot(self):
         fake = self.fake()
         seen = []
         self.sleep.side_effect = lambda seconds: seen.append((seconds, fake.launched, [c[0][2] for c in fake.calls].count("io")))
         self.go(fake)
-        self.assertEqual([(3, 1, 0)], seen)
+        self.assertEqual([(8, 1, 0)], seen)
         seen.clear()
         self.go(fake, wait=45, out=self.root / "w")
         self.assertEqual([(45, 3, 1)], seen)  # the third launch of this fake, after the first run's one shot
@@ -944,7 +992,7 @@ class ManyShotTests(Languages):
         self.assertNotIn("language", result)
         self.assertEqual({"items": [{"requested": "ja-JP", "locale": "ja_JP", "matched_folder": "ja"},
                                     {"requested": "en", "locale": None, "matched_folder": "en"}],
-                          "app_languages": ["en", "ja", "pt-BR", "zh-Hans"], "wait_seconds": 3, "relaunched": True, "restored": True,
+                          "app_languages": ["en", "ja", "pt-BR", "zh-Hans"], "wait_seconds": 8, "relaunched": True, "restored": True,
                           "identical": [["ja-JP", "en"]]}, result["languages"])
         self.assertIn("size", result)
         notes = " ".join(result["notes"])
