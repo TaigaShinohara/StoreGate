@@ -17,6 +17,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- The screenshots check on an Apple release now also reports `size_classes`: how many images of which pixel size can be treated as which Apple device size, and which cannot. The sizes are in `data/store-screenshot-sizes.json`, read from App Store Connect Help. A size the page does not list is refused without a guess. The check's own state and message are unchanged, and no API display type is named, because no page read ties a pixel size to one.
 - `start` asks the countries and regions to distribute in, defaulting to worldwide without the countries that take extra procedures. The choice goes to the profile and the production and closed release files (`region_excludes` is new, and `region_scope: worldwide` is now allowed on closed and open releases), and into the browser steps for Play and App Store. `data/store-distribution-regions.json` records each rule with its condition and source; only a verified rule removes a country.
 - `start` and the release checklist ask which data categories leave the device and whether the app tracks (only when data is sent), and which fields need extra declarations (finance, health, government, news, background location, foreground service). Releases registered earlier show them as unanswered.
 - `suggest-answers <ID>` and the `start` report draft some declarations from the app source, with the file and word behind each. Nothing is saved, and a missing hit never suggests "no".

@@ -1,0 +1,168 @@
+import json
+from datetime import date
+from pathlib import Path
+import tempfile
+import unittest
+
+import screenshot_sizes
+from screenshot_sizes import classify, report, size_classes
+
+
+def entries():
+    return json.loads(screenshot_sizes.DATA.read_text(encoding="utf-8"))["screenshot_sizes"]
+
+
+def image(width, height, slot="iphone", locale="ja"):
+    return {"locale": locale, "slot": slot, "order": 1, "width": width, "height": height}
+
+
+def titles(width, height, kind=None):
+    return [item["title"] for item in classify(width, height, kind)]
+
+
+class ScreenshotSizeDataTests(unittest.TestCase):
+    def test_every_entry_names_apples_page_and_the_day_it_was_read(self):
+        self.assertTrue(entries())
+        for entry in entries():
+            self.assertTrue(entry["source_url"].startswith("https://developer.apple.com/"), entry["id"])
+            self.assertEqual("verified", entry["status"], entry["id"])
+            self.assertTrue(entry["verified_on"] and entry["source_note"], entry["id"])
+
+    def test_no_entry_states_a_display_type(self):
+        # The pages read do not tie a pixel size to a ScreenshotDisplayType, so the data must not claim one.
+        for entry in entries():
+            self.assertFalse([key for key in entry if "display" in key.lower()], entry["id"])
+
+    def test_every_listed_size_is_accepted_and_one_pixel_off_is_refused(self):
+        classes, problem = size_classes()
+        self.assertIsNone(problem)
+        self.assertEqual(len(entries()), len(classes))
+        listed = {(item["kind"], size) for item in classes for size in item["sizes"]}
+        for item in classes:
+            for width, height in item["sizes"]:
+                self.assertIn(item["id"], [m["id"] for m in classify(width, height, item["kind"], classes)])
+                for near in ((width + 1, height), (width - 1, height), (width, height + 1), (width, height - 1)):
+                    if (item["kind"], near) not in listed:
+                        self.assertEqual([], classify(*near, item["kind"], classes), (item["id"], near))
+
+
+class ClassifyTests(unittest.TestCase):
+    def test_iphone_and_ipad_sizes_are_accepted_in_both_orientations(self):
+        self.assertEqual(["iPhone with Dynamic Island (large display)"], titles(1290, 2796, "iphone"))
+        self.assertEqual(["iPhone with Dynamic Island (large display)"], titles(2796, 1290, "iphone"))
+        self.assertEqual(["iPhone with Dynamic Island (medium display)"], titles(1206, 2622, "iphone"))
+        self.assertEqual(['iPad 11" display'], titles(2360, 1640, "ipad"))
+
+    def test_a_landscape_size_is_the_one_apple_lists_not_the_portrait_size_rotated(self):
+        self.assertEqual(['iPhone with Home Button (4" display)'], titles(640, 1096, "iphone"))
+        self.assertEqual(['iPhone with Home Button (4" display)'], titles(1136, 600, "iphone"))
+        self.assertEqual([], titles(1096, 640, "iphone"))
+        self.assertEqual(['iPad 9.7" display'], titles(2048, 1496, "ipad"))
+        self.assertEqual([], titles(2008, 1536, "ipad"))
+
+    def test_2048_by_2732_is_the_13_inch_size_first_and_the_12_9_inch_size_second(self):
+        for size in ((2048, 2732), (2732, 2048)):
+            self.assertEqual(['iPad 13" display', 'iPad 12.9" display'], titles(*size, "ipad"))
+        self.assertEqual(['iPad 13" display'], titles(2064, 2752, "ipad"))
+
+    def test_mac_tv_vision_and_watch_are_one_orientation_only(self):
+        for size in ((1280, 800), (1440, 900), (2560, 1600), (2880, 1800)):
+            self.assertEqual(["Mac"], titles(*size, "mac"))
+            self.assertEqual([], titles(size[1], size[0], "mac"))
+        self.assertEqual([], titles(1080, 1920, "tv"))
+        self.assertEqual([], titles(2160, 3840, "vision"))
+        self.assertEqual([], titles(514, 422, "watch"))
+
+    def test_a_size_shared_by_two_kinds_is_told_apart_by_the_kind(self):
+        self.assertEqual(["Apple TV"], titles(3840, 2160, "tv"))
+        self.assertEqual(["Apple Vision Pro"], titles(3840, 2160, "vision"))
+        self.assertEqual(["Apple TV", "Apple Vision Pro"], titles(3840, 2160))
+
+    def test_a_size_no_device_lists_is_refused(self):
+        for size in ((1080, 1920), (1291, 2796), (1, 1), (0, 0), (2048, 2733)):
+            self.assertEqual([], titles(*size))
+
+
+class ReportTests(unittest.TestCase):
+    def test_images_of_one_size_are_counted_together_and_named(self):
+        rows = report([image(1290, 2796), image(1290, 2796), image(1290, 2796)])
+        self.assertEqual(1, len(rows))
+        row = rows[0]
+        self.assertEqual(("accepted", 3, "APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE"), (row["state"], row["count"], row["class"]))
+        self.assertIn("3 枚（1290×2796）", row["message"])
+        self.assertIn("として扱えます", row["message"])
+        self.assertTrue(row["source_url"].startswith("https://") and row["verified_on"])
+
+    def test_two_sizes_in_one_folder_are_reported_apart(self):
+        rows = report([image(1290, 2796), image(1179, 2556)])
+        self.assertEqual({"APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE", "APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM"},
+                         {row["class"] for row in rows})
+
+    def test_the_12_9_inch_size_is_named_beside_the_13_inch_one(self):
+        row = report([image(2048, 2732, "ipad")])[0]
+        self.assertEqual(("APPLE-SHOT-IPAD-13", ["APPLE-SHOT-IPAD-129"]), (row["class"], row["also"]))
+        self.assertIn('12.9" display', row["message"])
+
+    def test_a_size_apple_does_not_list_is_refused_without_a_guess(self):
+        row = report([image(1080, 1920)])[0]
+        self.assertEqual("rejected", row["state"])
+        self.assertNotIn("class", row)
+        self.assertIn("扱えません", row["message"])
+        self.assertIn("公式ページにこの寸法はありません", row["message"])
+
+    def test_an_ipad_size_in_the_iphone_folder_is_refused_and_says_whose_size_it_is(self):
+        row = report([image(2064, 2752, "iphone")])[0]
+        self.assertEqual("rejected", row["state"])
+        self.assertIn('iPad 13" display', row["message"])
+        self.assertEqual("rejected", report([image(1290, 2796, "ipad")])[0]["state"])
+
+    def test_the_mac_folder_takes_the_four_mac_sizes_and_refuses_a_portrait_one(self):
+        rows = report([image(*size, "mac") for size in ((1280, 800), (1440, 900), (2560, 1600), (2880, 1800))])
+        self.assertEqual(["accepted"] * 4, [row["state"] for row in rows])
+        self.assertEqual({"APPLE-SHOT-MAC"}, {row["class"] for row in rows})
+        self.assertEqual("rejected", report([image(1600, 2560, "mac")])[0]["state"])
+        self.assertEqual("rejected", report([image(1290, 2796, "mac")])[0]["state"])
+
+    def test_google_play_folders_are_not_judged(self):
+        self.assertEqual([], report([image(1080, 1920, "phone"), image(1024, 500, "feature"), image(512, 512, "icon")]))
+
+    def test_each_language_is_reported_apart(self):
+        rows = report([image(1290, 2796, locale="ja"), image(1290, 2796, locale="en-US")])
+        self.assertEqual(["en-US", "ja"], [row["locale"] for row in rows])
+
+
+class DataStateTests(unittest.TestCase):
+    def rows(self, payload, today=date(2026, 12, 9)):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "sizes.json"
+            if payload is not None:
+                path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+            classes, problem = size_classes(today, path)
+        return report([image(1290, 2796)], classes, problem)
+
+    def entry(self, **changes):
+        return {"id": "X", "kind": "iphone", "status": "verified", "title": "Test size", "sizes": [[1290, 2796]],
+                "source_url": "https://example.com/sizes", "verified_on": "2026-12-01", **changes}
+
+    def test_unreadable_data_is_unverified_never_accepted(self):
+        for payload in (None, "{", {"other": []}, {"screenshot_sizes": "x"}, {"screenshot_sizes": []}):
+            row = self.rows(payload)[0]
+            self.assertEqual("unverified", row["state"], payload)
+            self.assertIn("未確認", row["message"])
+            self.assertNotIn("class", row)
+
+    def test_an_unverified_or_broken_entry_states_no_size(self):
+        for changes in ({"status": "unverified"}, {"verified_on": "2027-01-01"}, {"verified_on": "soon"},
+                        {"sizes": [[1290, "2796"]]}, {"sizes": []}, {"sizes": [[1290, 2796, 3]]}, {"kind": None}):
+            self.assertEqual("unverified", self.rows({"screenshot_sizes": [self.entry(**changes)]})[0]["state"], changes)
+
+    def test_a_read_older_than_180_days_is_still_used_but_marked_stale(self):
+        payload = {"screenshot_sizes": [self.entry()]}
+        self.assertEqual("accepted", self.rows(payload, date(2027, 5, 30))[0]["state"])
+        row = self.rows(payload, date(2027, 5, 31))[0]
+        self.assertEqual(("stale", "X"), (row["state"], row["class"]))
+        self.assertIn("再確認", row["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

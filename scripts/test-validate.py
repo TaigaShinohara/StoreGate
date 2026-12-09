@@ -213,5 +213,55 @@ class TestSourceProvenance(unittest.TestCase):
         rc, out = run(entry())
         self.assertEqual(rc, 0, out)
 
+
+def run_sizes(*entries):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "sizes.json")
+        with open(path, "w") as f:
+            json.dump({"version": "0", "screenshot_sizes": list(entries)}, f)
+        env = dict(os.environ, SCREENSHOT_SIZES_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+def size_entry(**over):
+    base = {"id": "TEST-SIZE", "family": "apple", "kind": "iphone", "status": "verified", "title": "Test size",
+            "sizes": [[100, 200], [200, 100]], "source_url": "https://example.org/sizes", "verified_on": day(-1),
+            "source_note": "Fixture"}
+    base.update(over)
+    return base
+
+
+class TestScreenshotSizes(unittest.TestCase):
+    def test_a_verified_entry_passes(self):
+        rc, out = run_sizes(size_entry())
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_entry_fails(self):
+        for over, word in (({"sizes": [[100, "200"]]}, "whole pixels"), ({"sizes": []}, "whole pixels"),
+                           ({"sizes": [[100, 200], [100, 200]]}, "twice"), ({"verified_on": day(3)}, "in the future"),
+                           ({"verified_on": None}, "verified_on"), ({"source_url": "docs/APPLE.md"}, "https"),
+                           ({"source_note": " "}, "source_note"), ({"kind": ""}, "missing kind"),
+                           ({"display_type": "X"}, "display type")):
+            rc, out = run_sizes(size_entry(**over))
+            self.assertEqual(rc, 1, over)
+            self.assertIn(word, out, over)
+
+    def test_an_unverified_entry_states_no_size(self):
+        entry = size_entry(status="unverified")
+        rc, out = run_sizes(entry)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unverified but states", out)
+        del entry["sizes"], entry["verified_on"]
+        rc, out = run_sizes(entry)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_sizes(size_entry(verified_on=day(-181)))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
 if __name__ == "__main__":
     unittest.main()

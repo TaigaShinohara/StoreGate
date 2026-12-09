@@ -43,6 +43,7 @@ import update as updating
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
+from screenshot_sizes import report as size_report
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
 from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
                       decorate_steps, environment_steps, test_steps, workflows)
@@ -806,6 +807,13 @@ def update_basis(release, source, artifact):
             "listing": [tree_digest(Path(path)) if path and Path(path).is_dir() else None for path in (metadata, pack)]}
 
 
+def apple_size_classes(platform, images):
+    """A report beside the screenshots check: which Apple device size each accepted image can be treated as. It never
+    changes the check's state or message."""
+    rows = size_report(images) if platform in ("ios", "macos") else []
+    return {"size_classes": rows} if rows else {}
+
+
 def snapshot(db, profile, release):
     target = profile["targets"][release["platform"]]
     images, problems = inspect_images(release.get("pack"), target["platform"], target["locales"],
@@ -817,7 +825,8 @@ def snapshot(db, profile, release):
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
     stages = [finding("screenshots", "pending" if not release.get("pack") or problems == [EMPTY_PACK]
                       else "blocked" if problems else "pass",
-                      "\n".join(problems) if problems else f"{len(images)} 枚の掲載画像を照合しました。"), artifact]
+                      "\n".join(problems) if problems else f"{len(images)} 枚の掲載画像を照合しました。",
+                      **apple_size_classes(target["platform"], images)), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))
