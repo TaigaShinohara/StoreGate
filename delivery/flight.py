@@ -51,7 +51,8 @@ def flight(phase, steps, checks, non_gating, flown=False, published=False):
         state, label, headline = "hopped", "試験飛行を記録", "試験飛行の確認を記録しました"
     elif code == "test_complete":
         state, label, headline = "recorded", "要対応" if attention else "保留を記録", first["title"] + ("・要対応あり" if attention else "")
-    elif code == "review" and ready == len(counted):
+    elif code == "review" and counted and ready == len(counted):
+        # 点火待ちは全系統が確認済みのときだけ。確認結果が1つもない段階では審査待ちにとどめる。
         state, label, headline = "countdown", "点火待ち", "点火待ち。ストアの審査・処理を待っています"
     elif code == "review":
         state, label, headline = "reviewing", "審査待ち" + attention, f"ストアの審査・処理待ち　{counts}"
