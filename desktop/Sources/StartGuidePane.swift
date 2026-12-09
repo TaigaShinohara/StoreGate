@@ -229,7 +229,20 @@ struct StartGuidePane: View {
         let answer = Binding(get: { answers[question.key] ?? question.defaultValue ?? "" }, set: { answers[question.key] = $0 })
         return VStack(alignment: .leading, spacing: 4) {
             Text(question.title)
-            if question.options.isEmpty {
+            if question.key == "platforms" {
+                // 決まった3つから選ぶので、文字を打たせない。送る値はエンジンの形式のまま。
+                HStack(spacing: 16) {
+                    ForEach([("ios", "iOS／iPadOS"), ("android", "Android"), ("macos", "macOS")], id: \.0) { value, label in
+                        Toggle(label, isOn: Binding(
+                            get: { chosen(answer.wrappedValue).contains(value) },
+                            set: { on in
+                                var values = chosen(answer.wrappedValue).filter { $0 != value }
+                                if on { values.append(value) }
+                                answer.wrappedValue = values.joined(separator: ",")
+                            }))
+                    }
+                }
+            } else if question.options.isEmpty {
                 TextField(question.title, text: answer, prompt: Text(""))
                     .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
             } else {
@@ -239,8 +252,12 @@ struct StartGuidePane: View {
                 }
                 .labelsHidden()
             }
-            Text(question.hint).font(.caption).foregroundStyle(Color.subtle)
+            if question.key != "platforms" { Text(question.hint).font(.caption).foregroundStyle(Color.subtle) }
         }
+    }
+
+    private func chosen(_ answer: String) -> [String] {
+        answer.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private func encodedAnswers() -> String {
