@@ -294,6 +294,25 @@ def matched_fields(shipped, language):
     return {"matched_folder": shipped["folders"][language]}
 
 
+def split_language_argument(entry):
+    """`en=en_GB` -> (`en`, `en_GB`); `en` -> (`en`, None). The first `=` splits the pair, and a second one, an empty side or
+    a region that is not of the `en_GB` form is refused. Anything that is not text goes on unchanged for the language check."""
+    if not isinstance(entry, str) or "=" not in entry:
+        return entry, None
+    tag, _, locale = entry.partition("=")
+    if not tag or not locale or "=" in locale:
+        raise ValueError("--language に地域を付けるときは、en=en_GB のように「言語=地域」の形で1つだけ指定してください。")
+    if LOCALE.fullmatch(locale) is None:
+        raise ValueError("--language の「言語=地域」の地域は、en_GB のような形で指定してください。")
+    return tag, locale
+
+
+def language_part_differs(language, locale):
+    """Whether the language of a locale (`en` of `en_GB`) is another one than the language it is asked for (`ja` of `ja-JP`).
+    Only the form is compared: `no` and `nb` are the same to a person and differ here, so the answer is a note, never a refusal."""
+    return language.split("-")[0] != locale.split("_")[0]
+
+
 def defaults_strings(text):
     """The strings of a `defaults read` array: `(`, one string a line (quoted unless it is plain, a comma after all but the
     last), `)`. None when the text is not of that shape; an empty array gives an empty list."""
@@ -374,8 +393,8 @@ def require_system_match(system):
 
 
 def check_language_options(languages, relaunch, locale, wait, app, require_system=False):
-    """The values of --language (once or several times), --relaunch, --locale, --wait and --require-system-language,
-    before anything else. None when no language was asked for."""
+    """The values of --language (once or several times, each as `tag` or `tag=locale`), --relaunch, --locale, --wait and
+    --require-system-language, before anything else. None when no language was asked for."""
     if languages is None or (isinstance(languages, (list, tuple)) and not languages):
         if relaunch or locale is not None or wait is not None:
             raise ValueError("--relaunch・--locale・--wait は、--language と一緒に指定してください。")
@@ -386,7 +405,8 @@ def check_language_options(languages, relaunch, locale, wait, app, require_syste
         raise ValueError("--language は、--app（再起動するアプリ）と --relaunch（再起動してよい）の両方と一緒に指定してください。"
                          "言語を切り替えるにはアプリを終了して起動し直す必要があるため、明示したときだけ行います。")
     asked = [languages] if isinstance(languages, str) else languages
-    canonical = [canonical_language(language) for language in asked] if isinstance(asked, (list, tuple)) else [None]
+    pairs = [split_language_argument(entry) for entry in asked] if isinstance(asked, (list, tuple)) else [(None, None)]
+    canonical = [canonical_language(tag) for tag, _ in pairs]
     if None in canonical:
         raise ValueError("--language は、ja・en-US・zh-Hans のような言語の形で指定してください。")
     if len(canonical) > LANGUAGES_MAX:
@@ -394,19 +414,26 @@ def check_language_options(languages, relaunch, locale, wait, app, require_syste
     repeated = sorted({language for language in canonical if canonical.count(language) > 1})
     if repeated:
         raise ValueError("--language に同じ言語が重複しています（大文字小文字の違いは同じ言語として数えます）: " + "、".join(repeated))
+    given = {language: place for language, (_, place) in zip(canonical, pairs) if place is not None}
+    if given and locale is not None:
+        raise ValueError("--locale と、--language の「言語=地域」の形は、一緒には使えません。どちらか一方にしてください。")
     if locale is not None and len(canonical) > 1:
         raise ValueError("--locale は、言語を1つだけ指定したときに使えます。複数の言語では、どの言語の地域か決められないため、"
-                         "ja-JP のように地域まで書いた言語から自動で作ります。")
+                         "--language en=en_GB のように言語ごとに地域を付けるか、ja-JP のように地域まで書いた言語から自動で作ります。")
     if require_system and len(canonical) > 1:
         raise ValueError("--require-system-language は、言語を1つだけ指定したときに使えます。シミュレータ本体の言語は1つなので、"
                          "複数の言語を同時には満たせません。言語ごとにシミュレータを用意し、`--device` を変えて1つずつ実行してください。")
     if locale is not None and (not isinstance(locale, str) or LOCALE.fullmatch(locale) is None):
         raise ValueError("--locale は、ja_JP のような形で指定してください。")
+    if locale is not None:
+        given = {canonical[0]: locale}
     seconds = WAIT_DEFAULT if wait is None else wait
     if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= WAIT_MAX:
         raise ValueError(f"--wait は、0〜{WAIT_MAX}秒の整数で指定してください。")
-    return {"app": app, "locale_given": locale is not None, "wait": seconds, "require_system": bool(require_system),
-            "items": [{"language": language, "locale": locale if locale is not None else default_locale(language)}
+    # `locale_given`: any region was passed by the person, as --locale or as `tag=locale`; `explicit` names which languages.
+    return {"app": app, "locale_given": bool(given), "explicit": list(given), "wait": seconds,
+            "require_system": bool(require_system),
+            "items": [{"language": language, "locale": given[language] if language in given else default_locale(language)}
                       for language in canonical]}
 
 
@@ -676,7 +703,8 @@ def language_notes(plan, shipped, state, files, system=None):
         if bare:
             notes.append("地域（--locale）を渡していない言語があります: " + "、".join(bare)
                          + "。その言語では、地域の書式（短い日付の並び、数値の区切り、通貨など）はシミュレータの設定のままです。"
-                         "曜日や月の名前など、文字で書く部分は言語に従って変わることがあります。")
+                         "曜日や月の名前など、文字で書く部分は言語に従って変わることがあります。"
+                         "言語ごとに地域を渡すには、--language zh-Hans=zh_CN のように「言語=地域」の形で指定します。")
         by_source = {}
         for item in items:
             by_source.setdefault((shipped["folders"][item["language"]], item["language"] in shipped["declared_only"]), []).append(item["language"])
@@ -689,6 +717,16 @@ def language_notes(plan, shipped, state, files, system=None):
         if len(sizes) > 1:
             notes.append("画像の寸法が言語ごとに違います。撮影の途中で画面の向きや機種を変えていないか確認してください。"
                          "寸法の判定は、最初の画像のものです。")
+    explicit = [item for item in items if item["language"] in plan["explicit"]]
+    if explicit:
+        notes.append("渡された地域は、形（en_GB のような形）だけを確認しています: "
+                     + "、".join(f"「{item['language']}」→ {item['locale']}" for item in explicit)
+                     + "。その地域が実在するか、画面の日付や数値の形式が実際に変わったかは確かめていません。撮った画像で確かめてください。")
+        differs = [item for item in explicit if language_part_differs(item["language"], item["locale"])]
+        if differs:
+            notes.append("言語と地域の言語部分が違うものがあります: "
+                         + "、".join(f"「{item['language']}」→ {item['locale']}" for item in differs)
+                         + "。意図した組み合わせか確かめてください（文字の言語と、日付や数値の形式が別の言語圏になります）。")
     declared = [item["language"] for item in items if item["language"] in shipped["declared_only"]]
     if declared:
         notes.append(f"{'、'.join(f'「{language}」' for language in declared)} は、アプリの言語フォルダではなく、Info.plistのCFBundleLocalizationsに"
