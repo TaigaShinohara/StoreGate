@@ -24,6 +24,7 @@ from builds import (build_commands, build_host, digest, file_identity, git_sourc
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, registration_matches, save_answers,
                     unresolved as unanswered)
+import app_preview
 import fixplan
 from idrules import bundle_problem
 from jdk import resolve_jdk
@@ -2007,6 +2008,9 @@ def parse():
     noted.add_argument("--values-json", help="store.listing_text のみ。画面の掲載文を {言語: {項目: 文}} で渡す")
     noted.add_argument("--source", help="読み取った管理画面のURL")
     commands.add_parser("tester-check", help="標準入力のテスターのメールアドレスを数える（件数と無効の位置だけを出す。アドレスは保存も表示もしない）")
+    previewed = commands.add_parser("preview-check", help="App Preview動画のヘッダーを読み、Appleの仕様（拡張子・容量・長さ・解像度・コーデック）と照合する（読み取りだけ。何も保存しない）")
+    previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ")
+    previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     checked = commands.add_parser("pages-check", help="ポリシー・サポートページの置き場所を、ネットワークで確認する（明示したときだけ。URLは保存しない）")
     checked.add_argument("--repo", help="アプリのフォルダ。GitHubリモートがあれば、リポジトリが公開かを確認する")
     checked.add_argument("--url", action="append", default=[], help="開けるか確認するhttpsのURL（複数可。結果にはホスト名と状態だけを出す）")
@@ -2200,6 +2204,8 @@ def execute(folder, db, args, *, already_locked=False):
         return adopt_update(folder, db, args)
     if command == "tester-check":
         return {"testers": testers.check(sys.stdin.read())}
+    if command == "preview-check":
+        return {"preview_check": app_preview.check(args.path, args.kind)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")

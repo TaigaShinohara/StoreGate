@@ -263,5 +263,53 @@ class TestScreenshotSizes(unittest.TestCase):
         self.assertIn("Re-read", out)
 
 
+
+def run_previews(change):
+    with open(os.path.join(ROOT, "data", "store-app-preview-specs.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    change(data)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "previews.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        env = dict(os.environ, APP_PREVIEW_SPECS_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+class TestAppPreviewSpecs(unittest.TestCase):
+    def test_the_real_file_passes(self):
+        rc, out = run_previews(lambda data: None)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_fact_fails(self):
+        cases = (
+            (lambda d: d["limits"].update(max_megabytes="500"), "whole numbers"),
+            (lambda d: d["limits"].update(min_seconds=40), "above its maximum"),
+            (lambda d: d["limits"].update(extensions=["mov"]), "extensions"),
+            (lambda d: d["limits"].update(verified_on=day(3)), "in the future"),
+            (lambda d: d["limits"].update(source_url="docs/APPLE.md"), "https"),
+            (lambda d: d["codecs"][0].update(fourcc="h264x"), "four-character"),
+            (lambda d: d["codecs"][0].pop("fourcc_source_url"), "fourcc_source_url"),
+            (lambda d: d["codecs"][0].update(source_note=""), "source_note"),
+            (lambda d: d["resolutions"][0].update(sizes=[[886, "1920"]]), "whole pixels"),
+            (lambda d: d["resolutions"][0].update(sizes=[[886, 1920], [886, 1920]]), "twice"),
+            (lambda d: d["resolutions"][0].update(kind="watch"), "kind"),
+            (lambda d: d["resolutions"][0].update(status="unverified"), "unverified but states"),
+            (lambda d: d["resolutions"].append(dict(d["resolutions"][0])), "listed twice"),
+            (lambda d: d.pop("limits"), "Failed to parse"),
+        )
+        for change, word in cases:
+            rc, out = run_previews(change)
+            self.assertEqual(rc, 1, word)
+            self.assertIn(word, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_previews(lambda d: d["limits"].update(verified_on=day(-181)))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
 if __name__ == "__main__":
     unittest.main()

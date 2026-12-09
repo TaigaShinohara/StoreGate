@@ -230,6 +230,7 @@ def main():
     validate_distribution_regions()
     validate_id_rules()
     validate_screenshot_sizes()
+    validate_app_preview_specs()
     validate_update_checks()
     check_versions()
     return finish(
@@ -502,6 +503,77 @@ def validate_screenshot_sizes():
                 warnings.append(f"screenshot size '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+APP_PREVIEW_SPECS = os.environ.get("APP_PREVIEW_SPECS_FILE", os.path.join(ROOT, "data", "store-app-preview-specs.json"))
+
+
+def validate_app_preview_specs():
+    """The app preview limits, codecs and accepted resolutions each name the operator's page. A verified one carries the
+    day it was read; an unverified one states no value."""
+    try:
+        with open(APP_PREVIEW_SPECS, encoding="utf-8") as f:
+            data = json.load(f)
+        groups = [("limits", [data["limits"]], ("extensions", "max_megabytes", "min_seconds", "max_seconds", "max_per_size_and_language")),
+                  ("codec", data["codecs"], ("fourcc", "extensions")), ("resolution", data["resolutions"], ("sizes",))]
+    except Exception as e:
+        errors.append(f"Failed to parse store-app-preview-specs.json: {e}")
+        return
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen_ids = set()
+
+    def whole(value):
+        return type(value) is int and value > 0
+
+    for label, entries, values in groups:
+        for d in entries:
+            did = d.get("id", "?")
+            if did in seen_ids:
+                errors.append(f"app preview {label} '{did}' is listed twice")
+            seen_ids.add(did)
+            for key in ("id", "status", "title", "source_url"):
+                if not str(d.get(key) or "").strip():
+                    errors.append(f"app preview {label} '{did}' is missing {key}")
+            if not str(d.get("source_url") or "").startswith("https://"):
+                errors.append(f"app preview {label} '{did}' has a source_url that is not an https address")
+            status = d.get("status")
+            if status not in ("verified", "unverified"):
+                errors.append(f"app preview {label} '{did}' has status '{status}', must be verified or unverified")
+            elif status == "unverified" and any(k in d for k in (*values, "verified_on")):
+                errors.append(f"app preview {label} '{did}' is unverified but states a value or a read date")
+            elif status == "verified":
+                extensions = d.get("extensions")
+                if "extensions" in values and (not isinstance(extensions, list) or not extensions
+                                               or any(not re.fullmatch(r"\.[a-z0-9]+", str(x)) for x in extensions)):
+                    errors.append(f"app preview {label} '{did}' needs extensions such as .mov")
+                if label == "limits":
+                    if not all(whole(d.get(k)) for k in values[1:]):
+                        errors.append(f"app preview limits '{did}' needs whole numbers for its limits")
+                    elif d["min_seconds"] > d["max_seconds"]:
+                        errors.append(f"app preview limits '{did}' has a minimum length above its maximum")
+                if label == "codec":
+                    if not re.fullmatch(r"[\x20-\x7e]{4}", str(d.get("fourcc") or "")):
+                        errors.append(f"app preview codec '{did}' needs a four-character code")
+                    if not str(d.get("fourcc_source_url") or "").startswith("https://"):
+                        errors.append(f"app preview codec '{did}' needs fourcc_source_url, the page naming its code")
+                if label == "resolution":
+                    sizes = d.get("sizes")
+                    if d.get("kind") not in ("iphone", "ipad", "mac", "tv", "vision"):
+                        errors.append(f"app preview resolution '{did}' has kind '{d.get('kind')}'")
+                    if (not isinstance(sizes, list) or not sizes
+                            or any(not isinstance(s, list) or len(s) != 2 or not all(whole(n) for n in s) for s in sizes)):
+                        errors.append(f"app preview resolution '{did}' needs sizes as a list of [width, height] in whole pixels")
+                    elif len({tuple(s) for s in sizes}) != len(sizes):
+                        errors.append(f"app preview resolution '{did}' lists a size twice")
+                if not str(d.get("source_note") or "").strip():
+                    errors.append(f"app preview {label} '{did}' needs a source_note saying what was read")
+                day = parse_day(d.get("verified_on"))
+                if not day:
+                    errors.append(f"app preview {label} '{did}' needs verified_on as YYYY-MM-DD")
+                elif day > today:
+                    errors.append(f"app preview {label} '{did}' has verified_on {day} in the future")
+                elif (today - day).days > SOURCE_STALE_DAYS:
+                    warnings.append(f"app preview {label} '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
+
+
 UPDATE_CHECKS = os.environ.get("UPDATE_CHECKS_FILE", os.path.join(ROOT, "data", "update-checks.json"))
 
 
@@ -587,7 +659,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-app-preview-specs.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
