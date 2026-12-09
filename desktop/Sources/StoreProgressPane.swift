@@ -277,7 +277,7 @@ private struct ObservationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(action.label).font(.title2).accessibilityAddTraits(.isHeader)
+            Text(action.label).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("照合先：Apple ID \(project.storeAppID) · 版 \(project.scope.version) · ビルド \(project.scope.build)")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -292,9 +292,9 @@ private struct ObservationSheet: View {
             if let issue { WorkNotice(text: issue) }
             if let problem = store.saveProblem { WorkNotice(text: problem) }
             HStack {
+                Spacer()
                 Button(store.saveProblem == nil ? "キャンセル" : "閉じる") { dismiss() }
                     .keyboardShortcut(.cancelAction).disabled(checking)
-                Spacer()
                 if acceptedForRetry && store.saveProblem != nil {
                     Button("保存を再試行") {
                         store.retrySave()
@@ -361,7 +361,7 @@ private struct RevisionSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("修正する理由と範囲を記録").font(.title2).accessibilityAddTraits(.isHeader)
+            Text("修正する理由と範囲を記録").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Group {
                 TextField("Appleの指摘、問題、次に直すこと", text: $note, axis: .vertical)
                 ForEach(RevisionArea.allCases) { area in
@@ -375,8 +375,8 @@ private struct RevisionSheet: View {
                 .foregroundStyle(.secondary)
             if let problem = store.saveProblem { WorkNotice(text: problem) }
             HStack {
-                Button(store.saveProblem == nil ? "キャンセル" : "閉じる") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
+                Button(store.saveProblem == nil ? "キャンセル" : "閉じる") { dismiss() }.keyboardShortcut(.cancelAction)
                 if store.saveProblem != nil {
                     Button("保存を再試行") {
                         store.retrySave()

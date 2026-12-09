@@ -103,3 +103,22 @@ struct StoreGateCheckbox: ToggleStyle {
         Toggle(configuration).toggleStyle(.checkbox).tint(.storeGateFill)
     }
 }
+
+/// 記号だけのボタン。押せる範囲を24pt角にする。読み上げ名はラベルの文字。
+struct SquareIconLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration).labelStyle(.iconOnly).frame(width: 24, height: 24).contentShape(Rectangle())
+    }
+}
+
+/// ボタンの並び。幅が足りなければ縦に並べ、文字を省略しない。
+struct FittingRow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { content }.fixedSize()
+            VStack(alignment: .leading) { content }
+        }
+    }
+}

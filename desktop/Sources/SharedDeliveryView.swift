@@ -613,7 +613,7 @@ struct SharedDeliveryView: View {
                 Text("始める前の確認").font(.title2.bold())
                 if let preflightReport {
                     Text("\(preflightReport.app) · \(preflightReport.version)（ビルド \(preflightReport.build)）")
-                    Text("\(preflightReport.bundle) · \(preflightReport.track)").foregroundStyle(.secondary)
+                    Text("\(preflightReport.bundle) · \(["internal": "内部テスト", "closed": "クローズドテスト", "production": "本番"][preflightReport.track] ?? preflightReport.track)").foregroundStyle(.secondary)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if let conditions = preflightReport.store_conditions { storeConditions(conditions) }
@@ -739,7 +739,7 @@ struct SharedDeliveryView: View {
                 }
             }
             .padding(22)
-            .frame(width: 650, height: 560)
+            .frame(width: 650, height: 540)
         }
     }
 
@@ -798,7 +798,7 @@ struct SharedDeliveryView: View {
             Text(aliases[release.id] ?? release.app).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 .storeGateCheckID("release-detail-\(release.id)")
             Button("別名を付ける…", systemImage: "pencil") { aliasTarget = AliasTarget(id: release.id, name: release.app) }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("別名を付ける")
+                .labelStyle(SquareIconLabel()).buttonStyle(.borderless).help("別名を付ける")
         }
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
             .foregroundStyle(.secondary)
@@ -973,16 +973,12 @@ struct SharedDeliveryView: View {
         }
         Divider()
         detailSection("ストアと端末の状態", id: "section-store") {
-            // 幅が足りないときは縦に並べ、ボタンの文字を切らない。
-            ViewThatFits(in: .horizontal) {
-                HStack { storeButtons(release, phase: phase) }.fixedSize()
-                VStack(alignment: .leading) { storeButtons(release, phase: phase) }
-            }
+            FittingRow { storeButtons(release, phase: phase) }
             .disabled(busy)
         }
         Divider()
         detailSection("ビルドと提出", id: "section-build") {
-            HStack {
+            FittingRow {
                 Button("アプリをビルド") { perform(["build", release.id]) }
                 if release.track == "production" {
                     Button("本番の確認票…") { openPacket(release, action: "submit") }
@@ -1018,7 +1014,7 @@ struct SharedDeliveryView: View {
         }
         Divider()
         detailSection("チェック結果", id: "section-checks") {
-            HStack {
+            FittingRow {
                 Button("自動チェックをやり直す") { perform(["prepare", release.id]) }
                 Button("確認結果を記録…") { openEvidence("account") }
                 Button("始める前の確認…") { openPreflight(release) }
