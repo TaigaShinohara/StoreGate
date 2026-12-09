@@ -2061,16 +2061,17 @@ def parse():
     device_list = device_actions.add_parser("list", help="起動中のシミュレータ（--platform android ではadbにつながった端末）を一覧する（読み取りだけ）")
     device_list.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android はadbサーバーが動いているときだけ（adbサーバーは起動しない）")
     device_shot = device_actions.add_parser("shot", help="起動中のシミュレータ（--platform android ではAndroid端末）の画面を、PNG1枚として撮る")
-    device_shot.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android は画面を1枚撮るだけで、端末の言語・ステータスバーは変えない")
+    device_shot.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android は画面を1枚撮る。--language と --recreate を付けたときだけ、エミュレータのアプリ別言語を一時的に変えて元へ戻す（ステータスバーは変えない）")
     device_shot.add_argument("--allow-physical", action="store_true", help="--platform android のとき、実機（エミュレータではない端末）を撮ってよいと明示する。画面に通知や個人情報が写ることがある")
     device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（iOSはUUID、Androidはシリアル）")
     device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
-    device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（起動はしない）")
+    device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（Androidはパッケージ名）。起動はしない")
     device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
-    device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。言語ごとに地域も渡すときは、en=en_GB のように「言語=地域」の形にする。撮影後は言語の指定なしで1回だけ再起動し直す")
+    device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。言語ごとに地域も渡すときは、en=en_GB のように「言語=地域」の形にする。撮影後は言語の指定なしで1回だけ再起動し直す Androidでは言語を1つだけ指定でき（en-GB のように地域も含めた言語タグ）、--app と --recreate が必要。アプリを再起動せず、端末のアプリ別言語を一時的に変えて撮り、元の値へ戻す")
+    device_shot.add_argument("--recreate", action="store_true", help="--platform android で --language を使うために、端末に残るアプリ別言語の設定を一時的に変えて、アプリの画面（Activity）を作り直させてよいと明示する。撮影後に元の値へ戻す。エミュレータだけ（Android 13以降）")
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language を1つだけ指定したときに一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る。複数の言語では、--language en=en_GB の形で言語ごとに渡す（--locale とは一緒に使えない）")
-    device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える")
+    device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える。Androidでは、言語を変えてから撮るまで（既定5）")
     device_shot.add_argument("--require-system-language", action="store_true", help="--language を1つだけ指定するときに、シミュレータ本体の言語がその言語と同じでなければ、何も変えずに止める（本体の言語は変えない。キーボードや権限のダイアログも揃えて撮るための確認）")
     device_put = device_actions.add_parser("import", help="撮った画像を、登録済みの対象版の素材パックと画像マニフェストへ取り込む。既定は計画の表示だけで、何も書かない。画像を自分で見てから --reviewed <値> を付けたときだけ、コピーして書く（元の画像は変えない・既存の画像は上書きしない・ストアへは送らない）")
     device_put.add_argument("id", help="対象版のID（登録済みの素材パックと言語を使う。iOSの対象版だけ）")
@@ -2291,11 +2292,12 @@ def execute(folder, db, args, *, already_locked=False):
         if args.device_action == "import":
             return {"device_capture": import_capture(db, args)}
         if android:
-            android_capture.refuse_ios_options(args.clean_status_bar, args.language, args.relaunch, args.locale, args.wait,
+            android_capture.refuse_ios_options(args.clean_status_bar, args.relaunch, args.locale,
                                                require_system_language=getattr(args, "require_system_language", False))
-            return {"device_capture": android_capture.shot(args.device, args.out, args.app, folder, ROOT, allow_physical=args.allow_physical)}
-        if getattr(args, "allow_physical", False):
-            raise ValueError("--allow-physical は、--platform android のときだけ指定できます。")
+            return {"device_capture": android_capture.shot(args.device, args.out, args.app, folder, ROOT, allow_physical=args.allow_physical,
+                                                           language=args.language, recreate=args.recreate, wait=args.wait)}
+        if getattr(args, "allow_physical", False) or getattr(args, "recreate", False):
+            raise ValueError("--allow-physical と --recreate は、--platform android のときだけ指定できます。")
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False))}
     if command == "pages-check":
         if not args.repo and not args.url:
