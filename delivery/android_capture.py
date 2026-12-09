@@ -1,16 +1,17 @@
-"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stage A1).
+"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 and A2).
 
-This is the Android side of device-capture. Stage A1 lists the connected devices and takes one PNG. It changes nothing on the
-device: no language, no status bar, no setting. Nothing here boots an emulator, starts or stops an app, installs, uninstalls,
-pushes, pulls, reboots or erases anything, and it never starts, stops or replaces the adb server: a server that is not running
-is reported and left alone, and so is one whose version differs from the SDK's adb (an adb client replaces such a server, which
+This is the Android side of device-capture. Stage A1 lists the connected devices and takes one PNG; it changes nothing on the
+device. Stage A2 (--language with --recreate) first sets the app's own language on an emulator, takes the picture and puts the
+language back (see `take_language`). Nothing here boots an emulator, starts or stops an app, installs, uninstalls, pushes,
+pulls, reboots or erases anything, and it never starts, stops or replaces the adb server: a server that is not running is
+reported and left alone, and so is one whose version differs from the SDK's adb (an adb client replaces such a server, which
 would take it from Android Studio and every other tool using it).
 
 Every call is the SDK's own `adb` at a path found in the SDK folders (never in PATH), with an argument list, a timeout, an
 environment built from scratch and no shell. A call runs only when it has exactly one of the shapes in `allowed_shape`, and a
-device serial or a package name is checked against a pattern first. `-s <serial>` is always given, because adb refuses to guess
-among several devices. A phone (a serial that is not `emulator-<port>`) is used only when the person says so with
---allow-physical.
+device serial, a package name or a list of language tags is checked against a pattern first. `-s <serial>` is always given,
+because adb refuses to guess among several devices. A phone (a serial that is not `emulator-<port>`) is used only when the person
+says so with --allow-physical, and its language is never changed.
 
 The pictures go only to the folder given with --out, which is outside the StoreGate workspace and repository and is not a store
 pack. A file is never replaced. Nothing is saved in StoreGate: the result names paths, sizes and hashes, and nothing is stored
@@ -18,13 +19,16 @@ or sent."""
 import hashlib
 import os
 import re
+import signal
 import socket
 import stat
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 from assets import inspect_png
-from device_capture import FILE_LIMIT, check_out, next_name
+from device_capture import FILE_LIMIT, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language, check_content, check_out, next_name
 import play_sizes
 
 HOST, PORT = "127.0.0.1", 5037
@@ -41,6 +45,19 @@ PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 PACKAGE_MAX = 255
 PROPERTIES = ("ro.build.version.sdk", "sys.boot_completed")
 PIDS = re.compile(r"[0-9]+(?:\s+[0-9]+)*")
+# The app's own languages (stage A2). Android 13 (API 33) added them (developer.android.com/guide/topics/resources/app-languages);
+# `cmd locale get-app-locales` and `set-app-locales` are read from the platform's source and were run on a real emulator on
+# 2026-12-09 (docs/DEVICE-CAPTURE.md), not from a published contract. A tag is checked by shape only: the device stores a tag
+# that names no real language as it is, so what it reads back is the only check.
+LOCALE_API = 33
+LOCALE_TAG = r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}"
+LOCALE_TAGS_MAX = 20
+LOCALE_LIST = re.compile(LOCALE_TAG + "(?:," + LOCALE_TAG + "){0,%d}" % (LOCALE_TAGS_MAX - 1))
+APP_LOCALES = re.compile(r"Locales for (\S{1,255}) for user [0-9]{1,5} are \[([^\[\]]{0,1000})\]")
+UNKNOWN_PACKAGE = "Unknown package"
+# Seconds between setting the language and the picture. Read on a real emulator on 2026-12-09 (API 35, Settings app, a Mac with a
+# load average near 2): the picture is black at once, still changing 1 second later, and the same from 2 seconds on. 5 leaves room.
+WAIT_DEFAULT = 5
 DEVICE_LIST_HEADER = "List of devices attached"
 OPTIONS = re.compile(r"([a-z_]+):(\S+)")
 NO_ADB = ("AndroidのSDKのadbが見つかりません。Android Studioなどで SDK Platform-Tools を入れ、環境変数 ANDROID_HOME か "
@@ -63,6 +80,11 @@ def kind_of(serial):
     return "emulator" if match is not None and int(match.group(1)) in EMULATOR_PORTS else "physical"
 
 
+def valid_locale_list(value):
+    """`ja` or `en-GB,ja`: language tags of the shape Android prints, separated by commas, and nothing else."""
+    return isinstance(value, str) and LOCALE_LIST.fullmatch(value) is not None
+
+
 def allowed_shape(args):
     """Whether `args` is exactly one of the calls this module makes. Anything else, such as `install`, `shell` with another
     command, `connect`, `kill-server` or a call without `-s`, is refused before it reaches adb."""
@@ -77,7 +99,16 @@ def allowed_shape(args):
         return True
     if len(rest) == 3 and rest[:2] == ["shell", "getprop"]:
         return rest[2] in PROPERTIES
-    return len(rest) == 3 and rest[:2] == ["shell", "pidof"] and valid_package(rest[2])
+    if len(rest) == 3 and rest[:2] == ["shell", "pidof"]:
+        return valid_package(rest[2])
+    if rest[:4] == ["shell", "cmd", "locale", "get-app-locales"]:
+        return len(rest) == 5 and valid_package(rest[4])
+    if rest[:4] == ["shell", "cmd", "locale", "set-app-locales"]:
+        # Without `--locales` the app's own languages are cleared (it follows the device's language again).
+        if len(rest) == 5:
+            return valid_package(rest[4])
+        return len(rest) == 7 and valid_package(rest[4]) and rest[5] == "--locales" and valid_locale_list(rest[6])
+    return False
 
 
 def trusted(path):
@@ -267,24 +298,205 @@ def grab(adb_path, serial, folder):
             folder.rmdir()
 
 
-def refuse_ios_options(clean_status_bar, language, relaunch, locale, wait, require_system_language=False,
-                       open_url=None, open_wait=None):
-    """The options of the simulator command that Android does not take yet. Refused before anything is called."""
-    given = [name for name, value in (("--clean-status-bar", clean_status_bar), ("--language", language),
-                                      ("--relaunch", relaunch), ("--locale", locale), ("--wait", wait),
-                                      ("--require-system-language", require_system_language),
-                                      ("--open-url", open_url), ("--open-wait", open_wait is not None)) if value]
-    if given:
-        raise ValueError("、".join(given) + " は、Androidではまだ使えません。Androidでは今のところ、端末の画面を1枚撮るだけで、"
-                         "言語やステータスバーは変えません。")
+def refuse_ios_options(clean_status_bar, relaunch, locale, require_system_language=False, open_url=None, open_wait=None):
+    """The options of the simulator command that Android does not take. Refused before anything is called."""
+    given = [name for name, value in (("--clean-status-bar", clean_status_bar), ("--relaunch", relaunch), ("--locale", locale),
+                                      ("--require-system-language", require_system_language), ("--open-url", open_url),
+                                      ("--open-wait", open_wait is not None)) if value]
+    if not given:
+        return
+    hint = ""
+    if "--relaunch" in given:
+        hint += " --relaunch はiOSシミュレータの再起動のための指定です。Androidで言語を変えるときは --recreate を使います。"
+    if "--locale" in given:
+        hint += " 地域は、--language に en-GB のように地域まで含めた言語タグで渡します。"
+    raise ValueError("、".join(given) + " は、Androidでは使えません。Androidで使えるのは、--language（1つ）・--recreate・--wait だけで、"
+                     "ステータスバーは変えません。" + hint)
 
 
-def shot(serial, out, app, workspace, root, allow_physical=False):
-    """The whole command for one shot. Nothing is changed on the device, and nothing is written unless the checks pass."""
+def check_language_options(language, recreate, wait, app):
+    """The values of --language, --recreate and --wait, before anything else. None when no language was asked for, otherwise
+    the plan: the app, the language in its canonical spelling and the seconds to wait."""
+    if language is None or (isinstance(language, (list, tuple)) and not language):
+        if recreate or wait is not None:
+            raise ValueError("--recreate・--wait は、--language と一緒に指定してください。")
+        return None
+    if app is None or not recreate:
+        raise ValueError("--language は、--app（言語を変えるアプリ）と --recreate（画面が作り直されてよい）の両方と一緒に指定してください。"
+                         "Androidではアプリを再起動せず、端末に残るアプリ別言語の設定を変えて画面を作り直させます。撮影後に元の値へ戻しますが、"
+                         "変えること自体を明示したときだけ行います。")
+    asked = [language] if isinstance(language, str) else language
+    if not isinstance(asked, (list, tuple)) or len(asked) != 1:
+        raise ValueError("Androidでは、--language は1つだけ指定できます。言語ごとに分けて実行してください。")
+    entry = asked[0]
+    if isinstance(entry, str) and "=" in entry:
+        raise ValueError("Androidでは、--language に「言語=地域」の形は使えません。地域まで含めた en-GB のような言語タグを指定してください。")
+    tag = canonical_language(entry)
+    if tag is None:
+        raise ValueError("--language は、ja・en-US・zh-Hans のような言語の形で指定してください。")
+    seconds = WAIT_DEFAULT if wait is None else wait
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= WAIT_MAX:
+        raise ValueError(f"--wait は、0〜{WAIT_MAX}秒の整数で指定してください。")
+    return {"app": app, "language": tag, "wait": seconds}
+
+
+def read_app_locales(adb_path, serial, package):
+    """The languages the device holds for the app: empty when the app follows the device's language. The exit code is not
+    trusted: for a package the device does not have, `cmd locale` says so in its output and still exits 0."""
+    code, out, _ = adb(adb_path, ["-s", serial, "shell", "cmd", "locale", "get-app-locales", package], 15)
+    text = out.strip()
+    if text.startswith(UNKNOWN_PACKAGE):
+        raise ValueError("そのアプリは、この端末にインストールされていません。パッケージ名を確認してください。")
+    match = APP_LOCALES.fullmatch(text)
+    tags = None
+    if not code and match is not None and match.group(1) == package:
+        tags = match.group(2).split(",") if match.group(2) else []
+    if tags is None or len(tags) > LOCALE_TAGS_MAX or (tags and not valid_locale_list(",".join(tags))):
+        raise ValueError("アプリの言語の設定を読めませんでした（この端末の `cmd locale` が想定と違うのかもしれません）。")
+    return tags
+
+
+def write_app_locales(adb_path, serial, package, tags):
+    """Set the languages the device holds for the app; an empty list clears them. What the device then holds is only known by
+    reading it back: the call says nothing when it works."""
+    args = ["-s", serial, "shell", "cmd", "locale", "set-app-locales", package]
+    if tags:
+        args += ["--locales", ",".join(tags)]
+    code, out, _ = adb(adb_path, args, 15)
+    if code or out.strip().startswith(UNKNOWN_PACKAGE):
+        raise ValueError("アプリの言語を設定できませんでした。")
+
+
+def same_locales(left, right):
+    return [item.lower() for item in left] == [item.lower() for item in right]
+
+
+def show_locales(tags):
+    return "、".join(tags) if tags else "なし（端末の言語に従う）"
+
+
+def quoted(text):
+    return text if re.fullmatch(r"[A-Za-z0-9_@%+=:,./-]+", text) else "'" + text.replace("'", "'\\''") + "'"
+
+
+def restore_command(adb_path, serial, package, tags):
+    """The command that puts the app's languages back by hand."""
+    words = [quoted(str(adb_path)), "-s", serial, "shell", "cmd", "locale", "set-app-locales", package]
+    return " ".join(words + (["--locales", ",".join(tags)] if tags else []))
+
+
+def terminate(number, frame):
+    raise SystemExit(128 + number)
+
+
+def catch_signals():
+    """Make a terminate or hang-up signal unwind like an interrupt, so the language is put back when the command is stopped.
+    The earlier handlers are returned; nothing is changed away from the main thread, where handlers cannot be set."""
+    saved = {}
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            saved[number] = signal.signal(number, terminate)
+        except ValueError:
+            pass
+    return saved
+
+
+def release_signals(saved):
+    for number, handler in saved.items():
+        if handler is not None:
+            signal.signal(number, handler)
+
+
+def put_back(adb_path, serial, package, original, state):
+    """Put the app's languages back to what they were and read them again to be sure. Says how to do it by hand when that fails."""
+    if not state["changed"]:
+        return
+    try:
+        write_app_locales(adb_path, serial, package, original)
+        state["restored"] = same_locales(read_app_locales(adb_path, serial, package), original)
+    except ValueError:
+        state["restored"] = False
+    if not state["restored"]:
+        state["restore_command"] = restore_command(adb_path, serial, package, original)
+
+
+def take_language(adb_path, serial, folder, plan, original):
+    """One picture of the app in the language asked for. The app's languages are set, read back, waited on, and put back to
+    `original` once, whether the shot worked or not (an interrupt and a terminate signal included). The way to put them back by
+    hand is printed before anything is changed, for a stop that cannot be caught. A failure says in the same message what could
+    not be put back and how to."""
+    package, language = plan["app"], plan["language"]
+    command = restore_command(adb_path, serial, package, original)
+    print(f"[device-capture] アプリ「{package}」の言語を一時的に変えます。変える前の値: {show_locales(original)}。"
+          f"途中で強制終了したときは、次で元に戻せます: {command}", file=sys.stderr, flush=True)
+    state = {"changed": False, "restored": None}
+    saved = catch_signals()
+    try:
+        try:
+            state["changed"] = True  # From here a restore is owed: the language may be set even when the call then fails.
+            write_app_locales(adb_path, serial, package, [language])
+            applied = read_app_locales(adb_path, serial, package)
+            if not same_locales(applied, [language]):
+                raise ValueError(f"アプリの言語を「{language}」に設定しましたが、読み戻すと「{show_locales(applied)}」でした。"
+                                 "端末が設定を受け付けなかったため、撮らずに中止しました。")
+            time.sleep(plan["wait"])
+            if not app_running(adb_path, serial, package):
+                raise ValueError("言語を変えた後、アプリが起動した状態ではなくなりました（落ちた可能性があります）。")
+            file = grab(adb_path, serial, folder)
+        except BaseException as error:
+            put_back(adb_path, serial, package, original, state)
+            if isinstance(error, ValueError) and state.get("restore_command"):
+                raise ValueError(f"{error} さらに、アプリの言語を元に戻せませんでした。次を実行して戻してください: "
+                                 f"{state['restore_command']}") from None
+            raise
+        put_back(adb_path, serial, package, original, state)
+        return file, applied, state
+    finally:
+        release_signals(saved)
+
+
+def language_notes(plan, original, state):
+    """What the person has to know about a language shot: what was changed on the device, what was put back, what was not checked."""
+    notes = [f"アプリの言語を「{plan['language']}」にしてから撮りました。端末に残るアプリ別言語の設定を一時的に変えたもので、アプリは再起動していません。"
+             "設定を変えると画面（Activity）が作り直されます。作り直した後に今の画面が残るかどうかはアプリによるため、撮った画像で確かめてください。"]
+    if state["restored"]:
+        notes.append(f"撮影後、アプリの言語を元の値（{show_locales(original)}）に戻して、読み戻して確かめました。"
+                     "このとき画面がもう一度作り直されます。")
+    else:
+        notes.append("アプリの言語を元に戻せませんでした。次を実行して戻してください: " + state["restore_command"])
+    if same_locales(original, [plan["language"]]):
+        notes.append("このアプリは、撮る前からその言語に設定されていました。")
+    notes.append("アプリがその言語を持っているかは確認していません。持っていない言語を指定しても端末は何も言わず、アプリの既定の言語のまま表示されます。"
+                 "撮った画像で確かめてください。")
+    notes.append("端末全体の言語は変えていません。キーボードや権限のダイアログなど、アプリの外の表示は端末の言語のままです。"
+                 "ステータスバー（時刻・電波・電池）や通知も、変えていないので写ったままです。")
+    return notes
+
+
+def content_notes(file, plan):
+    """What the person has to know about a picture that looks like a screen not drawn yet, or that could not be judged. Nothing
+    is said about a picture that is `varied`: that check cannot tell a real screen from one that only looks like one."""
+    check = file["content_check"]
+    if check["state"] == "nearly_one_color":
+        advice = (f"言語を変えてから撮るまでの待ちは{plan['wait']}秒でした。--wait を長くして撮り直すと、画面が出てから撮れることがあります。"
+                  if plan is not None else "撮りたい画面が端末に出ているか確認してください。")
+        return [f"撮れた画像は、ほぼ1色（同じ1色が全体の{NEARLY_ONE_COLOR * 100:g}%以上）でした"
+                f"（{check['dominant_color']}が全体の{check['dominant_share'] * 100:.2f}%）。"
+                "画面の作り直し中や、画面が出る前の画像を撮った可能性があります。画像は消さずに残してあります。"
+                "本当にその色の画面なら、そのままで構いません。" + advice]
+    if check["state"] == "unchecked":
+        return ["撮れた画像は、ほぼ1色かどうかを判定できませんでした。" + check["message"] + " 画像を見て、撮りたい画面になっているか確認してください。"]
+    return []
+
+
+def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None):
+    """The whole command for one shot. Nothing is changed on the device unless a language was asked for and every check before
+    it passed, and nothing is written unless the checks pass."""
     if not valid_serial(serial):
         raise ValueError("--device は、`device-capture list --platform android` に出た端末のシリアルを指定してください。")
     if app is not None and not valid_package(app):
         raise ValueError("--app は、パッケージ名の形（com.example.app のように、ピリオドでつないだ英数字とアンダースコア）にしてください。")
+    plan = check_language_options(language, recreate, wait, app)
     folder = check_out(out, workspace, root)
     adb_path = find_adb()
     info = check_server(adb_path)
@@ -295,12 +507,19 @@ def shot(serial, out, app, workspace, root, allow_physical=False):
     if device["state"] != "device":
         raise ValueError(f"その端末の状態は「{device['state']}」で、撮れる状態ではありません。"
                          "起動が終わるのを待つか、実機は端末側でデバッグを許可してください。")
+    if plan is not None and device["kind"] != "emulator":
+        raise ValueError("言語を変えて撮れるのは、エミュレータだけです。実機のアプリ別言語は、--allow-physical を付けても変えません。"
+                         "言語を変えずに撮るときは --language と --recreate を外してください。")
     if device["needs_allow_physical"] and not allow_physical:
         raise ValueError("その端末は実機（エミュレータではない端末）です。画面に通知や個人情報が写ることがあるため、"
                          "実機を撮るときだけ --allow-physical を付けてください。")
     if read_property(adb_path, serial, "sys.boot_completed") != "1":
         raise ValueError("その端末は、まだ起動が終わっていません。ホーム画面が出てから、もう一度実行してください。")
     level = read_property(adb_path, serial, "ro.build.version.sdk")
+    api = int(level) if level.isdigit() else None
+    if plan is not None and (api is None or api < LOCALE_API):
+        raise ValueError("アプリ別の言語はAndroid 13（APIレベル33）以降の機能です。この端末のAPIレベルは"
+                         + (f"{api}です。" if api is not None else "読めませんでした。") + "言語を変えずに撮るときは --language と --recreate を外してください。")
     notes = []
     if app is not None:
         if not app_running(adb_path, serial, app):
@@ -308,12 +527,26 @@ def shot(serial, out, app, workspace, root, allow_physical=False):
                              "自分で起動し、撮る画面まで進めてから実行してください。")
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
-    file = grab(adb_path, serial, folder)
+    if plan is None:
+        file, state, original, applied = grab(adb_path, serial, folder), None, None, None
+    else:
+        original = read_app_locales(adb_path, serial, app)
+        file, applied, state = take_language(adb_path, serial, folder, plan, original)
+    file["content_check"] = check_content(file["path"])
     size = play_sizes.describe_play_size(file["width"], file["height"], file["color_type"], file["alpha"], file["bytes"])
-    notes.append("端末の設定や表示は変えていません。ステータスバー（時刻・電波・電池）や通知は、写ったままです。")
+    if plan is None:
+        notes.append("端末の設定や表示は変えていません。ステータスバー（時刻・電波・電池）や通知は、写ったままです。")
+    else:
+        notes.extend(language_notes(plan, original, state))
     notes.extend(size["form"]["problems"])
+    notes.extend(content_notes(file, plan))
     if device["kind"] == "physical":
         notes.append("実機の画面を撮りました。通知やアカウント名など、個人情報が写っていないか、画像を開いて確かめてください。")
     notes.append("撮った画像は素材パックには入れていません。確認してから自分でパックへ入れてください。")
-    return {"device": {**device, "api_level": int(level) if level.isdigit() else None}, "app": app, "file": file,
-            "size": size, "adb": info, "notes": notes}
+    result = {"device": {**device, "api_level": api}, "app": app, "file": file, "size": size, "adb": info, "notes": notes}
+    if plan is not None:
+        result["language"] = {"requested": plan["language"], "applied": applied, "original": original,
+                              "wait_seconds": plan["wait"], "restored": state["restored"]}
+        if state.get("restore_command"):
+            result["language"]["restore_command"] = state["restore_command"]
+    return result
