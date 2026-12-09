@@ -26,6 +26,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
                     unresolved as unanswered)
 import app_preview
 import creative_assets
+import android_capture
 import device_capture
 import policy_pages
 import store_lookup
@@ -2036,11 +2037,14 @@ def parse():
     previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
     creative.add_argument("pack", help="素材パックのフォルダ")
-    device = commands.add_parser("device-capture", help="起動中のiOSシミュレータの画面を、指定したフォルダへ撮る（シミュレータとアプリは起動しない。何も保存・送信しない）")
+    device = commands.add_parser("device-capture", help="起動中のiOSシミュレータ、またはadbにつながったAndroid端末の画面を、指定したフォルダへ撮る（シミュレータ・エミュレータ・アプリは起動しない。何も保存・送信しない）")
     device_actions = device.add_subparsers(dest="device_action", required=True)
-    device_actions.add_parser("list", help="起動中のシミュレータを一覧する（読み取りだけ）")
-    device_shot = device_actions.add_parser("shot", help="起動中のシミュレータの画面を、PNG1枚として撮る")
-    device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（UUID）")
+    device_list = device_actions.add_parser("list", help="起動中のシミュレータ（--platform android ではadbにつながった端末）を一覧する（読み取りだけ）")
+    device_list.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android はadbサーバーが動いているときだけ（adbサーバーは起動しない）")
+    device_shot = device_actions.add_parser("shot", help="起動中のシミュレータ（--platform android ではAndroid端末）の画面を、PNG1枚として撮る")
+    device_shot.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android は画面を1枚撮るだけで、端末の言語・ステータスバーは変えない")
+    device_shot.add_argument("--allow-physical", action="store_true", help="--platform android のとき、実機（エミュレータではない端末）を撮ってよいと明示する。画面に通知や個人情報が写ることがある")
+    device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（iOSはUUID、Androidはシリアル）")
     device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
     device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（起動はしない）")
     device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
@@ -2253,8 +2257,14 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "creative-check":
         return {"creative_check": creative_assets.check(args.pack)}
     if command == "device-capture":
+        android = getattr(args, "platform", "ios") == "android"
         if args.device_action == "list":
-            return {"device_capture": device_capture.list_devices()}
+            return {"device_capture": android_capture.list_devices() if android else device_capture.list_devices()}
+        if android:
+            android_capture.refuse_ios_options(args.clean_status_bar, args.language, args.relaunch, args.locale, args.wait)
+            return {"device_capture": android_capture.shot(args.device, args.out, args.app, folder, ROOT, allow_physical=args.allow_physical)}
+        if getattr(args, "allow_physical", False):
+            raise ValueError("--allow-physical は、--platform android のときだけ指定できます。")
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait)}
     if command == "pages-check":
         if not args.repo and not args.url:
