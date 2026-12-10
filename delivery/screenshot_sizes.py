@@ -15,11 +15,13 @@ STALE_DAYS = 180
 # The kind of device each Apple listing folder is for. A folder holds one kind; which size of that kind is not fixed.
 SLOT_KIND = {"iphone": "iphone", "iphone-medium": "iphone", "ipad": "ipad", "mac": "mac"}
 UNREADABLE = "Appleの画像サイズの資料を読み込めません。寸法は未確認です。公式ページで確認してください。"
-# The device sizes Apple's page names as required: at least one Dynamic Island (medium) screenshot for an iPhone app,
-# and at least one 13-inch screenshot for an app that runs on iPad.
-REQUIRED = {"iphone": "APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM", "ipad": "APPLE-SHOT-IPAD-13"}
-DEVICE_LABEL = {"iphone": "iPhone", "ipad": "iPad"}
-# The supported_devices answer (intake) and the kinds of device it covers.
+# The kinds of device each App Store Connect platform takes screenshots for, in the order they are reported. Which
+# device size of a kind is required is in the data (required: true), tied to Apple's page, not here.
+PLATFORM_KINDS = {"ios": ("iphone", "ipad"), "macos": ("mac",), "tvos": ("tv",), "visionos": ("vision",),
+                  "watchos": ("watch",)}
+DEVICE_LABEL = {"iphone": "iPhone", "ipad": "iPad", "mac": "Mac", "tv": "Apple TV", "vision": "Apple Vision Pro",
+                "watch": "Apple Watch"}
+# The supported_devices answer (intake) and the kinds of device it covers. Only iOS has more than one kind to choose.
 ANSWER_KINDS = {"phone": {"iphone"}, "tablet": {"ipad"}, "both": {"iphone", "ipad"}}
 NEAREST = 2
 
@@ -47,7 +49,8 @@ def size_classes(today=None, path=DATA):
             continue
         classes.append({"id": entry["id"], "kind": entry["kind"], "title": entry.get("title", entry["id"]),
                         "sizes": sizes, "source_url": entry.get("source_url", ""), "verified_on": entry["verified_on"],
-                        "stale": (today - seen).days > STALE_DAYS})
+                        "stale": (today - seen).days > STALE_DAYS, "required": entry.get("required") is True,
+                        "same_size": entry.get("same_size_across_locales") is True})
     return classes, None if classes else UNREADABLE
 
 
@@ -126,39 +129,48 @@ def nearest(width, height, kind=None, classes=None, limit=NEAREST):
     return [(w, h, title) for _, _, w, h, title in candidates[:limit]]
 
 
-def required_gaps(images, classes=None, default_locale=None, supported_devices=None, problem=None):
-    """Whether each language has the screenshot sizes Apple's page names as required, judged from the pixel size of
-    each image, never from its folder. `images` are the ones assets.inspect_images accepted; `supported_devices` is the
-    intake answer (phone, tablet, both, or anything else for not answered).
+def required_gaps(images, classes=None, default_locale=None, supported_devices=None, problem=None, platform="ios"):
+    """Whether each language has the screenshot sizes Apple's page names as required for this platform, judged from the
+    pixel size of each image, never from its folder. `images` are the ones assets.inspect_images accepted; `platform` is
+    a key of PLATFORM_KINDS; `supported_devices` is the intake answer, read only for iOS (phone, tablet, both, or
+    anything else for not answered): a Mac, Apple TV, Apple Vision Pro or Apple Watch app has one kind of device. The
+    required device size of a kind is the one the data marks required, and an image counts only when a device size of
+    this platform's kinds lists its pixel size.
 
-    state is "blocked" when a required size is missing, "unverified" when nothing could be judged (unreadable or stale
-    data, or no answer and no iPhone or iPad image), otherwise "pass". A mismatch between the answer and the images is a
-    warning, never a block. This only reads."""
+    state is "blocked" when a required size is missing, or when the page asks for one size across languages and the
+    languages differ; "unverified" when something could not be judged (unreadable or stale data, no required size in
+    the data, or no iOS answer and no iPhone or iPad image); otherwise "pass". A mismatch between the answer and the
+    images is a warning, never a block. This only reads."""
+    kinds = PLATFORM_KINDS.get(platform)
+    if kinds is None:
+        raise ValueError(f"{platform} の掲載画像の必須サイズは判定できません。")
     if classes is None:
         classes, problem = size_classes()
     result = {"state": "pass", "gaps": [], "warnings": [], "unverified": []}
     if problem or not classes:
         result.update(state="unverified", unverified=[problem or UNREADABLE])
         return result
-    by_id = {item["id"]: item for item in classes}
-    answered = ANSWER_KINDS.get(supported_devices)
-    found = {"iphone": {}, "ipad": {}}  # kind -> locale -> ids of the device sizes the images can be treated as
+    found = {kind: {} for kind in kinds}  # kind -> locale -> ids of the device sizes the images can be treated as
+    shapes = {kind: {} for kind in kinds}  # kind -> locale -> pixel sizes of those images
     for image in images:
         for item in classify(image["width"], image["height"], None, classes):
             if item["kind"] in found:
                 found[item["kind"]].setdefault(image["locale"], set()).add(item["id"])
-    if answered is None and not found["iphone"] and not found["ipad"]:
+                shapes[item["kind"]].setdefault(image["locale"], set()).add((image["width"], image["height"]))
+    labels = "・".join(DEVICE_LABEL[kind] for kind in kinds)
+    answered = set(kinds) if len(kinds) == 1 else ANSWER_KINDS.get(supported_devices)
+    if answered is None and not any(found.values()):
         result.update(state="unverified", unverified=[
-            "対象端末（iPhone・iPad）が未回答で、iPhone・iPadの画像もないため、必須サイズは判定していません。"])
+            f"対象端末（{labels}）が未回答で、{labels}の画像もないため、必須サイズは判定していません。"])
         return result
-    for kind, other in (("iphone", "ipad"), ("ipad", "iphone")):
+    for kind in kinds:
         if answered is not None and kind not in answered and found[kind]:
             result["warnings"].append(
-                f"対象端末の回答は{'・'.join(DEVICE_LABEL[k] for k in ('iphone', 'ipad') if k in answered)}ですが、"
+                f"対象端末の回答は{'・'.join(DEVICE_LABEL[k] for k in kinds if k in answered)}ですが、"
                 f"{DEVICE_LABEL[kind]}の画像があります。回答か素材のどちらかを見直してください。")
         if not (answered and kind in answered) and not found[kind]:
             continue
-        required = by_id.get(REQUIRED[kind])
+        required = next((item for item in classes if item["kind"] == kind and item.get("required")), None)
         if required is None or required["stale"]:
             when = f"（{required['verified_on']} 確認。古いため公式ページで再確認してください）" if required else ""
             result["unverified"].append(f"{DEVICE_LABEL[kind]}の必須サイズの資料が未確認です{when}。判定していません。")
@@ -166,9 +178,15 @@ def required_gaps(images, classes=None, default_locale=None, supported_devices=N
         locales = ([default_locale] if default_locale else []) + sorted(set(found[kind]) - {default_locale})
         width, height = required["sizes"][0]
         for locale in locales:
-            if REQUIRED[kind] not in found[kind].get(locale, set()):
+            if required["id"] not in found[kind].get(locale, set()):
                 result["gaps"].append(
                     f"{locale}：{DEVICE_LABEL[kind]}の必須サイズ「{required['title']}」の画像が1枚もありません"
                     f"（例 {width}×{height}）。")
+        used = sorted({size for sizes in shapes[kind].values() for size in sizes})
+        if required.get("same_size") and len(shapes[kind]) > 1 and len(used) > 1:
+            result["gaps"].append(
+                f"{DEVICE_LABEL[kind]}の画像の寸法が言語によって違います（"
+                + "、".join(f"{w}×{h}" for w, h in used)
+                + "）。Appleの公式ページは、すべての言語で同じ寸法を使うよう求めています。")
     result["state"] = "blocked" if result["gaps"] else "unverified" if result["unverified"] else "pass"
     return result

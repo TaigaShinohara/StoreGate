@@ -50,7 +50,7 @@ import update as updating
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
-from screenshot_sizes import report as size_report, required_gaps
+from screenshot_sizes import PLATFORM_KINDS as APPLE_SCREENSHOT_PLATFORMS, report as size_report, required_gaps
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
 from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
                       decorate_steps, environment_steps, test_steps, workflows)
@@ -817,17 +817,19 @@ def update_basis(release, source, artifact):
 def apple_size_classes(platform, images):
     """A report beside the screenshots check: which Apple device size each accepted image can be treated as. It never
     changes the check's state or message."""
-    rows = size_report(images) if platform in ("ios", "macos") else []
+    rows = size_report(images) if platform in APPLE_SCREENSHOT_PLATFORMS else []
     return {"size_classes": rows} if rows else {}
 
 
 def required_sizes(target, release, images):
-    """The sizes Apple's page names as required, judged from each image's pixel size (screenshot_sizes.required_gaps).
-    Empty for a platform other than iOS and while no image was accepted: an unregistered pack stays not started."""
-    if target["platform"] != "ios" or not images:
+    """The sizes Apple's page names as required for the target's platform (iPhone and iPad for iOS, Mac for macOS),
+    judged from each image's pixel size (screenshot_sizes.required_gaps). Empty for a platform Apple's page does not
+    cover and while no image was accepted: an unregistered pack stays not started."""
+    if target["platform"] not in APPLE_SCREENSHOT_PLATFORMS or not images:
         return {}
     devices = prefill(release, target)[0].get("supported_devices")
-    return required_gaps(images, default_locale=target["locales"][0], supported_devices=devices)
+    return required_gaps(images, default_locale=target["locales"][0], supported_devices=devices,
+                         platform=target["platform"])
 
 
 def import_capture(db, args):
