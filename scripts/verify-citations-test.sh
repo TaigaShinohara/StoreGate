@@ -61,6 +61,34 @@ PY
 )"
 [ "$out" = "echo-matches real-differs" ] && ok "an error page that echoes the requested path matches its control, a real page does not" || bad "an error page that echoes the requested path matches its control, a real page does not ($out)"
 
+# 3e. a timeout or a 5xx is retried with a backoff, a 4xx or a 200 is not (no network)
+out="$(python3 - "$VERIFY" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("verify_citations", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+def run(answers):
+    calls, sleeps = [], []
+    queue = list(answers)
+    module.fetch_once = lambda url: (calls.append(url), (queue.pop(0), b"x"))[1]
+    module.time.sleep = sleeps.append
+    code, _ = module.fetch("https://example.org/page")
+    return code, len(calls), sleeps
+
+results = [
+    run([0, 500, 200]) == (200, 3, [5, 10]),   # recovers on the third try
+    run([503, 503, 503]) == (503, 3, [5, 10]),  # keeps failing: the last answer stands
+    run([0, 0, 0]) == (0, 3, [5, 10]),          # a timeout that never ends is still reported
+    run([404]) == (404, 1, []),                 # a 4xx is a real answer
+    run([403]) == (403, 1, []),                 # bot-blocked is not retried
+    run([200]) == (200, 1, []),                 # a first-try answer costs nothing extra
+]
+print("retry-ok" if all(results) else "retry-wrong %s" % results)
+PY
+)"
+[ "$out" = "retry-ok" ] && ok "a timeout or a 5xx is retried twice with a backoff, a 4xx or a 200 is not" || bad "a timeout or a 5xx is retried twice with a backoff, a 4xx or a 200 is not ($out)"
+
 if ! net_up; then
   echo "SKIP  network tests (offline)"
 else
