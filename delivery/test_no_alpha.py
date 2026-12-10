@@ -20,7 +20,7 @@ import device_import
 import no_alpha
 from assets import inspect_png
 from storegate import database, execute
-from test_android_capture import ADB, APP, EMULATOR, ROOMY, FakeAdb, Folders, running_server
+from test_android_capture import ADB, APP, BASE, EMULATOR, ROOMY, TOOL, FakeAdb, Folders, running_server
 
 PNG = b"\x89PNG\r\n\x1a\n"
 ROOT = Path(__file__).resolve().parent.parent
@@ -425,6 +425,24 @@ class LanguagesShotTests(Folders):
         notes = " ".join(result["notes"])
         self.assertIn("「ja」" + str(self.out.resolve() / "ja" / "01-no-alpha.png"), notes)
         self.assertIn("「de」" + str(self.out.resolve() / "de" / "01-no-alpha.png"), notes)
+
+    def test_the_app_languages_are_read_and_each_language_still_gets_its_copy(self):
+        # Stage A5 reads the app's languages from its APK files before anything changes; stage A6 still writes its copies.
+        fake = FakeAdb(apks={BASE: "'--_--' 'ja'"}, picture_for=lambda tags: roomy(shade=200 if tags == ["ja"] else 100))
+        result = self.run_languages(fake, ["ja", "de"], drop_alpha=True, aapt2=TOOL)
+        calls = [args for args in fake.args() if args[3:5] in (["pm", "path"], ["cmd", "locale"])]
+        self.assertEqual(["-s", EMULATOR, "shell", "pm", "path", APP], calls[0])
+        for language in ("ja", "de"):
+            self.assertEqual(["01-no-alpha.png", "01.png"], listing(self.out / language))
+        self.assertEqual(["made", "made"], [file["no_alpha"]["state"] for file in result["files"]])
+        self.assertEqual([("ja", "listed"), ("de", "not_listed")],
+                         [(item["requested"], item["app_language"]) for item in result["languages"]["items"]])
+        self.assertEqual(["ja"], result["languages"]["app_languages"])
+        self.assertTrue(result["languages"]["restored"])
+        self.assertEqual([], listing(self.root / "tmp"))
+        notes = " ".join(result["notes"])
+        self.assertIn("「de」 は、アプリが持つ言語の一覧", notes)
+        self.assertIn("「ja」" + str(self.out.resolve() / "ja" / "01-no-alpha.png"), notes)
 
     def test_a_language_whose_picture_is_not_opaque_is_named_and_the_others_get_their_copy(self):
         fake = FakeAdb(picture_for=lambda tags: roomy(alpha_at=0) if tags == ["de"] else roomy(shade=180))
