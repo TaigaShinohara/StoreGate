@@ -5,10 +5,12 @@ device. Stage A2 (--language with --recreate) first sets the app's own language 
 language back. Stage A3 gives --language more than once: one picture per language, each in a folder of its own, and the
 language put back once at the end (see `take_languages`). Before a language is set, stage A5 reads the languages the app's
 resources have (see `read_app_languages`): the app's APK files are copied from the device into a private temporary folder on
-this Mac, read with the SDK's `aapt2 dump badging`, and removed again. Nothing here boots an emulator, starts or stops an app,
-installs, uninstalls, pushes, reboots or erases anything, and it never starts, stops or replaces the adb server: a server that
-is not running is reported and left alone, and so is one whose version differs from the SDK's adb (an adb client replaces such
-a server, which would take it from Android Studio and every other tool using it).
+this Mac, read with the SDK's `aapt2 dump badging`, and removed again. Stage A6 (--drop-alpha) writes, beside each picture, a
+copy without its alpha channel when every pixel is opaque (see `no_alpha`); the picture itself is never changed. Nothing here
+boots an emulator, starts or stops an app, installs, uninstalls, pushes, reboots or erases anything, and it never starts,
+stops or replaces the adb server: a server that is not running is reported and left alone, and so is one whose version
+differs from the SDK's adb (an adb client replaces such a server, which would take it from Android Studio and every other
+tool using it).
 
 Every call is the SDK's own `adb` at a path found in the SDK folders (never in PATH), with an argument list, a timeout, an
 environment built from scratch and no shell. A call runs only when it has exactly one of the shapes in `allowed_shape`, and a
@@ -35,6 +37,7 @@ from pathlib import Path
 from assets import inspect_png
 from device_capture import (FILE_LIMIT, LANGUAGE_LIST_LIMIT, LANGUAGES_MAX, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language,
                             check_content, check_language_folders, check_out, identical_languages, next_name)
+import no_alpha
 import play_sizes
 
 HOST, PORT = "127.0.0.1", 5037
@@ -796,6 +799,33 @@ def form_notes(files, sizes):
             for problem, languages in found.items()]
 
 
+def no_alpha_notes(files, asked):
+    """What the person has to know about the copies without the alpha channel (--drop-alpha), or how to ask for them when a
+    picture has an alpha channel and they were not asked for."""
+    many = len(files) > 1
+    if not asked:
+        if any(file["alpha"] for file in files):
+            return ["--drop-alpha を付けると、全画素が不透明な画像に限って、Google Playが受け付ける24ビットPNGの別ファイル（01-no-alpha.png の形の名前）を"
+                    "同じフォルダに作ります。元の画像は変えません。"]
+        return []
+    made = [file for file in files if file["no_alpha"]["state"] == "made"]
+    others = [file for file in files if file["no_alpha"]["state"] != "made"]
+    notes = []
+    if made:
+        paths = "、".join((f"「{file['language']}」{file['no_alpha']['path']}" if many else file["no_alpha"]["path"]) for file in made)
+        notes.append(f"アルファチャンネルを外した別ファイルを作りました: {paths}。全画素が不透明だったので、背景の色は足していません。"
+                     "作った後に読み戻して、寸法が同じこと・アルファなしの24ビットPNGであること・全画素の赤・緑・青が元の画像と同じことを確かめました。"
+                     "元の画像は、そのまま残してあります。Google Playには、この別ファイルを使えます。")
+    for file in others:
+        label = f"「{file['language']}」の画像: " if many else ""
+        if file["no_alpha"]["state"] == "not_needed":
+            notes.append(label + file["no_alpha"]["reason"])
+        else:
+            notes.append(f"{label}アルファチャンネルを外した別ファイルは作りませんでした。{file['no_alpha']['reason']}"
+                         "元の画像は、そのまま残してあります。")
+    return notes
+
+
 def content_notes(files, plan):
     """What the person has to know about pictures that look like a screen not drawn yet, or that could not be judged. Nothing
     is said about a picture that is `varied`: that check cannot tell a real screen from one that only looks like one."""
@@ -828,9 +858,11 @@ def content_notes(files, plan):
     return notes
 
 
-def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None):
+def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None, drop_alpha=False):
     """The whole command for one shot, or for one shot per language. Nothing is changed on the device unless a language was asked
-    for and every check before it passed, and nothing is written unless the checks pass."""
+    for and every check before it passed, and nothing is written unless the checks pass. With `drop_alpha`, a copy without the
+    alpha channel is written beside each picture once the device is done with (and its language put back): a file of its own,
+    and only when every pixel is opaque."""
     if not valid_serial(serial):
         raise ValueError("--device は、`device-capture list --platform android` に出た端末のシリアルを指定してください。")
     if app is not None and not valid_package(app):
@@ -877,6 +909,11 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
         state = take_languages(adb_path, serial, folder, plan, original, files)
     for file in files:
         file["content_check"] = check_content(file["path"])
+        if drop_alpha:
+            file["no_alpha"] = no_alpha.copy_without_alpha(file["path"], file["sha256"])
+            if file["no_alpha"]["state"] == "made":
+                copy = file["no_alpha"]
+                copy["form"] = play_sizes.describe_play_size(copy["width"], copy["height"], copy["color_type"], copy["alpha"], copy["bytes"])["form"]
     sizes = [play_sizes.describe_play_size(file["width"], file["height"], file["color_type"], file["alpha"], file["bytes"]) for file in files]
     size = sizes[0]
     if plan is None:
@@ -888,6 +925,7 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     if len({(file["width"], file["height"]) for file in files}) > 1:
         notes.append("画像の寸法が言語ごとに違います。撮影の途中で端末の向きや画面を変えていないか確認してください。寸法の判定は、最初の画像のものです。")
     notes.extend(form_notes(files, sizes))
+    notes.extend(no_alpha_notes(files, drop_alpha))
     notes.extend(content_notes(files, plan))
     if device["kind"] == "physical":
         notes.append("実機の画面を撮りました。通知やアカウント名など、個人情報が写っていないか、画像を開いて確かめてください。")
