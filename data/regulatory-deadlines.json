@@ -1029,7 +1029,7 @@
       "id": "EU-PRODUCT-LIABILITY-SOFTWARE-2026",
       "jurisdiction": "European Union (EU)",
       "law": "Product Liability Directive (EU) 2024/2853, Articles 21 and 22",
-      "requirement": "From 9 December 2026 national strict-liability law treats standalone software and app updates as a product. Anything placed on the market or put into service on or after that date falls under the new regime.",
+      "requirement": "From 9 December 2026 national strict-liability law treats standalone software and app updates as a product. Anything placed on the market or put into service after that date falls under the new regime (Article 2(1)).",
       "effective_date": "2026-12-09",
       "grace_period": "none",
       "mandatory_date": "2026-12-09",
@@ -1037,7 +1037,9 @@
       "affected_repository_sections": "docs/EU-REGULATORY-2026.md section 5, references/rules/safety.md",
       "priority": "medium",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202402853",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-10",
+      "absorbed_into": "docs/EU-REGULATORY-2026.md section 5",
+      "source_note": "Directive text as published in the Official Journal. On 2026-12-10 Article 2(1) (products placed on the market or put into service after 9 December 2026) and Article 4(1) (software is a product) were read in the original, and the page named no amending act or corrigendum up to Article 18. Articles 21 and 22 were not re-read in the original."
     },
     {
       "id": "EU-DATA-ACT-SWITCHING-2027",

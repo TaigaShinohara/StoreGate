@@ -13,6 +13,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- The Product Liability Directive deadline, passed on 9 December 2026, now names the doc section that carries the rule (`absorbed_into`, `docs/EU-REGULATORY-2026.md` section 5). Its text now says "after 9 December 2026", as Article 2(1) does, not "on or after", and `verified_on` and `source_note` record what was read in the Directive on 10 December 2026.
 - A whole-line `//` comment no longer triggers a finding. Empty usage descriptions, `@AppStorage` without a privacy manifest, and a Flutter camera without a purpose string are now reported.
 - Android plugin aliases and `libs.versions...get().toInt()` are read from `gradle/libs.versions.toml`.
 - `device-capture` was run on a real iOS 27.2 simulator (Xcode 27.2) and three mistakes were fixed. A clean simulator's `status_bar list` is two header lines, which was read as someone's overrides, so `--clean-status-bar` always refused. A language written `pt-BR` was refused for an app whose folder is `pt_BR.lproj`, and `en-GB` was matched to `en` instead of `en_GB`; `-` and `_` now count as the same. The default `--wait` is 8 seconds, not 3, because a restart gave a blank picture at 4. `docs/DEVICE-CAPTURE.md` records what was and was not confirmed.
