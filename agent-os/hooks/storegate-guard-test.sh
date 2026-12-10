@@ -8,6 +8,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 GUARD="$HERE/storegate-guard.sh"
 [ -x "$GUARD" ] || GUARD="bash $HERE/storegate-guard.sh"
 PASS=0; FAIL=0
+# Hermetic. The guard reads a StoreGate workspace and a waiver ledger when the environment names them.
+GUARD_TEST_WORKSPACE="$(mktemp -d)"; export STOREGATE_WORKSPACE_DIR="$GUARD_TEST_WORKSPACE"
+unset STOREGATE_WAIVERS STOREGATE_WAIVER_APP
 ok()   { PASS=$((PASS+1)); printf 'PASS  %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
 # A privacy manifest is a plist. The validator rejects anything it cannot parse, so fixtures carry a real one.
@@ -3521,6 +3524,134 @@ OUT="$(bash "$GUARD" "$D" 2>&1 | sed '/^Scan time\./d')"; RC=$?
 [ "$RC" -eq 0 ] && [ "$BASE" = "$OUT" ] && ok "R04 an agent worktree copy is neither an app root nor scanned source" || bad "R04 an agent worktree copy is neither an app root nor scanned source (rc=$RC)"
 rm -rf "$D"
 
+# ----- R05. false positives seen on a Flutter app with vendored plugins under patches/ -----
+PLIST_API_EMPTY='<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>'
+mk_flutter_vendored() {  # a Flutter app for iOS and Android, clean on its own, with a plugin folder per platform
+  local d; d="$(mk_flutter_both_platforms)"
+  mkdir -p "$d/patches/plug/ios/Classes" "$d/patches/plug/macos/Classes" "$d/patches/plug/android/src/main/java/p"
+  printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$d/ios/Runner/Info.plist"
+  printf '%s' "$PLIST_EMPTY" > "$d/ios/Runner/PrivacyInfo.xcprivacy"
+  echo "$d"
+}
+has_finding() { printf '%s\n' "$1" | grep -qE "^[[:space:]]+\[[A-Z]+\][[:space:]]+$2([[:space:]]|$)"; }
+
+# AD_ID is a whole token. THREAD_IDENTIFIER in an Android file, and AD_ID in an iOS plugin, never read as the ad ID
+D="$(mk_flutter_vendored)"
+printf 'class P { String key = "THREAD_IDENTIFIER"; }\n' > "$D/patches/plug/android/src/main/java/p/P.java"
+printf '#define THREAD_IDENTIFIER @"threadIdentifier"\nNSString *k = AD_ID;\n' > "$D/patches/plug/ios/Classes/Plugin.m"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-ADVERTISING-ID && bad "R05 THREAD_IDENTIFIER and an iOS AD_ID never raise ANDROID-ADVERTISING-ID" || ok "R05 THREAD_IDENTIFIER and an iOS AD_ID never raise ANDROID-ADVERTISING-ID"
+printf 'class P { String key = AD_ID; }\n' > "$D/patches/plug/android/src/main/java/p/P.java"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-ADVERTISING-ID && echo "$OUT" | grep -q 'file. patches/plug/android/src/main/java/p/P.java:1' && ok "R05 AD_ID as a token in Android code still raises ANDROID-ADVERTISING-ID" || bad "R05 AD_ID as a token in Android code still raises ANDROID-ADVERTISING-ID"
+rm -rf "$D"
+
+# An Android rule reads Android and shared files only, an Apple rule Apple and shared files only
+D="$(mk_flutter_vendored)"
+printf 'func ask() { center.requestPermissions(options) }\n' > "$D/patches/plug/macos/Classes/Plugin.swift"
+printf 'class R { String doc = "CLLocationManager"; void b() { Button b = null; } }\n' > "$D/patches/plug/android/src/main/java/p/R.java"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-RUNTIME-PERMISSIONS && bad "R05 a macOS plugin's Swift never raises an Android rule" || ok "R05 a macOS plugin's Swift never raises an Android rule"
+echo "$OUT" | grep -q 'Location used without' && bad "R05 an Android plugin's Java never raises an Apple rule" || ok "R05 an Android plugin's Java never raises an Apple rule"
+has_finding "$OUT" APPLE-ACCESSIBILITY-HAPTICS && bad "R05 the guard reports no haptics finding on Android Java" || ok "R05 the guard reports no haptics finding on Android Java"
+printf 'class Q { void a() { requestPermissions(new String[]{"x"}, 1); } }\n' > "$D/patches/plug/android/src/main/java/p/Q.java"
+printf 'let m = CLLocationManager()\n' > "$D/patches/plug/ios/Classes/Loc.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-RUNTIME-PERMISSIONS && echo "$OUT" | grep -q 'file. patches/plug/android/src/main/java/p/Q.java:1' && ok "R05 Android code still raises the Android rule" || bad "R05 Android code still raises the Android rule"
+echo "$OUT" | grep -q 'Location used without' && echo "$OUT" | grep -q 'file. patches/plug/ios/Classes/Loc.swift:1' && ok "R05 iOS plugin code still raises the Apple rule" || bad "R05 iOS plugin code still raises the Apple rule"
+rm -rf "$D"
+
+# Haptics are advisory in the HIG, so a SwiftUI Button with no feedback generator is not a guard finding
+D="$(mk_ios_clean)"; printf 'import SwiftUI\nstruct V: View { var body: some View { Button("Go") {} } }\n' > "$D/App/V.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" APPLE-ACCESSIBILITY-HAPTICS && bad "R05 a Button without haptics is not a guard finding" || ok "R05 a Button without haptics is not a guard finding"
+rm -rf "$D"
+
+# Play Age Signals alone is the permitted use. Beside an ad or analytics SDK it is a review item, never a block
+D="$(mk_flutter_vendored)"
+printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk 36 } }\ndependencies { implementation("com.google.android.play:age-signals:0.0.6") }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" GOOGLE-PLAY-AGE-SIGNALS-MISUSE && bad "R05 the age signals dependency alone is not reported" || ok "R05 the age signals dependency alone is not reported"
+printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk 36 } }\ndependencies {\n  implementation("com.google.android.play:age-signals:0.0.6")\n  implementation("com.google.android.gms:play-services-ads:23.0.0")\n}\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -qE '^[[:space:]]+\[HIGH\][[:space:]]+GOOGLE-PLAY-AGE-SIGNALS-MISUSE' && echo "$OUT" | grep -q 'file. android/app/build.gradle:4' && ok "R05 age signals beside an ad SDK is a high review item" || bad "R05 age signals beside an ad SDK is a high review item"
+rm -rf "$D"
+
+# Plugin code inside an #if the package's own defines rule out is not compiled, so it is not an API use
+mk_permission_plugin() {  # $1 the define line for Package.swift
+  local d; d="$(mk_flutter_vendored)"; local pkg="$d/patches/permission_handler_apple/ios/permission_handler_apple"
+  mkdir -p "$pkg/Sources/permission_handler_apple/strategies"
+  printf '// swift-tools-version:5.9\nimport PackageDescription\nlet permissionDefines: [CSetting] = [\n  %s\n]\nlet package = Package(name: "permission_handler_apple", targets: [.target(name: "permission_handler_apple", cSettings: permissionDefines)])\n' "$1" > "$pkg/Package.swift"
+  printf '#import "LocationPermissionStrategy.h"\n\n#if PERMISSION_LOCATION\n@implementation LocationPermissionStrategy { CLLocationManager *_m; }\n@end\n#else\n@implementation LocationPermissionStrategy\n@end\n#endif\n' > "$pkg/Sources/permission_handler_apple/strategies/LocationPermissionStrategy.m"
+  echo "$d"
+}
+REL=patches/permission_handler_apple/ios/permission_handler_apple/Sources/permission_handler_apple/strategies/LocationPermissionStrategy.m
+D="$(mk_permission_plugin '.define("PERMISSION_LOCATION", to: "0"),')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'Location used without' && bad "R05 location code compiled out by the package's define is not reported" || ok "R05 location code compiled out by the package's define is not reported"
+rm -rf "$D"
+D="$(mk_permission_plugin '.define("PERMISSION_LOCATION", to: "1"),')"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+echo "$OUT" | grep -q 'Location used without' && echo "$OUT" | grep -q "file. $REL:4\$" && [ "$RC" -eq 2 ] && ok "R05 location code the package compiles is reported at its own path and line" || bad "R05 location code the package compiles is reported at its own path and line (rc=$RC)"
+rm -rf "$D"
+D="$(mk_permission_plugin '.define("PERMISSION_CAMERA", to: "1"),')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'Location used without' && ok "R05 a condition on a macro the package never sets stays live" || bad "R05 a condition on a macro the package never sets stays live"
+rm -rf "$D"
+D="$(mk_permission_plugin '.define("PERMISSION_LOCATION", to: ProcessInfo.processInfo.environment["PERMISSION_LOCATION"] ?? "0"),')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'Location used without' && ok "R05 a define set from the build environment stays live" || bad "R05 a define set from the build environment stays live"
+rm -rf "$D"
+D="$(mk_permission_plugin '.define("PERMISSION_CAMERA", to: "1"),')"
+printf "platform :ios, '13.0'\npost_install do |installer|\n  installer.pods_project.targets.each do |t|\n    t.build_configurations.each do |c|\n      c.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['\$(inherited)', 'PERMISSION_LOCATION=0']\n    end\n  end\nend\n" > "$D/ios/Podfile"
+rm -f "$D/patches/permission_handler_apple/ios/permission_handler_apple/Package.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'Location used without' && bad "R05 a Podfile define rules out plugin code outside the Podfile folder" || ok "R05 a Podfile define rules out plugin code outside the Podfile folder"
+rm -rf "$D"
+
+# An empty NSPrivacyAccessedAPITypes stays critical, unless a StoreGate profile registers its removal at packaging
+D="$(mk_ios_clean)"; printf '%s' "$PLIST_API_EMPTY" > "$D/App/PrivacyInfo.xcprivacy"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+echo "$OUT" | grep -qE '^[[:space:]]+\[CRITICAL\][[:space:]]+APPLE-MANIFEST-API-TYPES-EMPTY' && [ "$RC" -eq 2 ] && ok "R05 an empty API types array with no ledger entry blocks" || bad "R05 an empty API types array with no ledger entry blocks (rc=$RC)"
+LEDGER_WS="$(mktemp -d)"
+python3 - "$LEDGER_WS/delivery.sqlite3" "$D" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("create table profiles (id text primary key, data text not null)")
+profile = {"repo": sys.argv[2], "targets": {"ios": {"privacy_manifest_sources": {"App/PrivacyInfo.xcprivacy": "App.bundle/PrivacyInfo.xcprivacy"}}}}
+db.execute("insert into profiles values (?, ?)", ("fixture", json.dumps(profile)))
+db.commit()
+PY
+OUT="$(STOREGATE_WORKSPACE_DIR="$LEDGER_WS" bash "$GUARD" "$D" 2>&1)"; RC=$?
+echo "$OUT" | grep -qE '^[[:space:]]+\[HIGH\][[:space:]]+APPLE-MANIFEST-API-TYPES-EMPTY .*PrivacyInfo.xcprivacy: NSPrivacyAccessedAPITypes is an empty array\..*profile fixture declares this key removed at packaging \(App.bundle/PrivacyInfo.xcprivacy\)' && [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^REVIEW\.' && ok "R05 a registered removal at packaging keeps the finding as a high review item" || bad "R05 a registered removal at packaging keeps the finding as a high review item (rc=$RC)"
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array/><key>NSPrivacyTracking</key><true/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
+OUT="$(STOREGATE_WORKSPACE_DIR="$LEDGER_WS" bash "$GUARD" "$D" 2>&1)"; RC=$?
+echo "$OUT" | grep -qE '^[[:space:]]+\[CRITICAL\][[:space:]]+APPLE-MANIFEST-API-TYPES-EMPTY' && [ "$RC" -eq 2 ] && ok "R05 a registered manifest with another problem left after the removal stays critical" || bad "R05 a registered manifest with another problem left after the removal stays critical (rc=$RC)"
+rm -rf "$D" "$LEDGER_WS"
+
+# A Fleet Sweep waiver holds one finding until its date, and Fleet Sweep's parser still trusts the report
+D="$(mk_ios_clean)"; printf '%s' "$PLIST_API_EMPTY" > "$D/App/PrivacyInfo.xcprivacy"
+WAIVER_DIR="$(mktemp -d)"
+waiver_ledger() {  # $1 expires, $2 finding id, $3 app
+  printf '{"waivers": [{"app": "%s", "finding_id": "%s", "severity": "critical", "reason": "Removed at packaging.", "evidence": "signed IPA checked", "reviewed_by": "Release owner", "expires": "%s"}]}\n' "$3" "$2" "$1" > "$WAIVER_DIR/w.json"
+}
+run_waived() { FLEET_SWEEP_TESTING=1 FLEET_SWEEP_TEST_TODAY=2026-12-10 STOREGATE_WAIVERS="$WAIVER_DIR/w.json" STOREGATE_WAIVER_APP=fixture bash "$GUARD" "$D" 2>&1; }
+waiver_ledger 2027-01-31 APPLE-MANIFEST-API-TYPES-EMPTY fixture
+OUT="$(run_waived)"; RC=$?
+! has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^  Waived. critical APPLE-MANIFEST-API-TYPES-EMPTY at app level, held until 2027-01-31, reviewed by Release owner$' && echo "$OUT" | grep -q '^Summary. critical=0 ' && [ "$RC" -eq 0 ] && ok "R05 a usable waiver holds that finding and is listed, not counted" || bad "R05 a usable waiver holds that finding and is listed, not counted (rc=$RC)"
+printf '%s\n' "$OUT" | python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fleet", sys.argv[1]); fleet = importlib.util.module_from_spec(spec); spec.loader.exec_module(fleet)
+findings, summaries, coverages = fleet.parse_report(sys.stdin.read())
+sys.exit(1 if fleet.integrity_problem(int(sys.argv[2]), findings, summaries, coverages) else 0)' "$HERE/../../scripts/fleet-sweep.py" "$RC" && ok "R05 a report with a held finding passes Fleet Sweep's integrity check" || bad "R05 a report with a held finding passes Fleet Sweep's integrity check"
+waiver_ledger 2026-12-01 APPLE-MANIFEST-API-TYPES-EMPTY fixture
+OUT="$(run_waived)"; RC=$?
+has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^Waiver not applied. APPLE-MANIFEST-API-TYPES-EMPTY. expired on 2026-12-01' && [ "$RC" -eq 2 ] && ok "R05 an expired waiver holds nothing and says why" || bad "R05 an expired waiver holds nothing and says why (rc=$RC)"
+waiver_ledger 2027-01-31 APPLE-MANIFEST-API-TYPES-EMPTY other-app
+OUT="$(run_waived)"; RC=$?
+has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && [ "$RC" -eq 2 ] && ok "R05 a waiver for another app holds nothing" || bad "R05 a waiver for another app holds nothing (rc=$RC)"
+waiver_ledger 2027-01-31 APPLE-5.1.1-NO-ACCOUNT-DELETION fixture
+OUT="$(run_waived)"; RC=$?
+has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^Waiver unused. critical APPLE-5.1.1-NO-ACCOUNT-DELETION at app level was not reported in this run' && [ "$RC" -eq 2 ] && ok "R05 a waiver that matches nothing is named for retirement" || bad "R05 a waiver that matches nothing is named for retirement (rc=$RC)"
+rm -rf "$D" "$WAIVER_DIR"
+
 echo ""
+rm -rf "$GUARD_TEST_WORKSPACE"
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

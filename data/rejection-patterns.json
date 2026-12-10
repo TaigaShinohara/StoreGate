@@ -1,6 +1,6 @@
 {
   "version": "2.4.0",
-  "updated": "2026-11-15",
+  "updated": "2026-12-10",
   "description": "Machine readable taxonomy of App Store and Google Play rejection patterns. Drives the pre submission guard. Each pattern carries a platform, the cited guideline or policy, a severity, an automatable detection signal, and the fix.",
   "sources": [
     "https://developer.apple.com/app-store/review/guidelines/",
@@ -89,7 +89,7 @@
       "guideline": "User Data",
       "title": "Google Play Advertising ID usage without disclosure or opt-out",
       "severity": "high",
-      "detection": "Using com.google.android.gms.permission.AD_ID permission or querying GAID but lacking opt-out support or user deletion pathways in code/privacy policy.",
+      "detection": "Using com.google.android.gms.permission.AD_ID permission or querying GAID but lacking opt-out support or user deletion pathways in code/privacy policy. AD_ID is matched as a whole token, so a longer identifier such as THREAD_IDENTIFIER never counts, and only Android files and shared source are read.",
       "signals": [
         "com.google.android.gms.permission.AD_ID",
         "AD_ID",
@@ -704,16 +704,19 @@
       "id": "APPLE-ACCESSIBILITY-HAPTICS",
       "platform": "apple",
       "guideline": "Design - Accessibility",
-      "title": "Haptics tactile feedback missing on interactions",
-      "severity": "medium",
-      "detection": "Interactive elements, buttons, or custom controls lacking feedback generators or CoreHaptics calls.",
+      "title": "Haptic feedback advisory, not an App Review requirement",
+      "severity": "low",
+      "detection": "Advisory only. scripts/accessibility-audit.py lists interactive controls in a file with no feedback generator or CoreHaptics call; the pre-submission guard does not report it. Apple's HIG asks apps to make haptics optional and not to overuse them, pairs haptics with audio cues for accessibility, and names no tap or button that needs one. The App Review Guidelines name no haptics requirement.",
       "signals": [
         "UIImpactFeedbackGenerator",
         "UINotificationFeedbackGenerator",
         "UISelectionFeedbackGenerator",
         "CHHapticEngine"
       ],
-      "fix": "Add haptic feedback to buttons, toggles, and swipe actions using UIImpactFeedbackGenerator or selection feedback."
+      "fix": "Optional. Where a haptic adds meaning (a confirmed action, a selection change), play it with UIImpactFeedbackGenerator, UISelectionFeedbackGenerator or CoreHaptics, keep it consistent with the system, and let people turn it off.",
+      "source_url": "https://developer.apple.com/design/human-interface-guidelines/playing-haptics",
+      "verified_on": "2026-12-10",
+      "source_note": "Apple's own design guidance, the primary source for this store's expectations only. Read on 2026-12-10 with https://developer.apple.com/design/human-interface-guidelines/accessibility and https://developer.apple.com/app-store/review/guidelines/. Severity lowered from medium to low and the guard check removed: nothing read makes haptics a requirement."
     },
     {
       "id": "APPLE-ACCESSIBILITY-KEYBOARD",
@@ -1198,15 +1201,18 @@
       "id": "GOOGLE-PLAY-AGE-SIGNALS-MISUSE",
       "platform": "google",
       "guideline": "User Data",
-      "title": "Misuse of Play Age Signals API",
-      "severity": "critical",
-      "detection": "Usage of the Play Age Signals API (com.google.android.play:age-signals) in conjunction with advertising, marketing, user profiling, or analytics libraries, which violates Google Play's strict Terms of Service.",
+      "title": "Play Age Signals API beside an advertising or analytics SDK",
+      "severity": "high",
+      "detection": "The Play Age Signals API (com.google.android.play:age-signals) in an app that also ships an advertising or analytics SDK. The terms allow the signals only to provide age-appropriate content and experiences and forbid advertising, marketing, user profiling and analytics. The dependency alone is the permitted use and is not reported. Both together are a review item, because a static scan cannot show whether the signals reach the SDK.",
       "signals": [
         "com.google.android.play:age-signals",
         "AgeSignalsManager",
         "AgeSignalsRequest"
       ],
-      "fix": "Ensure that information from the Play Age Signals API is solely used to provide age-appropriate content and experiences in compliance with laws. Do not use the API or its returned signals for advertising, marketing, user profiling, or analytics."
+      "fix": "Ensure that information from the Play Age Signals API is solely used to provide age-appropriate content and experiences in compliance with laws. Do not use the API or its returned signals for advertising, marketing, user profiling, or analytics.",
+      "source_url": "https://developer.android.com/google/play/age-signals/overview",
+      "verified_on": "2026-12-10",
+      "source_note": "Android Developers is Google's own documentation, the primary source for the terms of this Play API only. Its terms section, last modified October 2025, read on 2026-12-10, says a violation may end API access or lead to suspension or takedown. Severity lowered from critical to high and the condition narrowed to match this detection text; the dependency alone fired before."
     },
     {
       "id": "GOOGLE-PLAY-BILLING",

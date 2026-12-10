@@ -132,22 +132,6 @@ How to detect.
 grep -rnE 'permission.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)' --include='AndroidManifest.xml' .
 ```
 
-## GOOGLE-PLAY-AGE-SIGNALS-MISUSE
-
-- Title. Misuse of Play Age Signals API
-- Platform. google
-- Guideline or policy. User Data
-- Severity. critical
-- What triggers it. Usage of the Play Age Signals API (com.google.android.play:age-signals) in conjunction with advertising, marketing, user profiling, or analytics libraries, which violates Google Play's strict Terms of Service.
-- How to fix it. Ensure that information from the Play Age Signals API is solely used to provide age-appropriate content and experiences in compliance with laws. Do not use the API or its returned signals for advertising, marketing, user profiling, or analytics.
-- Detection signals. com.google.android.play:age-signals, AgeSignalsManager, AgeSignalsRequest
-
-How to detect.
-
-```bash
-grep -rn 'com.google.android.play:age-signals\|AgeSignalsManager\|AgeSignalsRequest' --include='*.gradle' --include='*.kts' --include='*.kt' --include='*.java' .   # if present, confirm age signals are never passed to ad, marketing, profiling, or analytics SDKs
-```
-
 ## GOOGLE-TARGET-API
 
 - Title. App does not target the current required API level
@@ -236,7 +220,7 @@ grep -rqi 'random chat\|anonymous chat\|chat with strangers\|Omegle' . && ! grep
 - Platform. google
 - Guideline or policy. User Data
 - Severity. high
-- What triggers it. Using com.google.android.gms.permission.AD_ID permission or querying GAID but lacking opt-out support or user deletion pathways in code/privacy policy.
+- What triggers it. Using com.google.android.gms.permission.AD_ID permission or querying GAID but lacking opt-out support or user deletion pathways in code/privacy policy. AD_ID is matched as a whole token, so a longer identifier such as THREAD_IDENTIFIER never counts, and only Android files and shared source are read.
 - How to fix it. Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy.
 - Detection signals. com.google.android.gms.permission.AD_ID, AD_ID, getAdvertisingIdInfo
 - Present means handled. opt-out, reset AD_ID, advertisingIdConsent, delete AD_ID
@@ -244,7 +228,7 @@ grep -rqi 'random chat\|anonymous chat\|chat with strangers\|Omegle' . && ! grep
 How to detect.
 
 ```bash
-grep -rn 'com.google.android.gms.permission.AD_ID\|AD_ID\|getAdvertisingIdInfo' --include='AndroidManifest.xml' --include='*.kt' --include='*.java' . && ! grep -rn 'opt-out\|reset AD_ID\|advertisingIdConsent\|delete AD_ID' .
+grep -rnE 'com\.google\.android\.gms\.permission\.AD_ID|(^|[^A-Za-z0-9_])AD_ID([^A-Za-z0-9_]|$)|getAdvertisingIdInfo' --include='AndroidManifest.xml' --include='*.kt' --include='*.java' . && ! grep -rn 'opt-out\|reset AD_ID\|advertisingIdConsent\|delete AD_ID' .
 ```
 
 ## ANDROID-DYNAMIC-CODE-LOADING
@@ -363,6 +347,23 @@ grep -rnE 'android\.permission\.READ_MEDIA_(IMAGES|VIDEO)' --include='AndroidMan
 - Severity. high
 - What triggers it. Manual check. The store listing, screenshots, and description must match the app's actual functionality.
 - How to fix it. Make the listing match the build exactly, with screenshots of real in app screens.
+
+## GOOGLE-PLAY-AGE-SIGNALS-MISUSE
+
+- Title. Play Age Signals API beside an advertising or analytics SDK
+- Platform. google
+- Guideline or policy. User Data
+- Severity. high
+- What triggers it. The Play Age Signals API (com.google.android.play:age-signals) in an app that also ships an advertising or analytics SDK. The terms allow the signals only to provide age-appropriate content and experiences and forbid advertising, marketing, user profiling and analytics. The dependency alone is the permitted use and is not reported. Both together are a review item, because a static scan cannot show whether the signals reach the SDK.
+- How to fix it. Ensure that information from the Play Age Signals API is solely used to provide age-appropriate content and experiences in compliance with laws. Do not use the API or its returned signals for advertising, marketing, user profiling, or analytics.
+- Detection signals. com.google.android.play:age-signals, AgeSignalsManager, AgeSignalsRequest
+- Source. https://developer.android.com/google/play/age-signals/overview, read 2026-12-10. Android Developers is Google's own documentation, the primary source for the terms of this Play API only. Its terms section, last modified October 2025, read on 2026-12-10, says a violation may end API access or lead to suspension or takedown. Severity lowered from critical to high and the condition narrowed to match this detection text; the dependency alone fired before.
+
+How to detect.
+
+```bash
+grep -rln 'com.google.android.play:age-signals\|AgeSignalsManager\|AgeSignalsRequest' --include='*.gradle' --include='*.kts' --include='*.kt' --include='*.java' . && grep -rlE 'firebase-analytics|com\.google\.android\.gms\.ads|play-services-ads|appsflyer|com\.adjust|com\.facebook|com\.amplitude|mixpanel' --include='*.gradle' --include='*.kts' --include='pubspec.yaml' --include='package.json' .   # both present: confirm age signals are never passed to the ad, marketing, profiling or analytics SDK
+```
 
 ## GOOGLE-PAYMENTS-DONATION-LINK
 
