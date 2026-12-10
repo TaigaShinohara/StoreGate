@@ -462,9 +462,14 @@ def validate_id_rules():
 SCREENSHOT_SIZES = os.environ.get("SCREENSHOT_SIZES_FILE", os.path.join(ROOT, "data", "store-screenshot-sizes.json"))
 
 
+SCREENSHOT_FLAGS = ("required", "same_size_across_locales")
+
+
 def validate_screenshot_sizes():
     """Each screenshot size entry names the operator's page. A verified one carries the day it was read and whole pixel
-    sizes; an unverified one states no size. No entry may name an API display type: that mapping was not read anywhere."""
+    sizes; an unverified one states no size and no requirement. No entry may name an API display type: that mapping was
+    not read anywhere. required and same_size_across_locales are true when present, and one kind of device has at most
+    one required device size, because the first is the one judged."""
     try:
         with open(SCREENSHOT_SIZES, encoding="utf-8") as f:
             entries = json.load(f)["screenshot_sizes"]
@@ -472,12 +477,21 @@ def validate_screenshot_sizes():
         errors.append(f"Failed to parse store-screenshot-sizes.json: {e}")
         return
     today = datetime.datetime.now(datetime.timezone.utc).date()
-    seen_ids = set()
+    seen_ids, required_kinds = set(), set()
     for d in entries:
         did = d.get("id", "?")
         if did in seen_ids:
             errors.append(f"screenshot size '{did}' is listed twice")
         seen_ids.add(did)
+        for flag in SCREENSHOT_FLAGS:
+            if flag in d and d[flag] is not True:
+                errors.append(f"screenshot size '{did}' has {flag} '{d[flag]}', must be true or left out")
+        if any(flag in d for flag in SCREENSHOT_FLAGS) and d.get("status") != "verified":
+            errors.append(f"screenshot size '{did}' is not verified but states a requirement")
+        if d.get("required") is True:
+            if d.get("kind") in required_kinds:
+                errors.append(f"screenshot size '{did}' is a second required size for kind '{d.get('kind')}'")
+            required_kinds.add(d.get("kind"))
         for key in ("id", "family", "kind", "status", "title", "source_url"):
             if not str(d.get(key) or "").strip():
                 errors.append(f"screenshot size '{did}' is missing {key}")

@@ -327,6 +327,32 @@ class TestScreenshotSizes(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("Re-read", out)
 
+    def test_a_required_size_per_kind_passes(self):
+        rc, out = run_sizes(size_entry(required=True), size_entry(id="TEST-OTHER", sizes=[[300, 400]]),
+                            size_entry(id="TEST-WATCH", kind="watch", sizes=[[50, 60]], required=True,
+                                       same_size_across_locales=True))
+        self.assertEqual(rc, 0, out)
+
+    def test_a_flag_is_true_or_left_out(self):
+        for flag in ("required", "same_size_across_locales"):
+            for value in (False, "yes", 1, None):
+                rc, out = run_sizes(size_entry(**{flag: value}))
+                self.assertEqual(rc, 1, (flag, value))
+                self.assertIn("must be true or left out", out, (flag, value))
+
+    def test_an_unverified_entry_states_no_requirement(self):
+        for flag in ("required", "same_size_across_locales"):
+            entry = size_entry(status="unverified", **{flag: True})
+            del entry["sizes"], entry["verified_on"]
+            rc, out = run_sizes(entry)
+            self.assertEqual(rc, 1, flag)
+            self.assertIn("not verified but states a requirement", out, flag)
+
+    def test_a_second_required_size_for_one_kind_fails(self):
+        rc, out = run_sizes(size_entry(required=True), size_entry(id="TEST-OTHER", sizes=[[300, 400]], required=True))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("second required size for kind 'iphone'", out)
+
 
 
 def run_creative(change):
