@@ -87,9 +87,9 @@ This report is continuously generated and updated by `scripts/monitor-privacy.py
 
 ### 13. [Privacy Manifest] Apple Mandatory Privacy Manifest Requirements for App Store Submissions
 - **Published Date**: Mon, 15 Jun 2026 10:00:00 PDT
-- **Official Resource**: [https://developer.apple.com/support/privacy-manifest-files](https://developer.apple.com/support/privacy-manifest-files)
+- **Official Resource**: [https://developer.apple.com/documentation/bundleresources/privacy-manifest-files](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
 - **Verification Status**: Priority 1 (Verified)
-- **Description**: Apple enforces mandatory Privacy Manifests (PrivacyInfo.xcprivacy) for all newly submitted apps and third-party SDK updates. The manifest must accurately declare data collection, tracking domains, and required reason API usage.
+- **Description**: Apps and third-party SDKs can bundle a privacy manifest (PrivacyInfo.xcprivacy) that records the types of data they collect and the required reasons APIs they use. A third-party SDK on Apple's list of SDKs that require a privacy manifest and signature must include one.
 
 ### 14. [Privacy Manifest] Apple Stricter Required Reason API Usage Guidelines
 - **Published Date**: Tue, 16 Jun 2026 11:00:00 PDT
@@ -105,9 +105,9 @@ This report is continuously generated and updated by `scripts/monitor-privacy.py
 
 ### 16. [Required Reason APIs] Apple Mandatory Privacy Manifest Requirements for App Store Submissions
 - **Published Date**: Mon, 15 Jun 2026 10:00:00 PDT
-- **Official Resource**: [https://developer.apple.com/support/privacy-manifest-files](https://developer.apple.com/support/privacy-manifest-files)
+- **Official Resource**: [https://developer.apple.com/documentation/bundleresources/privacy-manifest-files](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
 - **Verification Status**: Priority 1 (Verified)
-- **Description**: Apple enforces mandatory Privacy Manifests (PrivacyInfo.xcprivacy) for all newly submitted apps and third-party SDK updates. The manifest must accurately declare data collection, tracking domains, and required reason API usage.
+- **Description**: Apps and third-party SDKs can bundle a privacy manifest (PrivacyInfo.xcprivacy) that records the types of data they collect and the required reasons APIs they use. A third-party SDK on Apple's list of SDKs that require a privacy manifest and signature must include one.
 
 ### 17. [Required Reason APIs] Apple Stricter Required Reason API Usage Guidelines
 - **Published Date**: Tue, 16 Jun 2026 11:00:00 PDT

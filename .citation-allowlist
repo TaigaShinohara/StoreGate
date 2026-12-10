@@ -65,3 +65,14 @@ https://www.ftc.gov/news-events/news/press-releases/2026/03/ftc-seeks-public-com
 http://127.0.0.1:9/none.rss
 https://example.org/docs/NOPE.md
 https://staging.example.com/api
+
+# Test input recorded in docs/DEVICE-CAPTURE.md: the web link the capture tool was confirmed to refuse. Never cited as fact.
+https://example.com/a?token=SECRET#frag
+
+# Real FDA page that sends automated clients to an abuse-detection page with HTTP 404.
+# Read through a browser fetch on 2026-12-10: it exists and carries the sentence quoted in data/ruling-register.json.
+https://www.fda.gov/medical-devices/digital-health-center-excellence/device-software-functions-including-mobile-medical-applications
+
+# Jekyll `url` setting in docs/_config.yml, a site setting and not a citation. The account root has no user site,
+# so it answers 404 even while the project site under /StoreGate is published.
+https://taigashinohara.github.io
