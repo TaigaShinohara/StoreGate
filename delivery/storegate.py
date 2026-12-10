@@ -11,6 +11,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 import traceback
 import zipfile
 from contextlib import closing, contextmanager, nullcontext
@@ -25,6 +26,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
                     unresolved as unanswered)
 import app_preview
+import apple_results
 import creative_assets
 import android_capture
 import device_capture
@@ -53,7 +55,7 @@ from requirements import validate as validate_requirements
 from screenshot_sizes import PLATFORM_KINDS as APPLE_SCREENSHOT_PLATFORMS, report as size_report, required_gaps
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
 from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
-                      decorate_steps, environment_steps, test_steps, workflows)
+                      apple_build_step, decorate_steps, environment_steps, rejection_step, test_steps, workflows)
 
 ROOT = Path(__file__).resolve().parents[1]
 STORES = {"ios": ("App Store Connect", "https://appstoreconnect.apple.com/apps"),
@@ -649,6 +651,82 @@ def save_readback(db, target, release, kind, subject, result):
                    (release["id"], readback_scope(target), kind, subject, encoded(result), now()))
 
 
+APPLE_RESULTS = "apple_results"
+APPLE_WAIT_LIMIT = 3600
+APPLE_WAIT_INTERVAL = 60
+
+
+def apple_results_scope(target, release):
+    return fingerprint([readback_scope(target), release["id"], release["version"], release["build"]])
+
+
+def save_store_reading(db, target, release, phase, result):
+    """Keep one store reading: the version state as a readback, then Apple's processing and review results as evidence
+    of this release. An unconfirmed result is returned but not recorded, so the last confirmed one stays."""
+    results = result.pop("apple_results", None)
+    save_readback(db, target, release, phase + "_store", "", result)
+    if results and results.get("outcome") == "observed":
+        data = {key: value for key, value in results.items() if key not in ("summary", "state", "name")}
+        record(db, release, APPLE_RESULTS, apple_results_scope(target, release), results["state"],
+               {**data, "message": results["summary"], "phase": phase, "observed_at": now()})
+    return results
+
+
+def saved_apple_results(db, target, release):
+    if release["platform"] not in ("ios", "macos"):
+        return None
+    found = observe(db, release, APPLE_RESULTS, apple_results_scope(target, release), "")
+    return None if found["state"] in ("pending", "stale") else found
+
+
+def apple_results_phase(target, release, phase):
+    phase = phase or ("production" if release["track"] == "production" else "test")
+    if phase == "production" and release["track"] != "production" or phase == "test" and testing_scope(target, release) is None:
+        raise ValueError("案件のストア工程と照会種別が一致しません。")
+    return phase
+
+
+def read_apple_results(db, profile, release, phase=None, wait=0, *, sleep=None, clock=None):
+    """Read Apple's processing of the build and, for production, App Review, and keep the result as evidence.
+    Read-only. With `wait`, read again every minute while Apple is still processing, for at most that many seconds."""
+    target = profile["targets"][release["platform"]]
+    if release["platform"] not in ("ios", "macos"):
+        raise ValueError("Appleの対象版を選んでください。")
+    if not registration_matches(release, target):
+        raise ValueError(REGISTRATION_CHANGED)
+    if type(wait) is not int or not 0 <= wait <= APPLE_WAIT_LIMIT:
+        raise ValueError(f"待つ時間は0から{APPLE_WAIT_LIMIT}秒の整数で指定してください。")
+    phase = apple_results_phase(target, release, phase)
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    deadline, readings = clock() + wait, 0
+    # Transporterの送信を受け付けた直後は、ビルドがまだ一覧に現れないことがある。そのときだけ未確認も待つ。
+    sent = any(row["state"] == "requested" for row in history(db, release, "upload-build"))
+    while True:
+        result = store_readback(target, release, phase)
+        readings += 1
+        results = save_store_reading(db, target, release, phase, result)
+        if result["outcome"] != "observed" or not results or results.get("outcome") != "observed":
+            message = result.get("message") or (results or {}).get("message") or "ビルド処理と審査の結果を読み取れません。"
+            return {"state": "unconfirmed", "message": message, "readings": readings,
+                    "previous": saved_apple_results(db, target, release),
+                    "browser": [apple_results.BUILD_SCREEN] + ([apple_results.REVIEW_SCREEN] if phase == "production" else [])}
+        stage = results["processing"]["stage"]
+        remaining = deadline - clock()
+        if remaining <= 0 or not (stage == "processing" or stage == "not_found" and sent):
+            break
+        sleep(min(APPLE_WAIT_INTERVAL, remaining))
+    found = saved_apple_results(db, target, release)
+    steps = []
+    attached = phase == "production" and result.get("build") == release["build"] and result.get("build_state") == "VALID"
+    if not attached and (task := apple_build_step(release, found, phase)):
+        steps.append(task)
+    if results.get("review", {}).get("stage") == "rejected":
+        steps.append(rejection_step(release["id"], result.get("state"), found))
+    return {"state": results["state"], "message": results["summary"], "phase": phase, "readings": readings,
+            "observed_at": found["observed_at"], "processing": results["processing"],
+            **({"review": results["review"]} if "review" in results else {}), "steps": steps}
+
+
 def record_identity(db, target, release, args):
     if args.surface in ("test_store", "production_store"):
         if args.device or not args.source or not args.state or not args.build:
@@ -796,6 +874,8 @@ def attach_workflow(db, target, release, state, keys=None):
                                                    and row["state"] == "console_required" for row in history(db, release, "resume-local_draft"))),
     })
     state["checks"] = list({item["name"]: item for item in state["checks"]}.values())
+    if found := saved_apple_results(db, target, release):
+        state["apple_results"] = found
     state["published_record"] = published_record(db, release, readback_scope(target))
     state["workflow"] = workflows(release, state, readbacks)
     return state
@@ -1744,9 +1824,10 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
     environment.extend(device_choices(state["intake"]))
     if inspect_devices and (inventory := device_inventory(target)) is not None:
         environment.append(inventory)
+    results = None
     if args.store:
         result = store_readback(target, release, phase)
-        save_readback(db, target, release, phase + "_store", "", result)
+        results = save_store_reading(db, target, release, phase, result)
         store_progress = {"check": "store", "outcome": result["outcome"]}
         if phase == "production" and result.get("source") == "app_store_connect_api" and result["outcome"] == "observed":
             from stores import Apple
@@ -1761,6 +1842,10 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
         if result.get("message"):
             store_progress["message"] = result["message"]
         progress.append(store_progress)
+        if results:
+            observed = results.get("outcome") == "observed"
+            progress.append({"check": APPLE_RESULTS, "outcome": results["state"] if observed else "unconfirmed",
+                             "message": results["summary"] if observed else results.get("message", "")})
     if args.device:
         alias = args.device.strip()
         result = device_readback(target, release, args.device_id)
@@ -1868,6 +1953,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
                        "operations": operation_statuses(db, release),
+                       **({"apple_results": state["apple_results"]} if state.get("apple_results") else {}),
                        **({"upload_plan": upload_plan(release)} if release.get("artifact") and platform == "android" else {}),
                        **({"testing": state["testing"]} if "testing" in state else {})}}
 
@@ -2165,6 +2251,11 @@ def parse():
     commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
     commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
     commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
+    results = commands.add_parser("apple-results", help="Appleのビルド処理と審査の結果を読み取り、証跡に記録する（読み取りのみ）")
+    results.add_argument("id")
+    results.add_argument("--phase", choices=("test", "production"), help="省略時は本番トラックなら production、それ以外は test")
+    results.add_argument("--wait", type=int, default=0,
+                         help=f"処理中のあいだ1分ごとに読み直す上限の秒数（0〜{APPLE_WAIT_LIMIT}。0は1回だけ読む）")
     rejection = commands.add_parser("record-rejection", help="差し戻しで指摘された番号を記録し、該当する修正案を表示する")
     rejection.add_argument("id")
     rejection.add_argument("--guideline", required=True, help="例　2.1 や 5.1.1")
@@ -2490,6 +2581,9 @@ def execute(folder, db, args, *, already_locked=False):
         return snapshot(db, profile, release)[0]
     if command == "upload-plan":
         return {"upload_plan": upload_plan(release, args.file, args.readable_root, args.stage_dir)}
+    if command == "apple-results":
+        # 読み取りだけで、待つ間に他の作業を止めないよう、案件のロックは取らない。
+        return {"apple_results": read_apple_results(db, profile, release, args.phase, args.wait)}
     if command == "update-status":
         if not release.get("update"):
             raise ValueError("公開中アプリの更新として登録した版を指定してください（`update`）。")

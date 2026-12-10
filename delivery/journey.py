@@ -13,7 +13,8 @@ SKIPPED = {"test": {"review", "publish"}, "production": {"test"}}
 CODES = {
     # 表にない工程コードは「監査・素材準備」に置く。
     "preflight": ("registration", "account", "account_setup", "store_connection"),
-    "build": ("artifact", "upload_build", "store_build", "device", "qa", "test_regressions"),
+    "build": ("artifact", "upload_build", "store_build", "apple_processing", "apple_processing_failed", "device", "qa",
+              "test_regressions"),
     "test": ("distribution", "test_approval", "test_audience", "participation", "availability", "installation",
              "device_mismatch", "device_identity", "running_app_mismatch", "test_plan", "test_complete"),
     "review": ("production_access", "storefront", "review_draft", "review", "review_feedback", "store_readback",

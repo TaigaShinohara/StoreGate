@@ -36,6 +36,76 @@ TEST_PREREQUISITES = ("account", "account_setup", "source", "build_preflight", "
 NON_GATING = {"additional_qa", "unverified_risk", "decision"}
 
 
+APPLE_PROCESSING_RESUME = ("Appleから処理結果のメールが届くか、App Store Connectの「TestFlight」>「Build Uploads」で状態が変わったら"
+                           "対象版を再照会する。apple-results に --wait 秒数を付けると、その時間内だけ待って読み直す。"
+                           "24時間を超えて処理中のままなら、Feedback AssistantかAppleに問い合わせる。")
+REJECTION_RESUME = ("却下理由の本文はApp Store Connect APIでは読めません。App Store Connectの「アプリ」で対象アプリを開き、"
+                    "未解決の問題のリンク（View App Review Issues & Messages）から「In Progress」の提出の「Resolve」を開いて、"
+                    "App Reviewからのメッセージと指摘番号を読む。")
+
+
+def current_results(results, receipt):
+    """The last Apple processing and review read, unless a later store reading (a manual one, for example) replaced it."""
+    if not results or results.get("state") in ("pending", "stale"):
+        return None
+    if receipt.get("observed_at") and str(results.get("observed_at") or "") < str(receipt["observed_at"]):
+        return None
+    return results
+
+
+def apple_build_step(release, results, phase):
+    """Apple's processing of the uploaded build: waiting while it runs, needing someone when it failed."""
+    build = (results or {}).get("processing") or {}
+    stage = build.get("stage")
+    upload = build.get("upload") or {}
+    state = build.get("processing_state") or upload.get("state")
+    label = f"（{state}）" if state else ""
+    again = ["resume", release["id"], "--phase", phase, "--store"]
+    if stage == "processing":
+        task = step("apple_processing", "Appleの処理待ち", "store", "waiting",
+                    f"ビルド {release['build']} はAppleで処理中です{label}。", APPLE_PROCESSING_RESUME, args=again)
+    elif stage == "upload_incomplete":
+        task = step("apple_processing", "ビルドのアップロード完了を確認", "operator", "waiting",
+                    f"Appleはビルド {release['build']} のアップロードの完了を待っています{label}。",
+                    "投入に使ったツールの結果を確認し、アップロードを終えてから対象版を再照会する。", args=again)
+    elif stage == "failed":
+        reasons = build.get("reasons") or []
+        lines = ["- " + "：".join(value for value in (row.get("code"), row.get("description")) if value) for row in reasons]
+        reason = (f"Appleがビルド {release['build']} の処理を失敗として終えました{label}。"
+                  + ("\nAppleが示した理由:\n" + "\n".join(lines) if lines else "\n" + (build.get("reason_gap") or "")))
+        task = step("apple_processing_failed", "Appleのビルド処理の失敗に対応", "operator", "blocked", reason,
+                    ("示された理由を直す。" if lines else "App Store Connectの「TestFlight」>「Build Uploads」で対象ビルドの状態を選び、"
+                     "エラー・警告・情報を読んで直す。")
+                    + "直した成果物を投入して再照会する。"
+                    # Appleのヘルプ（Build Uploads、2026-12-10確認）は、失敗したアップロードのビルド番号を再び使えるとしている。
+                    + ("アップロードが失敗した場合、同じビルド番号を再び使えます。" if upload.get("state") == "FAILED" else "")
+                    + "ビルド番号を変えた場合は、その番号で対象版を登録し直す。", args=again)
+    else:
+        return None
+    if build.get("browser"):
+        task["browser"] = build["browser"]
+    task["observed_at"] = results.get("observed_at")
+    return task
+
+
+def rejection_step(identifier, remote_state, results):
+    """App Review rejected the version or an item of its submission. The reason itself is read on the store's screen."""
+    found = (results or {}).get("review") or {}
+    if found.get("stage") != "rejected":
+        return step("review_feedback", "審査結果を確認", "operator", "blocked",
+                    f"最新のストア状態は {remote_state} です。", "公式画面（Resolution Center）で指摘と対象版を確認して対応する。"
+                    f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。")
+    submission = found.get("submission") or {}
+    states = "・".join(value for value in (found.get("version_state"), submission.get("state"), submission.get("item_state")) if value)
+    task = step("review_feedback", "審査の却下理由を確認", "operator", "blocked",
+                f"App Reviewが対象版を受け付けませんでした（{states}）。" + found.get("reason", {}).get("why", ""),
+                REJECTION_RESUME + f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。")
+    if found.get("browser"):
+        task["browser"] = found["browser"]
+    task["observed_at"] = results.get("observed_at")
+    return task
+
+
 def step(code, title, owner, state, reason, resume_when, *, args=None, device=None, retry_only=False):
     info = {"code": code, "title": title, "owner": owner, "state": state, "reason": reason, "resume_when": resume_when}
     if args:
@@ -158,8 +228,11 @@ def held_operations(testing):
     return {(item["device"], item["operation"]) for item in testing.get("qa_decisions", [])} - passed
 
 
-def test_steps(release, testing, readbacks, intake=None):
-    distribution = distribution_step(release, testing, readbacks.get("test_store", {}))
+def test_steps(release, testing, readbacks, intake=None, results=None):
+    receipt = readbacks.get("test_store", {})
+    if processing := apple_build_step(release, current_results(results, receipt), "test"):
+        return [processing]
+    distribution = distribution_step(release, testing, receipt)
     if distribution:
         return [distribution]
     stages = testing["stages"]
@@ -203,6 +276,7 @@ def production_steps(release, state, receipt):
     identifier = release["id"]
     remote_state = receipt.get("state") if receipt.get("outcome") == "observed" else None
     matches = receipt.get("build", receipt.get("versionCode")) == release["build"]
+    results = current_results(state.get("apple_results"), receipt)
     if matches and remote_state in PUBLISHED:
         published = any(item["name"] == "publication" and item["state"] == "pass" for item in state["checks"])
         if published:
@@ -213,10 +287,14 @@ def production_steps(release, state, receipt):
                      "予定地域ごとに対象版の入手を確認する。", args=command)]
     review_wait = matches and remote_state in REVIEW_WAIT
     tasks, followups = [], []
-    if matches and remote_state in REVIEW_REJECTED:
-        tasks.append(step("review_feedback", "審査結果を確認", "operator", "blocked",
-                          f"最新のストア状態は {remote_state} です。", "公式画面（Resolution Center）で指摘と対象版を確認して対応する。"
-                          f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。"))
+    # 対象ビルドが版に紐づいて有効なら、処理の結果は済んだ話として出さない。
+    if not (matches and receipt.get("build_state") == "VALID") and (
+            processing := apple_build_step(release, results, "production")):
+        tasks.append(processing)
+    rejected = ((results or {}).get("review") or {}).get("stage") == "rejected"
+    if matches and remote_state in REVIEW_REJECTED or rejected:
+        tasks.append(rejection_step(identifier, remote_state, results))
+        review_wait = False
     for check in state["checks"]:
         name = check["name"]
         if check["state"] == "pass" or name == "publication":
@@ -293,6 +371,9 @@ IMPACTS = {
     "local_draft": "掲載原稿と画像をローカルで表示します。",
     "conditions_draft": "対象版の編集可能な下書きにだけ設定を反映し、保存内容を照合します。",
     "registration": "アプリへのストア接続・入稿に必要です。",
+    "apple_processing": "Appleの処理が終わるまで、対象ビルドはテスト配信にも審査用の紐づけにも使えません。",
+    "apple_processing_failed": "対象ビルドはテスト配信にも審査にも使えません。",
+    "review_feedback": "却下された版は、指摘に対応して再提出するまで公開されません。",
     "local_audits": "ローカルの検証結果を記録します。",
 }
 
@@ -422,7 +503,7 @@ def test_prerequisites(release, state, steps, audits):
 def workflows(release, state, readbacks):
     phases = {}
     if "testing" in state:
-        phases["test"] = test_steps(release, state["testing"], readbacks, state.get("intake"))
+        phases["test"] = test_steps(release, state["testing"], readbacks, state.get("intake"), state.get("apple_results"))
         checks = {item["name"]: item for item in state["checks"]}
         if release["platform"] == "android" and phases["test"][0]["code"] in {"distribution", "test_approval"}:
             needed = [step(name, CHECK_LABELS[name], "operator" if name == "store_declarations" else "owner", "blocked",

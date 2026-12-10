@@ -65,7 +65,7 @@ def flight(phase, steps, checks, non_gating, flown=False, published=False, focus
         state, label = "confirming", "公開を確認中" + attention
         headline = "打ち上げを追跡中。予定地域での公開を確認します" + ("・要対応あり" if attention else "")
     elif code == "review_feedback" or held["state"] == "blocked" and (
-            phase == "test" or code in failed or code in ("store_build", "store_connection")):
+            phase == "test" or code in failed or code in ("store_build", "store_connection", "apple_processing_failed")):
         # 作業名は言わない。次にする作業は journey.next だけが示し、止まっている事実だけをここで伝える。
         state, label, headline = "hold", "ホールド", "ホールド：要対応あり"
     else:
