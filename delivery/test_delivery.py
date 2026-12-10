@@ -883,6 +883,7 @@ class DeliveryTests(unittest.TestCase):
                 return next(item for item in state["checks"] if item["name"] == "source")
 
             with patch("storegate.git_source", return_value="src"), \
+                 patch("storegate.declaration_source", return_value="src"), \
                  patch("storegate.inspect_images", return_value=([], [])), \
                  patch("storegate.artifact_status", return_value=artifact):
                 check = source_check()

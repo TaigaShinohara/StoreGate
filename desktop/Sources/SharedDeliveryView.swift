@@ -20,10 +20,17 @@ private struct SharedCheck: Decodable, Identifiable, Sendable {
     let category: String?
     let findings: [SharedSourceFinding]?
     let audit_complete: Bool?
+    /// 記録の後にStoreGateの確認ルールが変わったこと。記録は有効なままで、見直しをすすめるだけ。
+    let rulesUpdated: RulesUpdate?
+
+    struct RulesUpdate: Decodable, Sendable {
+        let message: String
+    }
 
     enum CodingKeys: String, CodingKey {
         case name, state, message, storefronts, category, findings, audit_complete
         case findingCounts = "finding_counts"
+        case rulesUpdated = "rules_updated"
     }
 
     var symbol: String {
@@ -1241,6 +1248,9 @@ struct SharedDeliveryView: View {
                     let category = ["additional_qa": " · 追加のテスト", "unverified_risk": " · 未確認のリスク",
                                     "observed_failure": " · 確認済みの問題"][check.category ?? ""] ?? ""
                     Label(checkTitle(check.name) + category, systemImage: check.symbol)
+                    if let advice = check.rulesUpdated {
+                        Text(advice.message).font(.caption).foregroundStyle(Color.subtle)
+                    }
                     if let counts = check.findingCounts {
                         Text(counts.summary).font(.caption).foregroundStyle(Color.subtle)
                         if counts.resolved > 0 {

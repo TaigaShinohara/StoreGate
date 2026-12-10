@@ -418,7 +418,7 @@ class StartTests(unittest.TestCase):
                                             ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
             profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
             self.assertEqual(str((folder / "listing/ios").resolve()), release["metadata"])
-            with patch("storegate.git_source", return_value="src"):
+            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
                 checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
         self.assertEqual("pending", checks["screenshots"]["state"])
         self.assertIn("image-manifest.json", checks["screenshots"]["message"])
@@ -451,7 +451,7 @@ class StartTests(unittest.TestCase):
                 release["intake"] = {"identity": identity(target), "answers": answers, "submitted": answers}
             images, problems = inspect_images(release["pack"], platform, target["locales"], target["locales"][0],
                                               target.get("slots", {}))
-            with patch("storegate.git_source", return_value="src"):
+            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
         return images, problems, check
 
@@ -539,7 +539,7 @@ class StartTests(unittest.TestCase):
             fields = {item["key"]: item for item in checklist(release, target)["fields"]}
             self.assertEqual(("no", "prefilled"), (fields["ads"]["value"], fields["ads"]["state"]))
             self.assertEqual("missing", fields["ugc"]["state"])
-            with patch("storegate.git_source", return_value="src"):
+            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
                 checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
             self.assertIn("ユーザーが投稿・共有する内容", checks["intake_production"]["message"])
             self.assertNotIn("広告", checks["intake_production"]["message"])

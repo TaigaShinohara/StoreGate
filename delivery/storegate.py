@@ -20,7 +20,7 @@ from pathlib import Path
 
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
-from builds import (build_commands, build_host, digest, file_identity, git_source, lock,
+from builds import (build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
@@ -68,6 +68,17 @@ MANUAL = {
     "checklist": "提出前チェックリストの適用項目と指摘への対応",
     "storefront": "保存済みのビルド、掲載内容、価格、地域、公開方法の照合",
 }
+# StoreGate自身の検査ルール。変わると自動の監査（source）はやり直す。人の確認は消さず、記録の後に変わったことを
+# 「見直しのおすすめ」として示すだけにする（rules_update）。
+GUARD_RULES = {
+    "agent-os/hooks/storegate-guard.sh": "ソース監査のガード", "scripts/fleet-sweep.py": "監査結果の読み取り",
+    "scripts/macos-source-audit.py": "macOSのソース監査", "scripts/android-target-sdk.py": "Androidの対象SDKの判定",
+    "scripts/validate-privacy-manifest.py": "Privacy Manifestの検査", "scripts/deadline-checker.py": "規制の期限の判定",
+    "data/regulatory-deadlines.json": "規制の期限データ",
+}
+LISTING_RULES = {"scripts/metadata-audit.py": "掲載原稿の監査"}
+# 入力の組み立てを変えた人の確認。変える前の入力で記録し、その入力が今も同じなら、新しい入力へ引き継ぐ（carry_forward）。
+CARRIED = ("declaration_plan", "declarations", "checklist")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\Z")
 REGISTRATION_CHANGED = "ストア登録先が変わりました。対象版の配信設定を再登録してください。"
 
@@ -412,7 +423,23 @@ def observe(db, release, name, digest, missing):
     return finding(name, "stale" if old else "pending", missing)
 
 
-def contexts(profile, target, release, source, images, artifact):
+def rule_digests():
+    return {name: digest(ROOT / name) for name in (*GUARD_RULES, *LISTING_RULES)}
+
+
+def contexts(profile, target, release, source, images, artifact, *, declared=None, rules=None):
+    """The inputs each piece of evidence is bound to. A change to any of them turns that evidence stale.
+
+    Automatic audits (source, build_preflight, metadata, qa) are cheap to run again, so they follow the whole app tree
+    and StoreGate's own rules. What a person confirmed follows only what the confirmation is about: the declarations
+    follow the files a declaration can depend on (`declared`, builds.declaration_source) and the artifact's packaged
+    privacy manifests or target SDK, not README edits, code or untracked notes; the checklist follows those, the signed
+    artifact, the listing and the release terms, not StoreGate's rules. Without `declared` the whole tree is used."""
+    return context_keys(profile, target, release, source, images, artifact, declared=declared, rules=rules)[0]
+
+
+def context_keys(profile, target, release, source, images, artifact, *, declared=None, rules=None):
+    """(keys, legacy): `legacy` holds, for the evidence in CARRIED, the key the inputs used before gave."""
     identity = [target["platform"], target["bundle"], release["version"], release["build"], release["track"]]
     store = [identity, target.get("store_id"), target.get("provider"), target.get("auth_env")]
     if "play_console_app_id" in target:
@@ -426,12 +453,13 @@ def contexts(profile, target, release, source, images, artifact):
     if release.get("region_excludes"):
         terms.append(release["region_excludes"])
     artifact_digest = artifact.get("sha256")
-    guard_rules = [digest(ROOT / name) for name in (
-        "agent-os/hooks/storegate-guard.sh", "scripts/fleet-sweep.py", "scripts/macos-source-audit.py",
-        "scripts/android-target-sdk.py", "scripts/validate-privacy-manifest.py",
-        "scripts/deadline-checker.py", "data/regulatory-deadlines.json"
-    )]
-    listing_rules = digest(ROOT / "scripts/metadata-audit.py")
+    rules = rule_digests() if rules is None else rules
+    guard_rules = [rules[name] for name in GUARD_RULES]
+    listing_rules = rules[next(iter(LISTING_RULES))]
+    declared = source if declared is None else declared
+    # 申告に関わる成果物の中身。Appleは同梱のPrivacy Manifest、Androidは対象SDK（DTSDKNameはXcodeの版で変わるので使わない）。
+    packaged = ({"sdk": artifact.get("sdk")} if target["platform"] == "android" else
+                {"privacy_manifests": artifact.get("privacy_manifests")})
     source_rules = [identity, profile["repo"], source, guard_rules]
     if target["platform"] == "android":
         source_rules.extend([artifact_digest, artifact.get("sdk")])
@@ -443,13 +471,18 @@ def contexts(profile, target, release, source, images, artifact):
                            ([target["java_home"]] if target.get("java_home") else []),
         "metadata": [identity, listing, target["locales"], listing_rules],
         "account": store,
-        "declaration_plan": [store, source, terms],
+        "declaration_plan": [store, declared, terms],
         "device": [identity, artifact_digest],
-        "declarations": [store, source, artifact_digest, terms],
-        "checklist": [store, source, artifact_digest, assets, listing, terms, guard_rules, listing_rules],
+        "declarations": [store, declared, packaged, terms],
+        "checklist": [store, declared, artifact_digest, assets, listing, terms],
         "storefront": [store, artifact_digest, assets, listing, terms],
         "qa": [identity, artifact_digest, target.get("qa_command")],
         "publication": [store, terms],
+    }
+    legacy = {
+        "declaration_plan": [store, source, terms],
+        "declarations": [store, source, artifact_digest, terms],
+        "checklist": [store, source, artifact_digest, assets, listing, terms, guard_rules, listing_rules],
     }
     # 版に保存した回答と、`start` で答えて版にまだ保存していない申告の両方を、再確認の判定に入れる。
     answers = {item["key"]: item["value"] for item in checklist(release, target)["fields"]
@@ -458,13 +491,46 @@ def contexts(profile, target, release, source, images, artifact):
                    or item["state"] == "prefilled" and item["key"] in DECLARATIONS)
                } if release.get("intake") or target.get("declarations") else {}
     declarations = {key: answers[key] for key in DECLARATIONS if key in answers}
-    if declarations:
-        for name in ("declaration_plan", "declarations", "checklist"):
-            inputs[name].append(declarations)
+    for values in (inputs, legacy):
+        if declarations:
+            for name in ("declaration_plan", "declarations", "checklist"):
+                values[name].append(declarations)
+        if answers.get("supported_devices"):
+            values["checklist"].append(answers["supported_devices"])
     if answers.get("supported_devices"):
         inputs["storefront"].append(answers["supported_devices"])
-        inputs["checklist"].append(answers["supported_devices"])
-    return {name: fingerprint(value) for name, value in inputs.items()}
+    return ({name: fingerprint(value) for name, value in inputs.items()},
+            {name: fingerprint(value) for name, value in legacy.items()})
+
+
+def carry_forward(db, release, name, digest, previous, **extra):
+    """Keep a confirmation recorded under the inputs used before (`previous`) when those inputs are still the same now.
+    The inputs used before covered the whole tree and StoreGate's rules, so their being unchanged means the narrower
+    inputs are unchanged too. A confirmation that is already stale under them cannot be carried: what changed since is
+    not known. The row is copied once with its original time; `extra` is added to its data."""
+    if previous == digest or db.execute("SELECT 1 FROM evidence WHERE release=? AND name=? AND digest=?",
+                                        (release["id"], name, digest)).fetchone():
+        return
+    row = db.execute("SELECT state, data, time FROM evidence WHERE release=? AND name=? AND digest=?",
+                     (release["id"], name, previous)).fetchone()
+    if row:
+        with db:
+            db.execute("INSERT OR IGNORE INTO evidence VALUES (?, ?, ?, ?, ?, ?)",
+                       (release["id"], name, digest, row["state"], encoded({**json.loads(row["data"]), **extra}), row["time"]))
+
+
+def rules_update(check, rules):
+    """A recorded checklist stays valid when StoreGate's rules change. Say so, and which rules changed, so the person can
+    look again where it matters. The digests saved with the record are not shown."""
+    recorded = check.pop("rules", None)
+    if not isinstance(recorded, dict) or check["state"] not in ("pass", "blocked"):
+        return
+    labels = {**GUARD_RULES, **LISTING_RULES}
+    changed = [labels.get(name, name) for name, value in rules.items() if recorded.get(name) != value]
+    if changed:
+        check["rules_updated"] = {"rules": changed, "message": (
+            f"記録の後に、StoreGateの確認ルールが更新されました（{'、'.join(dict.fromkeys(changed))}）。"
+            "記録は有効なままです。この版に関係する変更か、提出前チェックリストを見直してください。")}
 
 
 def artifact_status(target, release):
@@ -939,8 +1005,13 @@ def snapshot(db, profile, release):
     notes = required.get("warnings", []) + required.get("unverified", [])
     artifact = artifact_status(target, release)
     source = git_source(Path(profile["repo"]))
-    keys = contexts(profile, target, release, source, images, artifact)
-    keys["finding_review"] = fingerprint([keys["source"], keys["checklist"], artifact.get("sha256")])
+    rules = rule_digests()
+    keys, legacy = context_keys(profile, target, release, source, images, artifact,
+                                declared=declaration_source(Path(profile["repo"])), rules=rules)
+    # 指摘ごとの判定は、その指摘（名前に含む）と、署名済み成果物と、確認リストの入力に結びつける。
+    # ソース監査の入力（アプリ全体のツリーと検査ルール）は入れない。監査をやり直して同じ指摘が出れば、判定はそのまま使える。
+    keys["finding_review"] = fingerprint([keys["checklist"], artifact.get("sha256")])
+    legacy["finding_review"] = fingerprint([keys["source"], legacy["checklist"], artifact.get("sha256")])
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
     stages = [finding("screenshots", "pending" if not release.get("pack") or problems == [EMPTY_PACK]
                       else "blocked" if problems else "pass",
@@ -975,6 +1046,7 @@ def snapshot(db, profile, release):
             if not {"id", "severity", "title", "file", "fix"} <= item.keys():
                 continue
             item["finding_key"] = fingerprint({name: item[name] for name in ("id", "severity", "title", "file", "fix")})
+            carry_forward(db, release, "finding-" + item["finding_key"], keys["finding_review"], legacy["finding_review"])
             decision = observe(db, release, "finding-" + item["finding_key"], keys["finding_review"], "")
             if decision["state"] == "stale" and "resolution" not in item:
                 item["review_stale"] = True
@@ -999,7 +1071,13 @@ def snapshot(db, profile, release):
         source_check["finding_counts"] = {"unresolved": unresolved, "resolved": resolved}
     stages.append(source_check)
     for name, prompt in {"metadata": "掲載原稿を登録して監査してください。", **MANUAL}.items():
-        stages.append(observe(db, release, name, keys[name], prompt))
+        if name in CARRIED:
+            # 変える前の入力には検査ルールが入っていた。一致したなら、記録の時のルールは今のルールと同じ。
+            carry_forward(db, release, name, keys[name], legacy[name], **({"rules": rules} if name == "checklist" else {}))
+        check = observe(db, release, name, keys[name], prompt)
+        if name == "checklist":
+            rules_update(check, rules)
+        stages.append(check)
     if db.execute("SELECT 1 FROM evidence WHERE release=? AND name='publication'", (release["id"],)).fetchone():
         stages.append(observe(db, release, "publication", keys["publication"], "公開状況を再確認してください。"))
     has_qa = db.execute("SELECT 1 FROM evidence WHERE release=? AND name='qa'", (release["id"],)).fetchone()
@@ -1657,6 +1735,9 @@ def attest(db, profile, release, args):
     ):
         raise ValueError("対象成果物の署名と版を照合してから記録してください。")
     evidence = {"message": args.note.strip()}
+    if args.check == "checklist":
+        # 確認したときのルールを残す。あとでルールだけが変わったら、記録は消さずに見直しをすすめる（rules_update）。
+        evidence["rules"] = rule_digests()
     if args.check == "publication" and args.outcome != "pass":
         # 誤った公開記録は、ストアが非公開と答える状態でも取り消せる。
         evidence.update(source="manual")
@@ -1687,8 +1768,10 @@ def preflight(db, profile, release, with_store, folder=None):
     _, console = STORES[release["platform"]]
     try:
         source = git_source(Path(profile["repo"]))
-        keys = contexts(profile, target, release, source, [], {})
+        keys, legacy = context_keys(profile, target, release, source, [], {},
+                                    declared=declaration_source(Path(profile["repo"])))
         plan_scope = keys["declaration_plan"]
+        carry_forward(db, release, "declaration_plan", plan_scope, legacy["declaration_plan"])
     except (ValueError, OSError, subprocess.TimeoutExpired):
         keys, plan_scope = {}, None
     account_scope = keys.get("account") or fingerprint([readback_scope(target), release["id"]])
