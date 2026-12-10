@@ -2069,6 +2069,7 @@ def parse():
     device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
     device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。言語ごとに地域も渡すときは、en=en_GB のように「言語=地域」の形にする。撮影後は言語の指定なしで1回だけ再起動し直す Androidでも複数回指定でき（最大10個。en-GB のように地域も含めた言語タグで、「言語=地域」の形は使えない）、--app と --recreate が必要。アプリを再起動せず、端末のアプリ別言語を言語ごとに一時的に変えて撮り、全部撮り終えた後に元の値へ1回だけ戻す。1つなら <出力先> に、複数なら <出力先>/<言語>/ に入れる")
     device_shot.add_argument("--recreate", action="store_true", help="--platform android で --language を使うために、端末に残るアプリ別言語の設定を一時的に変えて、アプリの画面（Activity）を作り直させてよいと明示する。撮影後に元の値へ戻す。エミュレータだけ（Android 13以降）")
+    device_shot.add_argument("--drop-alpha", action="store_true", help="--platform android のとき、撮った画像（NN.png）の横に、アルファチャンネルを外した別ファイル（NN-no-alpha.png。Google Playが求めるアルファなしの24ビットPNG）を新しく作る。全画素が不透明なときだけ作り、透明な画素があれば背景の色を決めずに作らない。元の画像は変えず、既存のファイルは上書きしない。作った後に読み戻し、全画素の色が元と同じことを確かめる")
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
     device_shot.add_argument("--locale", help="--language を1つだけ指定したときに一緒に渡す地域（ja_JP の形）。省くと、ja-JP のように地域付きの言語のときだけ自動で作る。複数の言語では、--language en=en_GB の形で言語ごとに渡す（--locale とは一緒に使えない）")
     device_shot.add_argument("--wait", type=int, help="再起動してから撮るまで待つ秒数（0〜120、既定8）。撮りたい画面まで手で進める時間にも使える。Androidでは、言語を変えてから撮るまで（既定5。言語ごと）")
@@ -2298,9 +2299,13 @@ def execute(folder, db, args, *, already_locked=False):
                                                require_system_language=getattr(args, "require_system_language", False),
                                                open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))
             return {"device_capture": android_capture.shot(args.device, args.out, args.app, folder, ROOT, allow_physical=args.allow_physical,
-                                                           language=args.language, recreate=args.recreate, wait=args.wait)}
+                                                           language=args.language, recreate=args.recreate, wait=args.wait,
+                                                           drop_alpha=getattr(args, "drop_alpha", False))}
         if getattr(args, "allow_physical", False) or getattr(args, "recreate", False):
             raise ValueError("--allow-physical と --recreate は、--platform android のときだけ指定できます。")
+        if getattr(args, "drop_alpha", False):
+            raise ValueError("--drop-alpha は、--platform android のときだけ指定できます。iOSの画像は、`device-capture import` が"
+                             "素材パックへ入れるときにアルファチャンネルを外します（全画素が不透明なときだけ）。")
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False), open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))}
     if command == "pages-check":
         if not args.repo and not args.url:
