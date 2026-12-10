@@ -441,15 +441,15 @@ class StartTests(unittest.TestCase):
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(json.dumps({"images": entries}))
 
-    def screenshots_check(self, answers=None):
+    def screenshots_check(self, answers=None, platform="ios"):
         with database(self.folder) as db:
             release = json.loads(db.execute("SELECT data FROM releases WHERE id = ?",
-                                            ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
+                                            (f"simple-timer/{platform}/1.0.0/1/production",)).fetchone()["data"])
             profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
-            target = profile["targets"]["ios"]
+            target = profile["targets"][platform]
             if answers:
                 release["intake"] = {"identity": identity(target), "answers": answers, "submitted": answers}
-            images, problems = inspect_images(release["pack"], "ios", target["locales"], target["locales"][0],
+            images, problems = inspect_images(release["pack"], platform, target["locales"], target["locales"][0],
                                               target.get("slots", {}))
             with patch("storegate.git_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
@@ -494,6 +494,33 @@ class StartTests(unittest.TestCase):
         self.assertEqual("pass", check["state"])
         self.assertTrue(check["required_sizes"]["warnings"])
         self.assertIn("iPadの画像があります", check["message"])
+
+    def test_a_mac_release_is_judged_by_the_same_required_sizes_from_the_pixel_size(self):
+        self.answer_all(platforms="android,ios,macos")
+        folder = Path(self.start(finish=True)["folder"])
+        self.start(register=True)
+        # No picture yet: not started, as for iOS, and nothing is judged.
+        _, _, check = self.screenshots_check(platform="macos")
+        self.assertEqual("pending", check["state"])
+        self.assertNotIn("required_sizes", check)
+        # One of the four 16:10 sizes Apple lists for Mac meets the requirement.
+        self.write_apple_pack(folder, (("mac/shot-01.png", 1440, 900),))
+        images, problems, check = self.screenshots_check(platform="macos")
+        self.assertEqual((1, [], "pass", "pass"), (len(images), problems, check["state"], check["required_sizes"]["state"]))
+        self.assertEqual("APPLE-SHOT-MAC", check["size_classes"][0]["class"])
+        # A size Apple does not list for Mac blocks, whatever the folder.
+        self.write_apple_pack(folder, (("mac/shot-01.png", 1600, 1000),))
+        _, _, check = self.screenshots_check(platform="macos")
+        self.assertEqual(("blocked", "blocked"), (check["state"], check["required_sizes"]["state"]))
+        self.assertIn("Macの必須サイズ「Mac」", check["message"])
+        self.assertIn("1280×800", check["message"])
+        # The Mac and the iPhone requirements are judged apart on one shared pack.
+        self.write_apple_pack(folder, (("mac/shot-01.png", 1280, 800), ("iphone/shot-01.png", 1290, 2796)))
+        _, _, mac = self.screenshots_check(platform="macos")
+        _, _, ios = self.screenshots_check()
+        self.assertEqual(("pass", "blocked"), (mac["state"], ios["state"]))
+        self.assertIn("medium", ios["message"])
+        self.assertNotIn("Mac", ios["message"])
 
     def test_declarations_asked_in_start_reach_the_release_checklist_and_the_apple_answers(self):
         report = self.answer_all(ugc="pending")

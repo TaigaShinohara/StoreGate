@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 import tempfile
 import unittest
@@ -27,6 +27,21 @@ class ScreenshotSizeDataTests(unittest.TestCase):
             self.assertTrue(entry["source_url"].startswith("https://developer.apple.com/"), entry["id"])
             self.assertEqual("verified", entry["status"], entry["id"])
             self.assertTrue(entry["verified_on"] and entry["source_note"], entry["id"])
+
+    def test_each_kind_has_the_one_required_size_apples_page_names(self):
+        required = {entry["kind"]: entry["id"] for entry in entries() if entry.get("required")}
+        self.assertEqual({"iphone": "APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM", "ipad": "APPLE-SHOT-IPAD-13",
+                          "mac": "APPLE-SHOT-MAC", "tv": "APPLE-SHOT-APPLE-TV", "vision": "APPLE-SHOT-APPLE-VISION-PRO",
+                          "watch": "APPLE-SHOT-APPLE-WATCH"}, required)
+        self.assertEqual(len(required), sum(1 for entry in entries() if entry.get("required")))
+        self.assertEqual(["APPLE-SHOT-APPLE-WATCH"], [entry["id"] for entry in entries() if entry.get("same_size_across_locales")])
+        # iPhone Duo is not in the page's required list yet, and no page read says App Store Connect does not take it.
+        duo = next(entry for entry in entries() if entry["id"] == "APPLE-SHOT-IPHONE-DUO")
+        self.assertNotIn("required", duo)
+        self.assertEqual({"id", "family", "kind", "status", "title", "sizes", "note", "source_url", "verified_on",
+                          "source_note"}, set(duo))
+        self.assertEqual(set(screenshot_sizes.DEVICE_LABEL), {kind for kinds in screenshot_sizes.PLATFORM_KINDS.values()
+                                                              for kind in kinds})
 
     def test_no_entry_states_a_display_type(self):
         # The pages read do not tie a pixel size to a ScreenshotDisplayType, so the data must not claim one.
@@ -130,6 +145,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual("rejected", report([image(1600, 2560, "mac")])[0]["state"])
         self.assertEqual("rejected", report([image(1290, 2796, "mac")])[0]["state"])
 
+    def test_an_iphone_duo_size_is_accepted_as_any_listed_size(self):
+        # No page read says App Store Connect does not take iPhone Duo screenshots yet, so no waiting state is shown.
+        for size in ((1398, 2034), (2853, 2007)):
+            row = report([image(*size)])[0]
+            self.assertEqual(("accepted", "APPLE-SHOT-IPHONE-DUO"), (row["state"], row["class"]))
+
     def test_google_play_folders_are_not_judged(self):
         self.assertEqual([], report([image(1080, 1920, "phone"), image(1024, 500, "feature"), image(512, 512, "icon")]))
 
@@ -223,6 +244,104 @@ class RequiredGapsTests(unittest.TestCase):
             path.write_text("{", encoding="utf-8")
             broken, problem = size_classes(date(2026, 12, 9), path)
         self.assertEqual("unverified", self.gaps([image(1290, 2796)], "phone", classes=broken, problem=problem)["state"])
+
+
+class PlatformRequiredGapsTests(unittest.TestCase):
+    def gaps(self, platform, images, devices=None, default="ja", classes=None, problem=None):
+        return required_gaps(images, classes, default, devices, problem, platform)
+
+    def test_a_mac_app_needs_one_of_the_four_mac_sizes(self):
+        for size in ((1280, 800), (1440, 900), (2560, 1600), (2880, 1800)):
+            result = self.gaps("macos", [image(*size, "mac")])
+            self.assertEqual(("pass", [], [], []), (result["state"], result["gaps"], result["warnings"], result["unverified"]))
+        for size in ((800, 1280), (1600, 1000), (1290, 2796)):
+            result = self.gaps("macos", [image(*size, "mac")])
+            self.assertEqual("blocked", result["state"], size)
+            self.assertEqual(["ja：Macの必須サイズ「Mac」の画像が1枚もありません（例 1280×800）。"], result["gaps"])
+
+    def test_the_mac_answer_is_not_needed_and_each_language_is_judged(self):
+        for devices in (None, "mac", "pending"):
+            self.assertEqual("pass", self.gaps("macos", [image(1440, 900, "mac")], devices)["state"], devices)
+        result = self.gaps("macos", [image(1440, 900, "mac", "en-US")])
+        self.assertEqual(["ja："], [gap[:3] for gap in result["gaps"]])
+        result = self.gaps("macos", [image(1440, 900, "mac"), image(1440, 900, "mac", "en-US")])
+        self.assertEqual("pass", result["state"])
+
+    def test_the_iphone_and_ipad_requirements_stay_with_ios(self):
+        # An iPhone size in a Mac pack is not counted and asks for no iPhone size.
+        result = self.gaps("macos", [image(1280, 800, "mac"), image(1290, 2796, "mac")])
+        self.assertEqual(("pass", []), (result["state"], result["warnings"]))
+        # A Mac size in an iOS pack is not counted either.
+        result = self.gaps("ios", [image(1280, 800, "iphone")])
+        self.assertEqual(("unverified", []), (result["state"], result["gaps"]))
+
+    def test_apple_tv_and_vision_pro_share_a_size_and_each_platform_counts_it_as_its_own(self):
+        for platform, title in (("tvos", "Apple TV"), ("visionos", "Apple Vision Pro")):
+            self.assertEqual("pass", self.gaps(platform, [image(3840, 2160, "tv")])["state"], platform)
+            result = self.gaps(platform, [image(2160, 3840, "tv")])
+            self.assertEqual("blocked", result["state"], platform)
+            self.assertIn(f"{title}の必須サイズ「{title}」", result["gaps"][0])
+        self.assertEqual("pass", self.gaps("tvos", [image(1920, 1080, "tv")])["state"])
+        self.assertEqual("blocked", self.gaps("visionos", [image(1920, 1080, "tv")])["state"])
+
+    def test_apple_watch_needs_one_size_and_the_same_size_in_every_language(self):
+        for size in ((422, 514), (410, 502), (416, 496), (396, 484), (368, 448), (312, 390)):
+            self.assertEqual("pass", self.gaps("watchos", [image(*size, "watch")])["state"], size)
+        self.assertEqual("blocked", self.gaps("watchos", [image(514, 422, "watch")])["state"])
+        same = [image(396, 484, "watch"), image(396, 484, "watch", "en-US")]
+        self.assertEqual("pass", self.gaps("watchos", same)["state"])
+        differ = self.gaps("watchos", [image(396, 484, "watch"), image(410, 502, "watch", "en-US")])
+        self.assertEqual("blocked", differ["state"])
+        self.assertEqual(["Apple Watchの画像の寸法が言語によって違います（396×484、410×502）。"
+                          "Appleの公式ページは、すべての言語で同じ寸法を使うよう求めています。"], differ["gaps"])
+        # The page's rule is across languages: two sizes within one language alone are not judged.
+        self.assertEqual("pass", self.gaps("watchos", [image(396, 484, "watch"), image(410, 502, "watch")])["state"])
+
+    def test_an_iphone_duo_image_alone_does_not_meet_the_iphone_requirement(self):
+        result = self.gaps("ios", [image(1398, 2034)], "phone")
+        self.assertEqual("blocked", result["state"])
+        self.assertIn("medium", result["gaps"][0])
+        self.assertEqual("pass", self.gaps("ios", [image(1398, 2034), image(1179, 2556)], "phone")["state"])
+
+    def test_unreadable_stale_or_missing_data_never_blocks_any_platform(self):
+        classes, _ = size_classes()
+        cases = {"ios": image(1179, 2556), "macos": image(1280, 800, "mac"), "tvos": image(1920, 1080, "tv"),
+                 "visionos": image(3840, 2160, "vision"), "watchos": image(396, 484, "watch")}
+        self.assertEqual(set(screenshot_sizes.PLATFORM_KINDS), set(cases))
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "sizes.json"
+            path.write_text("{", encoding="utf-8")
+            broken, broken_problem = size_classes(date(2026, 12, 10), path)
+        for platform, shot in cases.items():
+            for problem_classes, problem in (([], None), (broken, broken_problem), (classes, "読めません")):
+                result = self.gaps(platform, [shot], "both", classes=problem_classes, problem=problem)
+                self.assertEqual(("unverified", []), (result["state"], result["gaps"]), platform)
+                self.assertTrue(result["unverified"], platform)
+            stale = [{**item, "stale": True} for item in classes]
+            result = self.gaps(platform, [shot], "both", classes=stale)
+            self.assertEqual(("unverified", []), (result["state"], result["gaps"]), platform)
+            self.assertTrue(all("再確認" in note for note in result["unverified"]), platform)
+            # Without a required entry for a kind (or with the flag lost), that kind is not judged: never "not required".
+            for without in ([item for item in classes if not item["required"]],
+                            [{**item, "required": False} for item in classes]):
+                result = self.gaps(platform, [shot], "both", classes=without)
+                self.assertEqual(("unverified", []), (result["state"], result["gaps"]), platform)
+                self.assertTrue(any("必須サイズの資料が未確認" in note for note in result["unverified"]), platform)
+
+    def test_a_read_older_than_180_days_is_unverified_for_every_platform(self):
+        today = date.fromisoformat(next(entry["verified_on"] for entry in entries() if entry.get("required")))
+        fresh, _ = size_classes(today + timedelta(days=180))
+        old, _ = size_classes(today + timedelta(days=181))
+        for platform, shot in (("macos", image(1280, 800, "mac")), ("tvos", image(1920, 1080, "tv")),
+                               ("visionos", image(3840, 2160, "vision")), ("watchos", image(396, 484, "watch"))):
+            self.assertEqual("pass", self.gaps(platform, [shot], classes=fresh)["state"], platform)
+            result = self.gaps(platform, [shot], classes=old)
+            self.assertEqual(("unverified", []), (result["state"], result["gaps"]), platform)
+
+    def test_a_platform_apple_does_not_list_is_refused(self):
+        for platform in ("android", "ipados", ""):
+            with self.assertRaises(ValueError):
+                self.gaps(platform, [image(1179, 2556)])
 
 
 class DataStateTests(unittest.TestCase):

@@ -144,7 +144,8 @@ def evaluate(db, repo, target, release, basis, images=()):
         # The required sizes are judged from each image's pixel size, in one place (screenshot_sizes.required_gaps).
         if item["id"] == "store.screenshot_sizes" and images:
             required = required_gaps(images, default_locale=target["locales"][0],
-                                     supported_devices=prefill(release, target)[0].get("supported_devices"))
+                                     supported_devices=prefill(release, target)[0].get("supported_devices"),
+                                     platform=platform)
             if required["gaps"]:
                 state, note = "needs_change", "".join(required["gaps"])
         rows.append({**{key: item[key] for key in ("id", "who", "title", "how")},

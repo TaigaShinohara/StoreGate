@@ -110,6 +110,28 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual("open", state(shot(1179, 2556))["state"])
         self.assertEqual("needs_change", state(shot(1290, 2796, "iphone-medium"))["state"])
 
+    def test_the_required_mac_size_is_judged_from_the_pixel_size(self):
+        report = self.adopt(platform="macos")
+        self.assertEqual("sample-bar/macos/1.1.0/7/production", report["id"])
+
+        def state(*images):
+            with database(self.folder) as db:
+                release = fetch(db, "releases", report["id"])
+                profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
+                rows, _ = updating.evaluate(db, self.repo, profile["targets"]["macos"], release, {}, images)
+            return next(row for row in rows if row["id"] == "store.screenshot_sizes")
+
+        def shot(width, height):
+            return {"locale": "ja", "slot": "mac", "order": 1, "width": width, "height": height}
+
+        self.assertEqual("open", state()["state"])
+        self.assertEqual("open", state(shot(2560, 1600))["state"])
+        wrong = state(shot(1600, 1000))
+        self.assertEqual("needs_change", wrong["state"])
+        self.assertIn("Macの必須サイズ", wrong["note"])
+        # The iPhone requirement is not applied to a Mac release.
+        self.assertEqual("open", state(shot(2560, 1600), {**shot(1290, 2796), "order": 2})["state"])
+
     def test_without_the_published_ref_the_diff_stays_open(self):
         report = self.adopt(published_ref=None)
         self.assertEqual("open", self.rows(report)["source.permission_diff"]["state"])

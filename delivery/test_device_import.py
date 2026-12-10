@@ -123,14 +123,14 @@ def kinds(data):
 
 def classes():
     """Small device sizes under the same ids Apple's page entries have, so the tests do not build full-size pictures."""
-    def entry(identifier, kind, title, *sizes):
+    def entry(identifier, kind, title, *sizes, required=False):
         return {"id": identifier, "kind": kind, "title": title, "sizes": list(sizes), "source_url": "https://example.com",
-                "verified_on": "2026-12-09", "stale": False}
+                "verified_on": "2026-12-09", "stale": False, "required": required, "same_size": False}
     return [entry("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE", "iphone", "iPhone large", LISTED["large"]),
-            entry("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM", "iphone", "iPhone medium", LISTED["medium"]),
+            entry("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM", "iphone", "iPhone medium", LISTED["medium"], required=True),
             entry("APPLE-SHOT-IPHONE-FACE-ID-LARGE", "iphone", "iPhone Face ID", LISTED["face"]),
-            entry("APPLE-SHOT-IPAD-13", "ipad", "iPad 13", LISTED["ipad"]),
-            entry("APPLE-SHOT-MAC", "mac", "Mac", LISTED["mac"])]
+            entry("APPLE-SHOT-IPAD-13", "ipad", "iPad 13", LISTED["ipad"], required=True),
+            entry("APPLE-SHOT-MAC", "mac", "Mac", LISTED["mac"], required=True)]
 
 
 def tree(folder):
