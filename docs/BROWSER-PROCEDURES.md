@@ -63,6 +63,23 @@ Record, per declared feature:
 2. The feature working (the page's per-type rows).
 3. The notification shown while the service runs. This is StoreGate's recommendation: the page names a notification as one way to keep users aware of the service, but its video requirements do not mention it.
 
+## Apple build processing and review results: what the API gives, what the screen gives
+
+`python3 delivery/storegate.py apple-results <ID>` and `resume <ID> --store` read, without writing anything, what Apple did with the uploaded build and, for a production version, where App Review stands. The result is kept as evidence of the release, so `resume` shows "Appleの処理待ち" with its restart condition while Apple processes the build, and a failure or a rejection as a step that needs someone. `apple-results --wait <seconds>` reads again once a minute while the build is still processing, for at most 3600 seconds; nothing else waits or polls.
+
+What the App Store Connect API returns (Apple's API reference, read 2026-12-10):
+
+- The build's processing state: `PROCESSING`, `FAILED`, `INVALID` or `VALID`. The build has no field for why ([Build attributes](https://developer.apple.com/documentation/appstoreconnectapi/build/attributes-data.dictionary)).
+- The upload's state (`AWAITING_UPLOAD`, `PROCESSING`, `FAILED`, `COMPLETE`) with its errors, warnings and infos, each a code and a description ([BuildUpload state](https://developer.apple.com/documentation/appstoreconnectapi/buildupload/attributes-data.dictionary/state-data.dictionary), [List build uploads](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-apps-_id_-builduploads)). Whether an upload made with Transporter or Xcode appears in that list is not stated on the pages read, so an upload StoreGate cannot find is "not observed", never "not uploaded".
+- The review submission's state and each item's state ([ReviewSubmission](https://developer.apple.com/documentation/appstoreconnectapi/reviewsubmission/attributes-data.dictionary), [ReviewSubmissionItem](https://developer.apple.com/documentation/appstoreconnectapi/reviewsubmissionitem/attributes-data.dictionary)), and the version's state ([AppVersionState](https://developer.apple.com/documentation/appstoreconnectapi/appversionstate)).
+
+What it does not return: App Review's rejection message. The reference index (read 2026-12-10) lists no resource for it, so the reason is read on the screen.
+
+Read on the screen through browser use, and record what was seen:
+
+- Why a build failed, when the API gave no detail. In App Store Connect, open the app, then TestFlight, choose the platform, open Build Uploads and select the Status of that version and build number to see the errors, warnings and infos ([View builds and metadata](https://developer.apple.com/help/app-store-connect/manage-builds/view-builds-and-metadata), [Build upload statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses), read 2026-12-10). A failed upload's build number can be used again, per that page.
+- Why App Review rejected the version. Open the app, follow the link to the unresolved issues (View App Review Issues & Messages), open the submission under In Progress and choose Resolve to read the message and the guideline it names ([Reply to App Review messages](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/reply-to-app-review-messages), [Manage a submission with unresolved issues](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/manage-a-submission-with-unresolved-issues), read 2026-12-10). Record the guideline numbers with `record-rejection`. Replying, resubmitting and appealing stay with the person and need their approval.
+
 ## When the screen does not cooperate
 
 - A long text field can keep its old value after an automated fill. Type it with key input, save, reload and compare the saved text with the source.

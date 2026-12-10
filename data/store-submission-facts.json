@@ -1,6 +1,6 @@
 {
   "version": "2.4.0",
-  "updated": "2026-12-07",
+  "updated": "2026-12-10",
   "description": "What the store operators' own pages state about the items docs/SUBMISSION-INTAKE-MAP.md had left open. A verified entry names the page and the day it was read; an unverified one states no fact, only the open question.",
   "facts": [
     {
@@ -281,6 +281,68 @@
       "source_url": "https://support.google.com/googleplay/android-developer/answer/14316361",
       "verified_on": "2026-12-07",
       "source_note": "Read as the page's own text from Google, the store operator (hl=en), not a summary."
+    },
+    {
+      "id": "APPLE-BUILD-PROCESSING-STATE",
+      "store": "apple",
+      "status": "verified",
+      "fact": "Build.Attributes.processingState takes PROCESSING, FAILED, INVALID or VALID. The Build attributes have no field that says why processing failed.",
+      "source_url": "https://developer.apple.com/documentation/appstoreconnectapi/build/attributes-data.dictionary",
+      "verified_on": "2026-12-10",
+      "source_note": "Read as the JSON of Apple's own reference page."
+    },
+    {
+      "id": "APPLE-BUILD-UPLOAD-DETAILS",
+      "store": "apple",
+      "status": "verified",
+      "fact": "BuildUpload.Attributes.State holds state (AWAITING_UPLOAD, PROCESSING, FAILED, COMPLETE) and the lists errors, warnings and infos of StateDetail, each with code and description. GET /v1/apps/{id}/buildUploads filters by cfBundleShortVersionString, cfBundleVersion, platform and state.",
+      "source_url": "https://developer.apple.com/documentation/appstoreconnectapi/buildupload/attributes-data.dictionary/state-data.dictionary",
+      "verified_on": "2026-12-10",
+      "source_note": "Read as the JSON of Apple's own reference page. The endpoint and its filters were read on get-v1-apps-_id_-builduploads."
+    },
+    {
+      "id": "APPLE-BUILD-UPLOAD-SCOPE",
+      "store": "apple",
+      "status": "unverified",
+      "fact": "",
+      "source_url": "https://developer.apple.com/documentation/appstoreconnectapi/get-v1-apps-_id_-builduploads",
+      "open_question": "No page read says whether a build sent with Transporter or Xcode, rather than through the Build Uploads API, is listed by GET /v1/apps/{id}/buildUploads."
+    },
+    {
+      "id": "APPLE-BUILD-UPLOAD-SCREEN",
+      "store": "apple",
+      "status": "verified",
+      "fact": "In App Store Connect, TestFlight > Build Uploads shows each upload's status; selecting it shows its errors, warnings and information. A Failed upload can reuse its build number. Apple emails when a build is Processing, Failed or Complete, and a build still Processing after 24 hours may have an issue to report through Feedback Assistant or Apple.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/manage-builds/view-builds-and-metadata",
+      "verified_on": "2026-12-10",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary. The same statuses are on reference/app-uploads/build-upload-statuses."
+    },
+    {
+      "id": "APPLE-REVIEW-SUBMISSION-STATES",
+      "store": "apple",
+      "status": "verified",
+      "fact": "ReviewSubmission.Attributes.state takes READY_FOR_REVIEW, WAITING_FOR_REVIEW, IN_REVIEW, UNRESOLVED_ISSUES, CANCELING, COMPLETING or COMPLETE. ReviewSubmissionItem.Attributes.state takes READY_FOR_REVIEW, ACCEPTED, APPROVED, REJECTED or REMOVED. AppVersionState lists ACCEPTED, DEVELOPER_REJECTED, IN_REVIEW, INVALID_BINARY, METADATA_REJECTED, PENDING_APPLE_RELEASE, PENDING_DEVELOPER_RELEASE, PREPARE_FOR_SUBMISSION, PROCESSING_FOR_DISTRIBUTION, READY_FOR_DISTRIBUTION, READY_FOR_REVIEW, REJECTED, REPLACED_WITH_NEW_VERSION, WAITING_FOR_EXPORT_COMPLIANCE and WAITING_FOR_REVIEW.",
+      "source_url": "https://developer.apple.com/documentation/appstoreconnectapi/reviewsubmission/attributes-data.dictionary",
+      "verified_on": "2026-12-10",
+      "source_note": "Read as the JSON of Apple's own reference page. Also read: reviewsubmissionitem/attributes-data.dictionary and appversionstate."
+    },
+    {
+      "id": "APPLE-REJECTION-MESSAGE-API",
+      "store": "apple",
+      "status": "verified",
+      "fact": "The App Store Connect API reference index lists no resource that returns App Review's rejection message or its cited guideline (the App Review page, formerly Resolution Center). The API gives only the states.",
+      "source_url": "https://developer.apple.com/documentation/appstoreconnectapi",
+      "verified_on": "2026-12-10",
+      "source_note": "Read as the JSON of Apple's own reference page. The whole navigation index was searched for rejection, resolution, message and review resources."
+    },
+    {
+      "id": "APPLE-REJECTION-MESSAGE-SCREEN",
+      "store": "apple",
+      "status": "verified",
+      "fact": "When App Review or TestFlight App Review rejects an app, the message with the reason and the guideline is read and answered in App Store Connect: open the app, follow the unresolved issues link, then Resolve next to the submission under In Progress. The Account Holder, Admin or App Manager role can reply.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/reply-to-app-review-messages",
+      "verified_on": "2026-12-10",
+      "source_note": "Read as the page's own text from Apple, the store operator, not a summary. Also read: manage-a-submission-with-unresolved-issues and reference/app-and-submission-statuses."
     }
   ]
 }

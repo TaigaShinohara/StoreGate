@@ -3,8 +3,20 @@ import json
 import re
 import subprocess
 
+import apple_results
 from builds import run
 from stores import Apple, Google, StoreError
+
+
+def apple_results_readback(adapter, release, phase, remote):
+    """Build processing and App Review, read in the same pass as the version status. A failure here leaves the status
+    reading intact and says the results are unconfirmed."""
+    try:
+        return apple_results.read(adapter, release, phase, remote)
+    except StoreError as exc:
+        return {"outcome": "unconfirmed", "http_status": exc.status, "message": str(exc)}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {"outcome": "unconfirmed", "message": "ビルド処理と審査の結果を読み取れません。公式画面で対象版を照合してください。"}
 
 
 def store_readback(target, release, phase):
@@ -12,10 +24,11 @@ def store_readback(target, release, phase):
     try:
         if target["platform"] == "android":
             remote = Google(target).status(release)
-        else:
-            adapter = Apple(target)
-            remote = adapter.test_status(release) if phase == "test" else adapter.status(release)
-        return {"source": source, "outcome": "observed", "version": release["version"], **remote}
+            return {"source": source, "outcome": "observed", "version": release["version"], **remote}
+        adapter = Apple(target)
+        remote = adapter.test_status(release) if phase == "test" else adapter.status(release)
+        return {"source": source, "outcome": "observed", "version": release["version"], **remote,
+                "apple_results": apple_results_readback(adapter, release, phase, remote)}
     except StoreError as exc:
         return {"source": source, "outcome": "unconfirmed", "http_status": exc.status, "message": str(exc)}
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired):
