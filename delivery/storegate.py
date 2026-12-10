@@ -2061,12 +2061,12 @@ def parse():
     device_list = device_actions.add_parser("list", help="起動中のシミュレータ（--platform android ではadbにつながった端末）を一覧する（読み取りだけ）")
     device_list.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android はadbサーバーが動いているときだけ（adbサーバーは起動しない）")
     device_shot = device_actions.add_parser("shot", help="起動中のシミュレータ（--platform android ではAndroid端末）の画面を、PNG1枚として撮る")
-    device_shot.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android は画面を1枚撮る。--language（複数可）と --recreate を付けたときだけ、エミュレータのアプリ別言語を一時的に変えて元へ戻す（ステータスバーは変えない）")
+    device_shot.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android は画面を1枚撮る。--language（複数可）と --recreate を付けたときだけ、エミュレータのアプリ別言語を一時的に変えて元へ戻す。--clean-status-bar を付けたときだけ、エミュレータのステータスバーを撮影の間だけデモモードで固定して元へ戻す")
     device_shot.add_argument("--allow-physical", action="store_true", help="--platform android のとき、実機（エミュレータではない端末）を撮ってよいと明示する。画面に通知や個人情報が写ることがある")
     device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（iOSはUUID、Androidはシリアル）")
     device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
     device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（Androidはパッケージ名）。起動はしない")
-    device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す")
+    device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す。--platform android では、エミュレータだけ、SystemUIのデモモードで時刻10:10・Wi-Fi満タン・モバイル回線の表示なし・電池100%・通知アイコンなしに固定し、撮影後にデモモードを終えて sysui_demo_allowed を元の値へ戻す（既にデモモードなら変えずに止める）")
     device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。言語ごとに地域も渡すときは、en=en_GB のように「言語=地域」の形にする。撮影後は言語の指定なしで1回だけ再起動し直す Androidでも複数回指定でき（最大10個。en-GB のように地域も含めた言語タグで、「言語=地域」の形は使えない）、--app と --recreate が必要。アプリを再起動せず、端末のアプリ別言語を言語ごとに一時的に変えて撮り、全部撮り終えた後に元の値へ1回だけ戻す。1つなら <出力先> に、複数なら <出力先>/<言語>/ に入れる")
     device_shot.add_argument("--recreate", action="store_true", help="--platform android で --language を使うために、端末に残るアプリ別言語の設定を一時的に変えて、アプリの画面（Activity）を作り直させてよいと明示する。撮影後に元の値へ戻す。エミュレータだけ（Android 13以降）")
     device_shot.add_argument("--relaunch", action="store_true", help="--language のためにアプリを終了して起動し直してよいと明示する（再起動前の画面には戻らない）")
@@ -2294,11 +2294,12 @@ def execute(folder, db, args, *, already_locked=False):
         if args.device_action == "import":
             return {"device_capture": import_capture(db, args)}
         if android:
-            android_capture.refuse_ios_options(args.clean_status_bar, args.relaunch, args.locale,
+            android_capture.refuse_ios_options(args.relaunch, args.locale,
                                                require_system_language=getattr(args, "require_system_language", False),
                                                open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))
             return {"device_capture": android_capture.shot(args.device, args.out, args.app, folder, ROOT, allow_physical=args.allow_physical,
-                                                           language=args.language, recreate=args.recreate, wait=args.wait)}
+                                                           language=args.language, recreate=args.recreate, wait=args.wait,
+                                                           clean_status_bar=args.clean_status_bar)}
         if getattr(args, "allow_physical", False) or getattr(args, "recreate", False):
             raise ValueError("--allow-physical と --recreate は、--platform android のときだけ指定できます。")
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False), open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))}

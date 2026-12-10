@@ -1,9 +1,11 @@
-"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 to A3).
+"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 to A4).
 
 This is the Android side of device-capture. Stage A1 lists the connected devices and takes one PNG; it changes nothing on the
 device. Stage A2 (--language with --recreate) first sets the app's own language on an emulator, takes the picture and puts the
 language back. Stage A3 gives --language more than once: one picture per language, each in a folder of its own, and the
-language put back once at the end (see `take_languages`). Nothing here boots an emulator, starts or stops an app, installs, uninstalls, pushes,
+language put back once at the end (see `take_languages`). Stage A4 (--clean-status-bar) puts the status bar of an emulator in
+SystemUI's demo mode with fixed values for the pictures and takes it out again at the end (see `tidy_status_bar`), around the
+language changes when both are asked for. Nothing here boots an emulator, starts or stops an app, installs, uninstalls, pushes,
 pulls, reboots or erases anything, and it never starts, stops or replaces the adb server: a server that is not running is
 reported and left alone, and so is one whose version differs from the SDK's adb (an adb client replaces such a server, which
 would take it from Android Studio and every other tool using it).
@@ -12,7 +14,7 @@ Every call is the SDK's own `adb` at a path found in the SDK folders (never in P
 environment built from scratch and no shell. A call runs only when it has exactly one of the shapes in `allowed_shape`, and a
 device serial, a package name or a list of language tags is checked against a pattern first. `-s <serial>` is always given,
 because adb refuses to guess among several devices. A phone (a serial that is not `emulator-<port>`) is used only when the person
-says so with --allow-physical, and its language is never changed.
+says so with --allow-physical, and its language and its status bar are never changed.
 
 The pictures go only to the folder given with --out, which is outside the StoreGate workspace and repository and is not a store
 pack. A file is never replaced. Nothing is saved in StoreGate: the result names paths, sizes and hashes, and nothing is stored
@@ -60,6 +62,32 @@ UNKNOWN_PACKAGE = "Unknown package"
 # Seconds between setting the language and the picture. Read on a real emulator on 2026-12-09 (API 35, Settings app, a Mac with a
 # load average near 2): the picture is black at once, still changing 1 second later, and the same from 2 seconds on. 5 leaves room.
 WAIT_DEFAULT = 5
+# The status bar's demo mode (stage A4). SystemUI's own documentation (packages/SystemUI/docs/demo_mode.md) gives the setting and
+# the broadcast; its source, read on 2026-12-10, gives the rest: the broadcast is only acted on while the setting allows it (so
+# `exit` has to come before the setting is put back), and the state lives in SystemUI's memory, readable only from its dump
+# (DemoModeController). The values are those of Android's own demo-mode switch (DemoModeFragment), except two, for reasons given
+# in docs/DEVICE-CAPTURE.md: the clock is the switch's fixed fallback 10:10 rather than the Android version as an hour, and the
+# mobile signal is hidden. All of it was run on a real emulator on 2026-12-10.
+DEMO_ALLOWED = "sysui_demo_allowed"
+DEMO_ALLOWED_VALUES = ("null", "0", "1")
+DEMO_ACTION = "com.android.systemui.demo"
+DEMO_DUMP = ["shell", "dumpsys", "activity", "service", "com.android.systemui/.SystemUIService", "DemoModeController"]
+DEMO_HIDDEN_ICONS = ("volume", "bluetooth", "location", "alarm", "zen", "sync", "tty", "eri", "mute", "speakerphone", "managed_profile")
+DEMO_ENTER = ["-e", "command", "enter"]
+DEMO_EXIT = ["-e", "command", "exit"]
+DEMO_TIDY = [["-e", "command", "clock", "-e", "hhmm", "1010"],
+             ["-e", "command", "network", "-e", "wifi", "show", "-e", "level", "4", "-e", "fully", "true", "-e", "mobile", "hide"],
+             ["-e", "command", "battery", "-e", "level", "100", "-e", "plugged", "false"],
+             ["-e", "command", "status", *[word for icon in DEMO_HIDDEN_ICONS for word in ("-e", icon, "hide")]],
+             ["-e", "command", "notifications", "-e", "visible", "false"]]
+DEMO_FIXED = {"clock": "10:10", "wifi_level": 4, "wifi_fully_connected": True, "mobile": "hidden", "battery_level": 100,
+              "battery_plugged": False, "notification_icons": "hidden", "hidden_status_icons": list(DEMO_HIDDEN_ICONS)}
+DEMO_STATE = re.compile(r"^\s*(isInDemoMode|isDemoModeAllowed)=(true|false)\s*$", re.M)
+# SystemUI takes the setting and the broadcast on its own thread, so each is read back until it shows: every half second, 10 times.
+DEMO_TRIES, DEMO_POLL = 10, 0.5
+# Seconds after entering before the values are sent, and after them before the first picture. The first `network` sent at once
+# after the first entry since boot lost its signal level on the emulator below; 1 second each side gave the values every time.
+DEMO_SETTLE = 1
 DEVICE_LIST_HEADER = "List of devices attached"
 OPTIONS = re.compile(r"([a-z_]+):(\S+)")
 NO_ADB = ("AndroidのSDKのadbが見つかりません。Android Studioなどで SDK Platform-Tools を入れ、環境変数 ANDROID_HOME か "
@@ -110,6 +138,13 @@ def allowed_shape(args):
         if len(rest) == 5:
             return valid_package(rest[4])
         return len(rest) == 7 and valid_package(rest[4]) and rest[5] == "--locales" and valid_locale_list(rest[6])
+    # The status bar's demo mode (stage A4): its one setting read, allowed, put back to 0 or deleted; SystemUI's dump of it;
+    # and the broadcast with exactly the fixed extras, never others.
+    if rest in (["shell", "settings", "get", "global", DEMO_ALLOWED], ["shell", "settings", "put", "global", DEMO_ALLOWED, "1"],
+                ["shell", "settings", "put", "global", DEMO_ALLOWED, "0"], ["shell", "settings", "delete", "global", DEMO_ALLOWED], DEMO_DUMP):
+        return True
+    if rest[:5] == ["shell", "am", "broadcast", "-a", DEMO_ACTION]:
+        return rest[5:] in (DEMO_ENTER, DEMO_EXIT, *DEMO_TIDY)
     return False
 
 
@@ -300,9 +335,9 @@ def grab(adb_path, serial, folder):
             folder.rmdir()
 
 
-def refuse_ios_options(clean_status_bar, relaunch, locale, require_system_language=False, open_url=None, open_wait=None):
+def refuse_ios_options(relaunch, locale, require_system_language=False, open_url=None, open_wait=None):
     """The options of the simulator command that Android does not take. Refused before anything is called."""
-    given = [name for name, value in (("--clean-status-bar", clean_status_bar), ("--relaunch", relaunch), ("--locale", locale),
+    given = [name for name, value in (("--relaunch", relaunch), ("--locale", locale),
                                       ("--require-system-language", require_system_language), ("--open-url", open_url),
                                       ("--open-wait", open_wait is not None)) if value]
     if not given:
@@ -313,7 +348,7 @@ def refuse_ios_options(clean_status_bar, relaunch, locale, require_system_langua
     if "--locale" in given:
         hint += " 地域は、--language に en-GB のように地域まで含めた言語タグで渡します。"
     raise ValueError("、".join(given) + " は、Androidでは使えません。Androidで使えるのは、--language（"
-                     f"{LANGUAGES_MAX}個まで）・--recreate・--wait だけで、ステータスバーは変えません。" + hint)
+                     f"{LANGUAGES_MAX}個まで）・--recreate・--wait・--clean-status-bar です。" + hint)
 
 
 def check_language_options(language, recreate, wait, app):
@@ -490,7 +525,171 @@ def take_languages(adb_path, serial, folder, plan, original, taken):
             folder.rmdir()
 
 
-def language_notes(plan, original, state):
+def read_demo_allowed(adb_path, serial):
+    """The value of `sysui_demo_allowed`: None when it was never set (the device prints `null`), "0" or "1". Any other value
+    stops the run before anything is changed: putting it back is only sure for these three."""
+    code, out, _ = adb(adb_path, ["-s", serial, "shell", "settings", "get", "global", DEMO_ALLOWED], 15)
+    value = out.strip()
+    if code or value not in DEMO_ALLOWED_VALUES:
+        raise ValueError(f"ステータスバーのデモモードの設定（{DEMO_ALLOWED}）を読めなかったか、想定外の値でした。"
+                         "元の値へ確実に戻せないため、変更せずに中止しました。")
+    return None if value == "null" else value
+
+
+def write_demo_allowed(adb_path, serial, value):
+    """Allow the demo mode ("1"), or put the setting back: "0", or deleted when it was never set. What the device then holds is
+    only known by reading it back."""
+    tail = ["delete", "global", DEMO_ALLOWED] if value is None else ["put", "global", DEMO_ALLOWED, value]
+    code, _, _ = adb(adb_path, ["-s", serial, "shell", "settings", *tail], 15)
+    if code:
+        raise ValueError(f"ステータスバーのデモモードの設定（{DEMO_ALLOWED}）を変えられませんでした。")
+
+
+def read_demo_state(adb_path, serial):
+    """(in the demo mode, the demo mode allowed), as SystemUI says in its own dump. The state is kept in SystemUI's memory, not
+    in a setting, so this is the only place that tells. A dump without exactly one of each line is not guessed at."""
+    code, out, _ = adb(adb_path, ["-s", serial, *DEMO_DUMP], 15)
+    found = DEMO_STATE.findall(out)
+    names = [name for name, _ in found]
+    if code or sorted(names) != ["isDemoModeAllowed", "isInDemoMode"]:
+        raise ValueError("ステータスバーのデモモードの状態を読めませんでした（この端末のSystemUIが想定と違うのかもしれません）。")
+    values = dict(found)
+    return values["isInDemoMode"] == "true", values["isDemoModeAllowed"] == "true"
+
+
+def wait_demo_state(adb_path, serial, wanted):
+    """Whether SystemUI comes to the state `wanted` (a function of `read_demo_state`) within DEMO_TRIES reads."""
+    for attempt in range(DEMO_TRIES):
+        if wanted(*read_demo_state(adb_path, serial)):
+            return True
+        if attempt + 1 < DEMO_TRIES:
+            time.sleep(DEMO_POLL)
+    return False
+
+
+def demo_broadcast(adb_path, serial, extras):
+    """Send one demo-mode broadcast. It says it was sent, not that SystemUI acted on it: entering and leaving are read back from
+    the dump, and the values are seen only in the picture."""
+    code, out, _ = adb(adb_path, ["-s", serial, "shell", "am", "broadcast", "-a", DEMO_ACTION, *extras], 15)
+    if code or "Broadcast completed" not in out:
+        raise ValueError("ステータスバーのデモモードへの指示を送れませんでした。")
+
+
+def show_allowed(value):
+    return "未設定" if value is None else value
+
+
+def bar_restore_command(adb_path, serial, original):
+    """The commands that take the status bar out of the demo mode and put the setting back by hand, in the order that works from
+    any point: the broadcast is only acted on while the setting allows it, so it is allowed first and put back last."""
+    head = f"{quoted(str(adb_path))} -s {serial} shell"
+    words = [f"{head} settings put global {DEMO_ALLOWED} 1", f"{head} am broadcast -a {DEMO_ACTION} {' '.join(DEMO_EXIT)}"]
+    if original is None:
+        words.append(f"{head} settings delete global {DEMO_ALLOWED}")
+    elif original == "0":
+        words.append(f"{head} settings put global {DEMO_ALLOWED} 0")
+    return " && ".join(words)
+
+
+def tidy_status_bar(adb_path, serial, bar):
+    """Put the status bar in the demo mode with the fixed values, unless it already is in it: someone else's demo mode would be
+    ended by ours, so that stops the run before anything is changed. `bar` says from which point a restore is owed."""
+    original = read_demo_allowed(adb_path, serial)
+    try:
+        in_demo, _ = read_demo_state(adb_path, serial)
+    except ValueError as error:
+        # Seen on an emulator: for about a minute after sys.boot_completed, SystemUI's dump answers only with a timeout.
+        raise ValueError(f"{error}端末を起動した直後は、SystemUIがまだ応えないことがあります。1分ほど待ってからやり直してください。"
+                         "端末の設定や表示は何も変えていません。") from None
+    if in_demo:
+        raise ValueError("この端末のステータスバーは、既にデモモードになっています。終わらせると元の表示に戻せないため、"
+                         "変更せずに中止しました。`--clean-status-bar` なしで撮るか、自分でデモモードを終えてから実行してください。")
+    bar["original"] = {DEMO_ALLOWED: original, "in_demo_mode": False}
+    print(f"[device-capture] ステータスバーを一時的にデモモードで固定します。変える前の {DEMO_ALLOWED}: {show_allowed(original)}。"
+          f"途中で強制終了したときは、次で元に戻せます: {bar_restore_command(adb_path, serial, original)}", file=sys.stderr, flush=True)
+    bar["changed"] = True  # From here a restore is owed, even when a call below fails part way.
+    if original != "1":
+        write_demo_allowed(adb_path, serial, "1")
+        if not wait_demo_state(adb_path, serial, lambda in_demo, allowed: allowed):
+            raise ValueError("ステータスバーのデモモードを許可しましたが、SystemUIが受け取りませんでした。撮らずに中止しました。")
+    demo_broadcast(adb_path, serial, DEMO_ENTER)
+    if not wait_demo_state(adb_path, serial, lambda in_demo, allowed: in_demo):
+        raise ValueError("ステータスバーのデモモードに入れませんでした（SystemUIが指示を受け付けませんでした）。撮らずに中止しました。")
+    time.sleep(DEMO_SETTLE)
+    for extras in DEMO_TIDY:
+        demo_broadcast(adb_path, serial, extras)
+    time.sleep(DEMO_SETTLE)
+
+
+def restore_status_bar(adb_path, serial, bar):
+    """Take the status bar out of the demo mode, and only once SystemUI says it is out, put the setting back: put back first,
+    the broadcast that ends the demo mode would be ignored and the bar would stay fixed until SystemUI restarts. Read back both.
+    Says how to do it by hand when that fails."""
+    if not bar["changed"]:
+        return
+    original = bar["original"][DEMO_ALLOWED]
+    try:
+        demo_broadcast(adb_path, serial, DEMO_EXIT)
+        if not wait_demo_state(adb_path, serial, lambda in_demo, allowed: not in_demo):
+            raise ValueError()
+        if original != "1":
+            write_demo_allowed(adb_path, serial, original)
+        bar["restored"] = read_demo_allowed(adb_path, serial) == original
+    except ValueError:
+        bar["restored"] = False
+    if not bar["restored"]:
+        bar["restore_command"] = bar_restore_command(adb_path, serial, original)
+
+
+def take(adb_path, serial, folder, plan, original, tidy):
+    """The pictures: one, or one per language. With `tidy` the status bar is put in the demo mode once before anything else and
+    taken out once after everything else, the app's languages being put back first, whether it worked or not (an interrupt and a
+    terminate signal included). Returns the files, the languages' story and the status bar's."""
+    bar = {"requested": True, "changed": False, "restored": None} if tidy else None
+    files, state = [], None
+    saved = catch_signals() if tidy else {}
+    try:
+        try:
+            if tidy:
+                tidy_status_bar(adb_path, serial, bar)
+            if plan is None:
+                files.append(grab(adb_path, serial, folder))
+            else:
+                state = take_languages(adb_path, serial, folder, plan, original, files)
+        except BaseException as error:
+            if bar is not None:
+                restore_status_bar(adb_path, serial, bar)
+                owed = bar.get("restore_command")
+                if owed and isinstance(error, ValueError):
+                    raise ValueError(f"{error} さらに、ステータスバーを元に戻せませんでした。次を実行して戻してください: {owed}") from None
+                if owed:
+                    print(f"[device-capture] ステータスバーを元に戻せませんでした。次を実行して戻してください: {owed}", file=sys.stderr, flush=True)
+            raise
+        if bar is not None:
+            restore_status_bar(adb_path, serial, bar)
+        return files, state, bar
+    finally:
+        release_signals(saved)
+
+
+def bar_notes(bar):
+    """What the person has to know about a status bar put in the demo mode."""
+    fixed = ("時刻10:10、Wi-Fiの電波4本（接続済み）、モバイル回線の表示なし、電池100%（充電なし）、通知アイコンなし、"
+             "音量・Bluetooth・位置情報・アラームなどのアイコンなし")
+    original = show_allowed(bar["original"][DEMO_ALLOWED])
+    if bar["restored"]:
+        notes = [f"ステータスバーを撮影の間だけデモモードで固定しました（{fixed}）。撮影後にデモモードを終え、{DEMO_ALLOWED} を"
+                 f"元の値（{original}）に戻して、読み戻して確かめました。"]
+    else:
+        notes = [f"ステータスバーを撮影の間だけデモモードで固定しました（{fixed}）。撮影後に元へ戻せませんでした。"
+                 "次を実行して戻してください: " + bar["restore_command"]]
+    notes.append("固定したのはステータスバーの表示だけです。通知そのもの（画面の上に出る通知や通知のパネル）、ナビゲーションバー、"
+                 "アプリの画面の中身は変えていません。デモモードは指示を受け付けたかしか返さないため、固定した値が表示されたかは"
+                 "読み戻していません。撮った画像で確かめてください。")
+    return notes
+
+
+def language_notes(plan, original, state, tidy=False):
     """What the person has to know about a language shot: what was changed on the device, what was put back, what was not checked."""
     languages = [item["language"] for item in plan["items"]]
     names = "、".join(f"「{language}」" for language in languages)
@@ -519,7 +718,7 @@ def language_notes(plan, original, state):
     notes.append("アプリがその言語を持っているかは確認していません。持っていない言語を指定しても端末は何も言わず、アプリの既定の言語のまま表示されます。"
                  "撮った画像で確かめてください。")
     notes.append("端末全体の言語は変えていません。キーボードや権限のダイアログなど、アプリの外の表示は端末の言語のままです。"
-                 "ステータスバー（時刻・電波・電池）や通知も、変えていないので写ったままです。")
+                 + ("" if tidy else "ステータスバー（時刻・電波・電池）や通知も、変えていないので写ったままです。"))
     return notes
 
 
@@ -579,9 +778,9 @@ def content_notes(files, plan):
     return notes
 
 
-def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None):
-    """The whole command for one shot, or for one shot per language. Nothing is changed on the device unless a language was asked
-    for and every check before it passed, and nothing is written unless the checks pass."""
+def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None, clean_status_bar=False):
+    """The whole command for one shot, or for one shot per language. Nothing is changed on the device unless a language or a
+    clean status bar was asked for and every check before it passed, and nothing is written unless the checks pass."""
     if not valid_serial(serial):
         raise ValueError("--device は、`device-capture list --platform android` に出た端末のシリアルを指定してください。")
     if app is not None and not valid_package(app):
@@ -603,6 +802,9 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     if plan is not None and device["kind"] != "emulator":
         raise ValueError("言語を変えて撮れるのは、エミュレータだけです。実機のアプリ別言語は、--allow-physical を付けても変えません。"
                          "言語を変えずに撮るときは --language と --recreate を外してください。")
+    if clean_status_bar and device["kind"] != "emulator":
+        raise ValueError("ステータスバーを整えて撮れるのは、エミュレータだけです。実機のステータスバーは、--allow-physical を付けても変えません。"
+                         "整えずに撮るときは --clean-status-bar を外してください。")
     if device["needs_allow_physical"] and not allow_physical:
         raise ValueError("その端末は実機（エミュレータではない端末）です。画面に通知や個人情報が写ることがあるため、"
                          "実機を撮るときだけ --allow-physical を付けてください。")
@@ -620,19 +822,18 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
                              "自分で起動し、撮る画面まで進めてから実行してください。")
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
-    if plan is None:
-        files, state, original = [grab(adb_path, serial, folder)], None, None
-    else:
-        original, files = read_app_locales(adb_path, serial, app), []
-        state = take_languages(adb_path, serial, folder, plan, original, files)
+    original = read_app_locales(adb_path, serial, app) if plan is not None else None
+    files, state, bar = take(adb_path, serial, folder, plan, original, clean_status_bar)
     for file in files:
         file["content_check"] = check_content(file["path"])
     sizes = [play_sizes.describe_play_size(file["width"], file["height"], file["color_type"], file["alpha"], file["bytes"]) for file in files]
     size = sizes[0]
-    if plan is None:
+    if bar is not None:
+        notes.extend(bar_notes(bar))
+    if plan is None and bar is None:
         notes.append("端末の設定や表示は変えていません。ステータスバー（時刻・電波・電池）や通知は、写ったままです。")
-    else:
-        notes.extend(language_notes(plan, original, state))
+    elif plan is not None:
+        notes.extend(language_notes(plan, original, state, tidy=bar is not None))
     identical, same_notes = identical_notes(files)
     notes.extend(same_notes)
     if len({(file["width"], file["height"]) for file in files}) > 1:
@@ -645,6 +846,8 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     single = len(files) == 1
     result = {"device": {**device, "api_level": api}, "app": app, **({"file": files[0]} if single else {"files": files}),
               "size": size, "adb": info, "notes": notes}
+    if bar is not None:
+        result["status_bar"] = {**bar, "fixed": dict(DEMO_FIXED, hidden_status_icons=list(DEMO_HIDDEN_ICONS))}
     if plan is not None:
         summary = {"original": original, "wait_seconds": plan["wait"], "restored": state["restored"]}
         if single:
