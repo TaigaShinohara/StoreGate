@@ -100,6 +100,24 @@ def validate_provenance(d, did, today):
         )
 
 
+def validate_pattern_source(p, pid, today):
+    """A pattern changed on the strength of a page names that page and the day it was read."""
+    if not any(k in p for k in ("source_url", "verified_on", "source_note")):
+        return
+    url = str(p.get("source_url") or "").strip()
+    if not url.startswith("https://"):
+        errors.append(f"{pid} has a source_url that is not an https address")
+    day = parse_day(p.get("verified_on"))
+    if not day:
+        errors.append(f"{pid} needs verified_on as YYYY-MM-DD beside its source_url")
+    elif day > today:
+        errors.append(f"{pid} has verified_on {day} in the future")
+    elif (today - day).days > SOURCE_STALE_DAYS:
+        warnings.append(f"{pid} source was last read {(today - day).days} days ago on {day}. Re-read {url}")
+    if "source_note" in p and not str(p["source_note"] or "").strip():
+        errors.append(f"{pid} has an empty source_note. Remove it or say what was read")
+
+
 def validate_deadline_dates(d, did, today):
     """Date order, and an owner for a deadline that has passed (#660)."""
     eff, mand, enf = (
@@ -154,6 +172,7 @@ def main():
                 errors.append(f"{pid} has invalid severity {p.get('severity')}")
             if p.get("platform") not in PLATFORMS:
                 errors.append(f"{pid} has invalid platform {p.get('platform')}")
+            validate_pattern_source(p, pid, datetime.datetime.now(datetime.timezone.utc).date())
 
     # 2. Validate recipes
     if os.path.exists(RECIPES):

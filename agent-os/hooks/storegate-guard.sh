@@ -41,7 +41,14 @@ resolve_helper() {
 mark_incomplete() { CHECKS_INCOMPLETE="${CHECKS_INCOMPLETE:+$CHECKS_INCOMPLETE; }$1"; }
 FILELIST=""
 REPORT=""; REPORT_DEGRADED=0
-cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
+cleanup() {
+  local b="${FL_BASE:-$FILELIST}" s
+  if [ -n "$b" ]; then
+    for s in "" .apple .android; do rm -f "$b$s" "$b$s.blob" "$b$s.code" "$b$s.impl" 2>/dev/null; done
+    rm -f "$b.manifest" "$b.list" 2>/dev/null; rm -rf "$b.pp" 2>/dev/null
+  fi
+  [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true
+}
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -640,7 +647,7 @@ app_behavior_files() {
   local file
   while IFS= read -r file; do
     # Local signing and store authentication templates describe tooling, not app behavior.
-    case "${file#"${DIR%/}"/}" in
+    case "$(rel_path "$file")" in
       auth/*.example.json)
         if grep -Eq '"local_auth"[[:space:]]*:' "$file" &&
            grep -Eq '"secret_references"[[:space:]]*:' "$file" &&
@@ -681,6 +688,72 @@ release_string_has() {
   # machine. Draining all input with plain grep and returning its status is deterministic.
 }
 
+# A scanned file relative to the scanned folder. A preprocessed copy (preprocess_sources) reads as its original.
+rel_path() {
+  if [ -n "${PP_DIR:-}" ] && [ "${1#"$PP_DIR"/}" != "$1" ]; then printf '%s' "${1#"$PP_DIR"/}"; else printf '%s' "${1#"${DIR%/}"/}"; fi
+}
+
+# Objective-C and C code inside an #if that the package's own defines rule out is not compiled, so it is not in the
+# binary and cannot use an API (Apple QA1937 holds the app responsible for what its libraries use, not for dead code).
+# scripts/guard-context.py writes a copy with those lines blank, line numbers kept, and the list points at the copy.
+# A condition it cannot decide stays live. Without the helper or Python every line is read as before.
+preprocess_sources() {
+  local helper map
+  PP_DIR=""
+  rm -rf "$FL_BASE.pp" 2>/dev/null
+  [ -s "$FILELIST" ] && grep -Eq '\.(m|mm|h)$' "$FILELIST" || return 0
+  helper="$(resolve_helper guard-context.py || true)"
+  [ -n "$helper" ] && tool_ok python3 -c pass && mkdir -p "$FL_BASE.pp" 2>/dev/null || return 0
+  map="$(python3 "$helper" preprocess "$FILELIST" "${DIR%/}" "$FL_BASE.pp" 2>/dev/null)" || return 0
+  [ -n "$map" ] || return 0
+  if awk -F '\t' 'NR == FNR { if (NF == 2) copy[$1] = $2; next } { print (($0 in copy) ? copy[$0] : $0) }' \
+       - "$FILELIST" > "$FL_BASE.list" 2>/dev/null <<< "$map" && mv "$FL_BASE.list" "$FILELIST" 2>/dev/null; then
+    PP_DIR="$FL_BASE.pp"
+  fi
+}
+
+# Each platform block reads that platform's files and the shared ones (Dart, JS, JSON, YAML), never the other
+# platform's: an Android rule once fired on a macOS plugin's Swift, an Apple rule on an Android plugin's Java.
+# The first folder named for a platform decides (Flutter plugins keep ios, darwin, macos and android apart, Kotlin
+# Multiplatform keeps iosMain, androidMain and commonMain apart), then the file type. linux and windows are neither.
+scope_lists() {
+  : > "$FL_BASE.apple" 2>/dev/null; : > "$FL_BASE.android" 2>/dev/null
+  awk -v root="${DIR%/}/" -v pp="${PP_DIR:+$PP_DIR/}" -v out="$FL_BASE" '
+    { rel = $0
+      if (pp != "" && index(rel, pp) == 1) rel = substr(rel, length(pp) + 1)
+      else if (index(rel, root) == 1) rel = substr(rel, length(root) + 1)
+      n = split(rel, seg, "/"); k = ""
+      for (i = 1; i < n && k == ""; i++) {
+        s = seg[i]
+        if (s == "android" || s == "androidMain") k = "android"
+        else if (s == "ios" || s == "darwin" || s == "macos" || s == "iosMain" || s == "appleMain" || s == "macosMain" || s == "iosApp") k = "apple"
+        else if (s == "linux" || s == "windows") k = "other"
+        else if (s == "commonMain") k = "shared"
+      }
+      if (k == "") {
+        f = seg[n]
+        if (f ~ /\.(swift|m|mm|h|plist|pbxproj|xcconfig|entitlements|xcprivacy)$/) k = "apple"
+        else if (f ~ /\.(java|kt)$/ || f == "AndroidManifest.xml") k = "android"
+        else k = "shared"
+      }
+      if (k == "apple" || k == "shared") print > (out ".apple")
+      if (k == "android" || k == "shared") print > (out ".android")
+    }' "$FL_BASE" 2>/dev/null
+}
+SCOPE=all; ALL_STATE=""
+use_scope() {  # use_scope apple|android|all. Every grep_has, code_has, impl_has and hit_file then reads that list
+  [ "$1" = "$SCOPE" ] && return 0
+  [ "$SCOPE" = all ] && ALL_STATE="${BLOB_OK:-0}|${CODE_STATE:-}|${CODE_OK:-0}"
+  SCOPE="$1"
+  if [ "$1" = all ]; then
+    local rest="${ALL_STATE#*|}"
+    FILELIST="$FL_BASE"; BLOB_OK="${ALL_STATE%%|*}"; CODE_STATE="${rest%%|*}"; CODE_OK="${rest#*|}"
+    return 0
+  fi
+  FILELIST="$FL_BASE.$1"; CODE_STATE=""; CODE_OK=0
+  build_blob
+}
+
 # Prints the first file and line that match, relative to the scanned folder.
 hit_file() {
   [ -s "$FILELIST" ] || return 0
@@ -693,7 +766,7 @@ hit_file() {
   esac
   [ -n "$f" ] || return 0
   n="$(grep -En -m1 -e "$2" "$f" 2>/dev/null | cut -d: -f1)"
-  printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+  printf '%s%s' "$(rel_path "$f")" "${n:+:$n}"
 }
 
 # Pub shows a package's funding list on its package page. Keep other matching
@@ -711,10 +784,47 @@ donation_link_location() {
         match="$(grep -En -m1 -e "$1" "$file" 2>/dev/null)" ;;
     esac
     if [ -n "$match" ]; then
-      printf '%s:%s' "${file#"${DIR%/}"/}" "${match%%:*}"
+      printf '%s:%s' "$(rel_path "$file")" "${match%%:*}"
       return
     fi
   done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIls -e "$1" 2>/dev/null)
+}
+
+# A finding someone reviewed can be held until a date with a Fleet Sweep waiver (docs/FLEET-SWEEP.md). The ledger is
+# named by STOREGATE_WAIVERS, the app by STOREGATE_WAIVER_APP (the project folder's name by default), and
+# scripts/guard-context.py applies Fleet Sweep's own rules: every field filled in, at most 180 days, two waivers for
+# one finding cancel out. A waiver matches the severity, id and file. line exactly, so a moved or changed finding
+# is reported again. A held finding is listed, never counted, and never makes an incomplete scan complete.
+WAIVER_ROWS=""; WAIVER_USED=""; F_WAIVED=()
+load_waivers() {
+  [ -n "${STOREGATE_WAIVERS:-}" ] || return 0
+  local helper rows app="${STOREGATE_WAIVER_APP:-${PROJECT_ROOT##*/}}"
+  helper="$(resolve_helper guard-context.py || true)"
+  if [ -z "$helper" ] || ! tool_ok python3 -c pass; then
+    echo "Waivers. $STOREGATE_WAIVERS was not read, scripts/guard-context.py or Python 3 is missing, so no finding is held."
+    return 0
+  fi
+  rows="$(python3 "$helper" waivers "$STOREGATE_WAIVERS" "$app" 2>/dev/null)"
+  WAIVER_ROWS="$(awk -F '\t' '$1 == "ok" && NF == 6' <<< "$rows")"
+  echo "Waivers. $(grep -c . <<< "$WAIVER_ROWS") usable for app $app in $STOREGATE_WAIVERS"
+  awk -F '\t' '$1 == "problem" { print "Waiver not applied. " $2 }' <<< "$rows"
+}
+waived() {  # waived severity id file. 0 and the hold recorded when a usable waiver names exactly this finding
+  [ -n "$WAIVER_ROWS" ] || return 1
+  local row
+  row="$(W_SEV="$1" W_ID="$2" W_FILE="${3:--}" awk -F '\t' '$2 == ENVIRON["W_SEV"] && $3 == ENVIRON["W_ID"] && $4 == ENVIRON["W_FILE"] { print; exit }' <<< "$WAIVER_ROWS")"
+  [ -n "$row" ] || return 1
+  WAIVER_USED="$WAIVER_USED|$1"$'\t'"$2"$'\t'"${3:--}|"
+  IFS=$'\t' read -r _ _ _ _ W_EXPIRES W_BY <<< "$row"
+  F_WAIVED+=("  Waived. $1 $2 at ${3:-app level}, held until $W_EXPIRES, reviewed by $W_BY")
+}
+unused_waivers() {  # a waiver that matched nothing in this run
+  [ -n "$WAIVER_ROWS" ] || return 0
+  local _ sev id file
+  while IFS=$'\t' read -r _ sev id file _ _; do
+    case "$WAIVER_USED" in *"|$sev"$'\t'"$id"$'\t'"$file|"*) continue ;; esac
+    echo "Waiver unused. $sev $id at $([ "$file" = - ] && echo 'app level' || echo "$file") was not reported in this run. Retire it once no platform reports it."
+  done <<< "$WAIVER_ROWS"
 }
 
 # Findings are held and printed by flush_findings, critical first (issue #842).
@@ -724,6 +834,7 @@ finding() {  # severity id title fix [src|manifest|config regex]. The optional p
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
   FOUND_IDS="$FOUND_IDS|$1:$2|"
   if [ "${5:-}" = path ]; then w="${6:-}"; else [ -n "${5:-}" ] && w="$(hit_file "$5" "${6:-}")"; fi
+  waived "$1" "$2" "$w" && return 0
   case "$1" in
     critical) CRIT=$((CRIT+1)); t="  [CRITICAL] $2  $3" ;;
     high)     HIGH=$((HIGH+1)); t="  [HIGH]     $2  $3" ;;
@@ -735,8 +846,8 @@ finding() {  # severity id title fix [src|manifest|config regex]. The optional p
 }
 flush_findings() {
   local t
-  for t in ${F_CRIT[@]+"${F_CRIT[@]}"} ${F_HIGH[@]+"${F_HIGH[@]}"} ${F_MED[@]+"${F_MED[@]}"}; do printf '%s\n' "$t"; done
-  F_CRIT=(); F_HIGH=(); F_MED=()
+  for t in ${F_CRIT[@]+"${F_CRIT[@]}"} ${F_HIGH[@]+"${F_HIGH[@]}"} ${F_MED[@]+"${F_MED[@]}"} ${F_WAIVED[@]+"${F_WAIVED[@]}"}; do printf '%s\n' "$t"; done
+  F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=()
 }
 
 # Cross-platform apps reach StoreKit and Play Billing through a plugin, so the native symbols never
@@ -761,6 +872,7 @@ find_tree() {  # find "$DIR" <expr>, the whole tree as before, minus the nested 
 }
 FILELIST="$(mktemp 2>/dev/null)" || FILELIST=""
 { [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="/tmp/ascg.$$"
+FL_BASE="$FILELIST"   # the whole list. A platform block reads $FL_BASE.apple or $FL_BASE.android through use_scope
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
   NOTE="NOT CHECKED. The guard could not create its scan buffer in ${TMPDIR:-/tmp}, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
@@ -802,6 +914,7 @@ done < <(find_app 6 -name 'build.gradle.kts' -o -name 'build.gradle' -o -name 'l
 }
 
 scan_tree() {
+use_scope all
 PLATFORM_PRUNE=()
 if [ -f "$DIR/pubspec.yaml" ]; then
   case "$STANDALONE_TARGET" in
@@ -836,6 +949,8 @@ find "$DIR" -mindepth 1 \
   -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml' \
   \) -print 2>/dev/null \
   > "$FILELIST" || : 2>/dev/null >> "$FILELIST" || SCAN_ERROR="the file list could not be written to $FILELIST"
+preprocess_sources
+scope_lists
 build_blob
 CODE_STATE=""
 IS_MAC=0
@@ -1044,6 +1159,7 @@ fi
 # ===== iOS checks =====
 # Gated like the framework checks, so an Android-only command never meets an Apple finding.
 if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
+  use_scope apple
   if release_string_has 'localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'; then
     finding critical "APPLE-2.1-STAGING-BACKEND" "A release-build string points at localhost or a staging host" "Point the release build at the live production backend. A localhost/staging URL inside #if DEBUG or a comment is fine. this only flags strings the release build actually compiles." app_behavior 'localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'
   fi
@@ -1216,6 +1332,7 @@ PBXPY
   # these keys at upload and rejects by email (ITMS-91xxx) after processing, so
   # the binary installs from TestFlight and is still barred from review.
   MANIFEST_VALIDATOR="$(resolve_helper validate-privacy-manifest.py || true)"
+  CONTEXT_HELPER="$(resolve_helper guard-context.py || true)"
   if grep '/PrivacyInfo[.]xcprivacy$' "$FILELIST" | grep . >/dev/null; then
     if [ -n "$MANIFEST_VALIDATOR" ] && tool_ok python3 -c pass; then
       while IFS= read -r manifest; do
@@ -1230,6 +1347,17 @@ PBXPY
             continue
           fi
           case "$sev" in critical|high|medium) ;; *) mark_incomplete "invalid privacy validator output for $manifest"; continue ;; esac
+          # TN3181 rejects the empty array. A StoreGate profile on this machine can register this file in
+          # privacy_manifest_sources, the step that removes the key when the app is packaged. That is a
+          # declaration, not proof, so the finding stays as a review item until a signed IPA shows it.
+          LEDGER_ROW=""
+          if [ "$id" = APPLE-MANIFEST-API-TYPES-EMPTY ] && [ -n "$CONTEXT_HELPER" ]; then
+            LEDGER_ROW="$(python3 "$CONTEXT_HELPER" ledger "$manifest" 2>/dev/null | awk -F '\t' '$1 == "declared" && NF == 3 { print $2 "\t" $3; exit }')"
+          fi
+          if [ -n "$LEDGER_ROW" ]; then
+            finding high "$id" "$msg StoreGate profile ${LEDGER_ROW%%$'\t'*} declares this key removed at packaging (${LEDGER_ROW#*$'\t'}), not yet checked in a signed IPA." "Build the signed IPA and run python3 delivery/storegate.py resume ${LEDGER_ROW%%$'\t'*} --prepare, which compares the packaged manifest with this file minus the empty key (TN3181). Reference. https://developer.apple.com/documentation/technotes/tn3181-debugging-invalid-privacy-manifest"
+            continue
+          fi
           finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files"
         done <<MANIFEST_RESULTS
 $MANIFEST_RESULT
@@ -1271,11 +1399,9 @@ MANIFEST_RESULTS
       finding medium "APPLE-ACCESSIBILITY-COLORCONTRAST" "Raw RGB UIColor without system dynamic color or high contrast checks" "Utilize dynamic named asset colors or check isDarkerSystemColorsEnabled (Apple Design - Accessibility)." src 'UIColor\(\s*red:'
     fi
   fi
-  if grep_has 'onTapGesture|Button'; then
-    if ! grep_has 'FeedbackGenerator|CoreHaptics'; then
-      finding medium "APPLE-ACCESSIBILITY-HAPTICS" "Taps or button interactions without tactile feedback" "Integrate haptic feedback generators to improve interaction accessibility (Apple Design - Accessibility)." src 'onTapGesture|Button'
-    fi
-  fi
+  # No haptics check. Apple's HIG asks to make haptics optional and not to overuse them, and names no tap or
+  # button that needs one (Playing haptics, Accessibility, read 2026-12-10). scripts/accessibility-audit.py keeps
+  # APPLE-ACCESSIBILITY-HAPTICS as a low advisory.
   if grep_has 'focusable'; then
     if ! grep_has 'FocusState|focused'; then
       finding medium "APPLE-ACCESSIBILITY-KEYBOARD" "Focusable controls declared without focus state tracking" "Support physical keyboards with FocusState tracking (Apple Design - Accessibility)." src 'focusable'
@@ -1287,10 +1413,12 @@ MANIFEST_RESULTS
       finding high "APPLE-PRIVACY-NUTRITION-LABELS" "Missing Privacy Nutrition Labels data type declarations" "Update the app privacy manifest (PrivacyInfo.xcprivacy) with NSPrivacyCollectedDataTypes and complete corresponding Nutrition Labels in App Store Connect." src 'email|phoneNumber|userName|location|coordinates'
     fi
   fi
+  use_scope all
 fi
 
 # ===== Android checks =====
 if [ "$IS_AND" -eq 1 ]; then
+  use_scope android
   ANDROID_PERMISSIONS_PARSED=0
   if ANDROID_PERMISSION_ROWS="$(android_permission_rows 2>/dev/null)"; then
     ANDROID_PERMISSIONS_PARSED=1
@@ -1638,8 +1766,14 @@ ABIPY
   if grep_has 'SYSTEM_ALERT_WINDOW|TYPE_APPLICATION_OVERLAY'; then
     finding high "ANDROID-OVERLAY-TAPJACKING" "System overlay permission present" "Remove overlay abuse. The overlay plus accessibility combination is a strong malware signal." src 'SYSTEM_ALERT_WINDOW|TYPE_APPLICATION_OVERLAY'
   fi
-  if grep_has 'com\.google\.android\.play:age-signals|AgeSignalsManager|AgeSignalsRequest'; then
-    finding critical "GOOGLE-PLAY-AGE-SIGNALS-MISUSE" "Play Age Signals API dependency found" "Ensure age signals are ONLY used to provide age-appropriate experiences. Using them for advertising, marketing, user profiling, or analytics is a direct ToS violation that can result in immediate app suspension or takedown." src 'com\.google\.android\.play:age-signals|AgeSignalsManager|AgeSignalsRequest'
+  # The Play Age Signals terms allow the signals only for age-appropriate content and experiences, and forbid ads,
+  # marketing, profiling and analytics (developer.android.com/google/play/age-signals/overview, terms modified
+  # October 2025, read 2026-12-10). The dependency alone is the permitted use, so only an ad or analytics SDK in
+  # the same app raises it, and as a review item: being present together does not show the signals reach that SDK.
+  AGE_SIGNALS_RE='com\.google\.android\.play:age-signals|AgeSignalsManager|AgeSignalsRequest'
+  AD_ANALYTICS_RE='firebase-analytics|firebase_analytics|@react-native-firebase/analytics|com\.google\.android\.gms\.ads|play-services-ads|google_mobile_ads|react-native-google-mobile-ads|appsflyer|com\.adjust|adjust_sdk|react-native-adjust|com\.facebook|facebook_app_events|react-native-fbsdk|com\.amplitude|amplitude_flutter|@amplitude/|mixpanel|com\.segment\.analytics|@segment/analytics'
+  if grep_has "$AGE_SIGNALS_RE" && grep_has "$AD_ANALYTICS_RE"; then
+    finding high "GOOGLE-PLAY-AGE-SIGNALS-MISUSE" "Play Age Signals API in an app that also ships an ad or analytics SDK ($(hit_file src "$AD_ANALYTICS_RE"))" "Confirm the age signals reach only age-appropriate content and experiences and never the ad, marketing, profiling or analytics code. Play's terms forbid those uses and allow suspension of API access or app takedown." src "$AGE_SIGNALS_RE"
   fi
   if grep_has '<ImageView|<ImageButton'; then
     if ! grep_has 'contentDescription'; then
@@ -1673,9 +1807,11 @@ ABIPY
       finding critical "ANDROID-USER-DATA-DISCLOSURE" "Missing prominent disclosure for sensitive user data" "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent." path "$DISCLOSURE_LOCATION"
     fi
   fi
-  if grep_has 'com\.google\.android\.gms\.permission\.AD_ID|AD_ID|getAdvertisingIdInfo'; then
+  # AD_ID as a whole token. A substring match read THREAD_IDENTIFIER in an iOS notification plugin as the ad ID.
+  AD_ID_RE='com\.google\.android\.gms\.permission\.AD_ID|(^|[^A-Za-z0-9_])AD_ID([^A-Za-z0-9_]|$)|getAdvertisingIdInfo'
+  if grep_has "$AD_ID_RE"; then
     if ! grep_has 'opt-out|reset AD_ID|advertisingIdConsent|delete AD_ID'; then
-      finding high "ANDROID-ADVERTISING-ID" "Google Play Advertising ID usage without disclosure or opt-out" "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy." src 'com\.google\.android\.gms\.permission\.AD_ID|AD_ID|getAdvertisingIdInfo'
+      finding high "ANDROID-ADVERTISING-ID" "Google Play Advertising ID usage without disclosure or opt-out" "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy." src "$AD_ID_RE"
     fi
   fi
   if grep_has 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'; then
@@ -1688,6 +1824,7 @@ ABIPY
       finding critical "ANDROID-HEALTH-PERMISSIONS" "Health or fitness data access without Health Connect declaration" "Declare Health Connect permissions, complete the console Health Connect form, and maintain a dedicated health privacy policy." src 'HealthConnectClient|com\.google\.android\.gms\.permission\.HealthConnect|READ_STEPS|READ_HEART_RATE'
     fi
   fi
+  use_scope all
 fi
 
 # ===== Web checks =====
@@ -1911,6 +2048,7 @@ print_deadlines() {
 echo "== App Store Compliance Guard =="
 echo "Project. $DIR"
 PROJECT_ROOT="${DIR%/}"
+load_waivers
 if [ -n "$ARTIFACT_ANDROID_SDK" ]; then
   echo "Android release scope. The caller supplied API $ARTIFACT_ANDROID_SDK from the selected artifact. Static results for other targets are retained."
 fi
@@ -1974,7 +2112,7 @@ EOF
     NESTED_PRUNE=(${POOL_PRUNE[@]+"${POOL_PRUNE[@]}"}); INHERIT_FW=""; DIR="$PROJECT_ROOT"; POOL_PASS=1
     scan_tree >/dev/null
     POOL_PASS=0
-    if [ "$(( ${#F_CRIT[@]} + ${#F_HIGH[@]} + ${#F_MED[@]} ))" -gt 0 ]; then
+    if [ "$(( ${#F_CRIT[@]} + ${#F_HIGH[@]} + ${#F_MED[@]} + ${#F_WAIVED[@]} ))" -gt 0 ]; then
       echo "App. $PROJECT_ROOT with its split native apps, scanned as one as in 1.0.0"
       flush_findings
     fi
@@ -1989,6 +2127,8 @@ if [ "$ANY_MAC" -eq 1 ] && [ "$ANY_IOS" -eq 0 ] && [ "$ANY_AND" -eq 0 ]; then
 else
   print_deadlines
 fi
+
+unused_waivers
 
 # ===== summary and exit =====
 echo ""

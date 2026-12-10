@@ -155,6 +155,8 @@ def write_rules():
             cs = p.get("counterSignals") or []
             if cs:
                 lines.append(f"- Present means handled. {', '.join(cs)}")
+            if p.get("source_url"):
+                lines.append(f"- Source. {p['source_url']}, read {esc(p.get('verified_on'))}. {esc(p.get('source_note') or '')}".rstrip())
             cmd = recipes.get(p["id"])
             if cmd:
                 lines.append("")
