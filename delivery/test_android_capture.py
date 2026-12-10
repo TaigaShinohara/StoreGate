@@ -98,6 +98,14 @@ class FakeAdb:
     device take a set and keep the old value; `readback(package, tags)` changes what a get prints; `get_text` fixes the whole answer of a get; `on_screencap` runs
     when the picture is taken; `pids_after_set` and `pid_code_after_set` are what `pidof` answers once a set was made.
 
+    And it plays SystemUI's demo mode as its source and the emulator show it: `demo_setting` is what `settings get` prints for
+    sysui_demo_allowed (None prints `null`); a broadcast is acted on only while SystemUI sees the setting allowed, and any command
+    but `exit` enters; putting the setting back does not end the demo mode. `in_demo` starts it in the demo mode; `allowed_lag`
+    is how many dumps SystemUI takes to see a new setting; `ignore_enter`/`ignore_exit` make it not act on those (a flag, or a
+    function of how many of that kind came before); `broadcast_code`, `broadcast_text`, `settings_code` (a function of the
+    words after `settings`) and `dump_text` change the answers; `keep_setting` (a function of those words) makes a put or a
+    delete answer as if it worked and change nothing; `on_demo` runs at each broadcast with its command.
+
     For the app's language list (stage A5) it keeps the app's APK files (`apks`, path -> the `locales:` line aapt2 prints for
     it, or None for no such line): `pm path` lists them (`pm_text` and `pm_code` replace the answer), `stat` gives the size of
     the bytes `exec-out cat` writes (`stat_text` replaces it, `cat_code` and `cat_short` spoil the copy, `on_cat` runs during
@@ -106,7 +114,9 @@ class FakeAdb:
                  picture=STANDARD, screencap_code=0, screencap_error="", raises=None, devices_text=None, locales=None, set_code=None,
                  ignore_set=False, readback=None, get_text=None, on_screencap=None, pids_after_set=None, pid_code_after_set=0,
                  picture_for=None, apks=None, pm_text=None, pm_code=0, stat_text=None, cat_code=0, cat_short=False, on_cat=None,
-                 aapt2_code=0, aapt2_raises=None, aapt2_text=None):
+                 aapt2_code=0, aapt2_raises=None, aapt2_text=None, demo_setting=None, in_demo=False, allowed_lag=0,
+                 ignore_enter=False, ignore_exit=False, broadcast_code=0, broadcast_text=None, settings_code=None, dump_text=None,
+                 on_demo=None, keep_setting=None):
         self.rows, self.client, self.build = rows, client, build
         self.props = {"sys.boot_completed": "1", "ro.build.version.sdk": "35", **(props or {})}
         self.pids, self.pid_code = pids, pid_code
@@ -122,6 +132,65 @@ class FakeAdb:
         self.aapt2_code, self.aapt2_raises, self.aapt2_text = aapt2_code, aapt2_raises, aapt2_text
         self.sets, self.shot_with = [], []
         self.calls = []
+        self.demo_setting, self.in_demo, self.allowed_lag = demo_setting, in_demo, allowed_lag
+        self.sysui_allowed = self.allowed(demo_setting)
+        self.ignore_enter, self.ignore_exit, self.on_demo = ignore_enter, ignore_exit, on_demo
+        self.broadcast_code, self.broadcast_text, self.dump_text = broadcast_code, broadcast_text, dump_text
+        self.settings_code = settings_code or (lambda words: 0)
+        self.keep_setting = keep_setting or (lambda words: False)
+        self.demo_sent, self.demo_at_shot, self.lag_left = [], [], 0
+
+    @staticmethod
+    def allowed(value):
+        return value is not None and value != "0"
+
+    def ignored(self, flag, command):
+        count = sum(1 for sent in self.demo_sent[:-1] if sent == command)
+        return flag(count) if callable(flag) else flag
+
+    def demo_call(self, args, done):
+        """settings, dumpsys and am broadcast for the demo mode, or None for another call."""
+        if args[2:4] == ["shell", "settings"]:
+            words = args[4:]
+            code = self.settings_code(words)
+            if code:
+                return done(code, "")
+            if words[0] == "get":
+                return done(0, ("null" if self.demo_setting is None else self.demo_setting) + "\n")
+            before = self.demo_setting
+            if self.keep_setting(words):
+                return done(0, "Deleted 1 rows\n" if words[0] == "delete" else "")
+            self.demo_setting = None if words[0] == "delete" else words[3]
+            if self.allowed(self.demo_setting) != self.sysui_allowed:
+                self.lag_left = self.allowed_lag
+                if not self.lag_left:
+                    self.sysui_allowed = self.allowed(self.demo_setting)
+            return done(0, f"Deleted {0 if before is None else 1} rows\n" if words[0] == "delete" else "")
+        if args[2:] == android_capture.DEMO_DUMP:
+            if self.lag_left:
+                self.lag_left -= 1
+                if not self.lag_left:
+                    self.sysui_allowed = self.allowed(self.demo_setting)
+            if self.dump_text is not None:
+                return done(0, self.dump_text)
+            return done(0, "SERVICE com.android.systemui/.SystemUIService 317b2f5 pid=925 user=0\n  Client:\n\n    DemoModeController:\n"
+                           f"    DemoModeController state -\n      isInDemoMode={str(self.in_demo).lower()}\n"
+                           f"      isDemoModeAllowed={str(self.sysui_allowed).lower()}\n      receivers=[StatusBarDemoMode]\n")
+        if args[2:7] == ["shell", "am", "broadcast", "-a", android_capture.DEMO_ACTION]:
+            command = args[9]
+            self.demo_sent.append(command)
+            if self.on_demo is not None:
+                self.on_demo(command)
+            if self.sysui_allowed:
+                if command == "exit":
+                    if not self.ignored(self.ignore_exit, "exit"):
+                        self.in_demo = False
+                elif not (command == "enter" and self.ignored(self.ignore_enter, "enter")):
+                    self.in_demo = True
+            text = self.broadcast_text if self.broadcast_text is not None else \
+                "Broadcasting: Intent { act=com.android.systemui.demo flg=0x400000 (has extras) }\nBroadcast completed: result=0\n"
+            return done(self.broadcast_code, text)
+        return None
 
     @staticmethod
     def content(path):
@@ -176,8 +245,12 @@ class FakeAdb:
             if code == 0 and not ignored:
                 self.locales[package] = tags
             return done(code, "")
+        demo = self.demo_call(args, done)
+        if demo is not None:
+            return demo
         if args[2:] == ["exec-out", "screencap", "-p"]:
             self.shot_with.append(list(self.locales.get(APP, [])))
+            self.demo_at_shot.append(self.in_demo)
             if self.on_screencap is not None:
                 self.on_screencap()
             picture = self.picture_for(list(self.locales.get(APP, []))) if self.picture_for else self.picture
@@ -315,6 +388,36 @@ class ShapeTests(unittest.TestCase):
                      ["-s", EMULATOR, "shell", "cmd", "locale", "set-app-locales", APP, "--locales", "ja", "&&", "reboot"],
                      ["shell", "cmd", "locale", "get-app-locales", APP], ["-s", EMULATOR, "cmd", "locale", "get-app-locales", APP],
                      ["-s", EMULATOR, "shell", "locale", "get-app-locales", APP], ["-s", EMULATOR, "shell", "cmd", "get-app-locales", APP]):
+            self.assertFalse(allowed_shape(args), args)
+
+    def test_the_demo_mode_calls_are_allowed_only_in_these_forms(self):
+        s, g = ["-s", EMULATOR, "shell"], ["-s", EMULATOR, "shell", "settings"]
+        a = [*s, "am", "broadcast", "-a", "com.android.systemui.demo"]
+        dump = [*s, "dumpsys", "activity", "service", "com.android.systemui/.SystemUIService", "DemoModeController"]
+        allowed = [[*g, "get", "global", "sysui_demo_allowed"], [*g, "put", "global", "sysui_demo_allowed", "1"],
+                   [*g, "put", "global", "sysui_demo_allowed", "0"], [*g, "delete", "global", "sysui_demo_allowed"], dump,
+                   [*a, "-e", "command", "enter"], [*a, "-e", "command", "exit"], ["-s", PHONE, "shell", "settings", "get", "global", "sysui_demo_allowed"]]
+        allowed += [[*a, *extras] for extras in android_capture.DEMO_TIDY]
+        for args in allowed:
+            self.assertTrue(allowed_shape(args), args)
+        self.assertEqual(5, len(android_capture.DEMO_TIDY))
+        refused = [[*g, "put", "global", "sysui_demo_allowed", value] for value in ("2", "true", "", "1 ", "1;reboot", "-1", None)]
+        refused += [[*g, "get", "global", key] for key in ("sysui_tuner_demo_on", "adb_enabled", "sysui_demo_allowed;id")]
+        refused += [[*g, "put", "global", "sysui_tuner_demo_on", "1"], [*g, "put", "global", "adb_enabled", "0"], [*g, "delete", "global", "adb_enabled"],
+                    [*g, "put", "secure", "sysui_demo_allowed", "1"], [*g, "put", "system", "sysui_demo_allowed", "1"], [*g, "get", "secure", "sysui_demo_allowed"],
+                    [*g, "list", "global"], [*g, "get", "global", "sysui_demo_allowed", "extra"], [*g, "get", "global"], [*g, "reset", "global", "sysui_demo_allowed"],
+                    [*g, "delete", "global", "sysui_demo_allowed", "extra"], [*g, "put", "global", "sysui_demo_allowed", "1", "--user", "0"],
+                    dump[:-1], [*dump, "extra"], [*dump[:-1], "StatusBarDemoMode"], [*s, "dumpsys", "activity"], [*s, "dumpsys"],
+                    [*s, "dumpsys", "activity", "service", "com.android.systemui/.Other", "DemoModeController"],
+                    a, [*a, "-e", "command"], [*a, "-e", "command", "clock"], [*a, "-e", "command", "clock", "-e", "hhmm", "1200"],
+                    [*a, "-e", "command", "enter", "-e", "extra", "x"], [*a, "--es", "command", "enter"], [*a, "-e", "command", "bars", "-e", "mode", "opaque"],
+                    [*a, "-e", "command", "network", "-e", "wifi", "show", "-e", "level", "4", "-e", "fully", "true"],
+                    [*a, *android_capture.DEMO_TIDY[0], "-e", "x", "y"], [*a[:-1], "com.example.other", "-e", "command", "enter"],
+                    [*s, "am", "broadcast", "-e", "command", "enter"], [*s, "am", "start", "-a", "com.android.systemui.demo", "-e", "command", "enter"],
+                    [*s, "am", "broadcast", "-n", "com.android.systemui/.X", "-a", "com.android.systemui.demo", "-e", "command", "enter"],
+                    ["shell", "settings", "get", "global", "sysui_demo_allowed"], ["shell", "am", "broadcast", "-a", "com.android.systemui.demo", "-e", "command", "exit"],
+                    ["-s", EMULATOR, "settings", "get", "global", "sysui_demo_allowed"], ["-s", EMULATOR, "exec-out", "settings", "get", "global", "sysui_demo_allowed"]]
+        for args in refused:
             self.assertFalse(allowed_shape(args), args)
 
     def test_everything_else_is_refused(self):
@@ -832,18 +935,18 @@ class LanguageOptionTests(unittest.TestCase):
                 self.check(wait=wait)
 
     def test_the_simulator_options_are_refused_and_the_hints_name_what_to_use(self):
-        self.assertIsNone(android_capture.refuse_ios_options(False, False, None))
-        with self.assertRaisesRegex(ValueError, "--language（10個まで）"):
-            android_capture.refuse_ios_options(True, False, None)
-        for kwargs, word in (({"clean_status_bar": True}, "--clean-status-bar"), ({"relaunch": True}, "--relaunch"), ({"locale": "ja_JP"}, "--locale"),
+        self.assertIsNone(android_capture.refuse_ios_options(False, None))
+        with self.assertRaisesRegex(ValueError, "--language（10個まで）・--recreate・--wait・--clean-status-bar・--drop-alpha です"):
+            android_capture.refuse_ios_options(True, None)
+        for kwargs, word in (({"relaunch": True}, "--relaunch"), ({"locale": "ja_JP"}, "--locale"),
                              ({"require_system_language": True}, "--require-system-language")):
-            options = {"clean_status_bar": False, "relaunch": False, "locale": None, **kwargs}
+            options = {"relaunch": False, "locale": None, **kwargs}
             with self.subTest(kwargs), self.assertRaisesRegex(ValueError, word + ".*Androidでは使えません"):
                 android_capture.refuse_ios_options(**options)
         with self.assertRaisesRegex(ValueError, "--recreate を使います"):
-            android_capture.refuse_ios_options(False, True, None)
+            android_capture.refuse_ios_options(True, None)
         with self.assertRaisesRegex(ValueError, "en-GB のように"):
-            android_capture.refuse_ios_options(False, False, "ja_JP")
+            android_capture.refuse_ios_options(False, "ja_JP")
 
 
 class LocaleCallTests(unittest.TestCase):
@@ -1458,6 +1561,337 @@ class LanguagesShotTests(LanguageRun):
         self.assertLess(len(text), 20000)
 
 
+DEMO = ["-s", EMULATOR, "shell", "am", "broadcast", "-a", "com.android.systemui.demo", "-e", "command"]
+DEMO_SETTING = ["-s", EMULATOR, "shell", "settings"]
+
+
+class StatusBarTests(LanguageRun):
+    """The status bar put in SystemUI's demo mode for the pictures (stage A4), and put back."""
+
+    def bar(self, fake=None, **kwargs):
+        return self.go(fake, **{"language": None, "recreate": False, "clean_status_bar": True, **kwargs})
+
+    def changes(self, fake):
+        """The calls that change the device or take the picture, in order, in short words."""
+        found = []
+        for args in fake.args():
+            if args[:5] == DEMO[:5] and args[5:9] == DEMO[5:9]:
+                found.append(args[9])
+            elif args[:4] == DEMO_SETTING and args[4] != "get":
+                found.append(" ".join(args[4:5] + args[7:]))
+            elif args[2:6] == ["shell", "cmd", "locale", "set-app-locales"]:
+                found.append("lang " + (args[8] if len(args) > 7 else "-"))
+            elif args[2:] == ["exec-out", "screencap", "-p"]:
+                found.append("shot")
+        return found
+
+    def test_the_bar_is_put_in_the_demo_mode_once_with_the_fixed_values_and_everything_is_put_back(self):
+        result = self.bar()
+        fake = self.fake
+        self.assertEqual(["put 1", "enter", "clock", "network", "battery", "status", "notifications", "shot", "exit", "delete"], self.changes(fake))
+        sent = [args[7:] for args in fake.args() if args[:9] == DEMO[:9]]
+        self.assertEqual([android_capture.DEMO_ENTER, *android_capture.DEMO_TIDY, android_capture.DEMO_EXIT], sent)
+        self.assertEqual([True], fake.demo_at_shot)
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+        bar = result["status_bar"]
+        self.assertEqual((True, True, True), (bar["requested"], bar["changed"], bar["restored"]))
+        self.assertEqual({"sysui_demo_allowed": None, "in_demo_mode": False}, bar["original"])
+        self.assertNotIn("restore_command", bar)
+        self.assertEqual({"clock": "10:10", "wifi_level": 4, "wifi_fully_connected": True, "mobile": "hidden", "battery_level": 100,
+                          "battery_plugged": False, "notification_icons": "hidden",
+                          "hidden_status_icons": ["volume", "bluetooth", "location", "alarm", "zen", "sync", "tty", "eri", "mute",
+                                                  "speakerphone", "managed_profile"]}, bar["fixed"])
+        notes = " ".join(result["notes"])
+        for word in ("デモモードで固定しました（時刻10:10", "モバイル回線の表示なし", "元の値（未設定）に戻して、読み戻して確かめました",
+                     "固定したのはステータスバーの表示だけです", "読み戻していません"):
+            self.assertIn(word, notes)
+        self.assertNotIn("端末の設定や表示は変えていません", notes)
+        self.assertNotIn("写ったまま", notes)
+        self.assertEqual("01.png", result["file"]["name"])
+
+    def test_the_fixed_values_are_the_ones_the_broadcasts_send(self):
+        tidy = {words[2]: dict(zip(words[4::3], words[5::3])) for words in android_capture.DEMO_TIDY}
+        self.assertEqual({"hhmm": "1010"}, tidy["clock"])
+        self.assertEqual({"wifi": "show", "level": "4", "fully": "true", "mobile": "hide"}, tidy["network"])
+        self.assertEqual({"level": "100", "plugged": "false"}, tidy["battery"])
+        self.assertEqual({icon: "hide" for icon in android_capture.DEMO_FIXED["hidden_status_icons"]}, tidy["status"])
+        self.assertEqual({"visible": "false"}, tidy["notifications"])
+        for words in android_capture.DEMO_TIDY:
+            self.assertEqual(["-e", "command"], words[:2])
+            self.assertTrue(all(word == "-e" for word in words[::3]), words)
+            self.assertEqual(0, len(words) % 3, words)
+
+    def test_each_value_the_setting_had_is_put_back_as_it_was(self):
+        for setting, tail in ((None, ["delete"]), ("0", ["put 0"]), ("1", [])):
+            with self.subTest(setting):
+                result = self.bar(FakeAdb(demo_setting=setting))
+                head = [] if setting == "1" else ["put 1"]
+                self.assertEqual([*head, "enter", "clock", "network", "battery", "status", "notifications", "shot", "exit", *tail],
+                                 self.changes(self.fake))
+                self.assertEqual((setting, False), (self.fake.demo_setting, self.fake.in_demo))
+                self.assertEqual({"sysui_demo_allowed": setting, "in_demo_mode": False}, result["status_bar"]["original"])
+                self.assertTrue(result["status_bar"]["restored"])
+                self.assertIn(f"元の値（{'未設定' if setting is None else setting}）に戻して", " ".join(result["notes"]))
+
+    def test_a_bar_already_in_the_demo_mode_stops_the_run_before_anything_is_changed(self):
+        for setting in ("1", None):
+            with self.subTest(setting):
+                fake = FakeAdb(demo_setting=setting, in_demo=True)
+                with self.assertRaisesRegex(ValueError, "既にデモモードになっています.*変更せずに中止しました.*--clean-status-bar` なしで撮るか"):
+                    self.bar(fake)
+                self.assertEqual([], self.changes(fake))
+                self.assertEqual((setting, True), (fake.demo_setting, fake.in_demo))
+                self.assertFalse(self.out.exists())
+                self.assertEqual("", self.err.getvalue())
+
+    def test_a_setting_or_a_dump_that_cannot_be_read_stops_the_run_before_anything_is_changed(self):
+        no_line = "SERVICE com.android.systemui/.SystemUIService 1 pid=1 user=0\n  Client:\n    DemoModeController state -\n"
+        # What the emulator answered for about a minute after sys.boot_completed (seen 2026-12-10).
+        booting = "SERVICE com.android.systemui/.SystemUIService 6657690 pid=805 user=0\n  Client:\n    Failure while dumping the service: java.io.IOException: Timeout\n"
+        unread = "状態を読めませんでした.*起動した直後.*1分ほど待って.*何も変えていません"
+        cases = ((FakeAdb(demo_setting="2"), "想定外の値"), (FakeAdb(demo_setting="true"), "想定外の値"), (FakeAdb(demo_setting=""), "想定外の値"),
+                 (FakeAdb(settings_code=lambda words: 1 if words[0] == "get" else 0), "想定外の値"),
+                 (FakeAdb(dump_text=""), unread), (FakeAdb(dump_text=no_line + "      isInDemoMode=false\n"), unread),
+                 (FakeAdb(dump_text=no_line + "      isInDemoMode=false\n      isInDemoMode=false\n      isDemoModeAllowed=false\n"), unread),
+                 (FakeAdb(dump_text=no_line + "      isInDemoMode=maybe\n      isDemoModeAllowed=false\n"), unread),
+                 (FakeAdb(dump_text="No services found for: com.android.systemui/.SystemUIService\n"), unread), (FakeAdb(dump_text=booting), unread))
+        for fake, word in cases:
+            with self.subTest(word=word, setting=fake.demo_setting, dump=fake.dump_text):
+                with self.assertRaisesRegex(ValueError, word):
+                    self.bar(fake)
+                self.assertEqual([], self.changes(fake))
+                self.assertFalse(self.out.exists())
+
+    def test_a_phone_is_refused_even_with_allow_physical_before_any_call_to_it(self):
+        fake = FakeAdb(rows=((PHONE, "device"),))
+        with self.assertRaisesRegex(ValueError, "エミュレータだけ.*--allow-physical を付けても変えません"):
+            self.bar(fake, serial=PHONE, allow_physical=True)
+        self.assertEqual([["version"], ["devices", "-l"]], fake.args())
+
+    def test_the_way_back_is_printed_once_before_the_first_change(self):
+        seen = []
+        fake = FakeAdb(settings_code=lambda words: (words[0] != "get" and seen.append(self.err.getvalue())) or 0)
+        self.bar(fake)
+        command = (f"{ADB} -s {EMULATOR} shell settings put global sysui_demo_allowed 1 && {ADB} -s {EMULATOR} shell am broadcast -a "
+                   f"com.android.systemui.demo -e command exit && {ADB} -s {EMULATOR} shell settings delete global sysui_demo_allowed")
+        self.assertEqual(1, seen[0].count(command))  # Already printed when the setting is first changed.
+        self.assertEqual(1, self.err.getvalue().count("[device-capture]"))
+        self.assertIn("変える前の sysui_demo_allowed: 未設定。途中で強制終了したときは、次で元に戻せます: " + command, self.err.getvalue())
+
+    def test_the_commands_that_put_the_bar_back_by_hand_allow_first_and_put_the_setting_back_last(self):
+        head = f"/sdk/adb -s {EMULATOR} shell"
+        allow, leave = f"{head} settings put global sysui_demo_allowed 1", f"{head} am broadcast -a com.android.systemui.demo -e command exit"
+        for original, tail in ((None, [f"{head} settings delete global sysui_demo_allowed"]), ("0", [f"{head} settings put global sysui_demo_allowed 0"]), ("1", [])):
+            with self.subTest(original):
+                self.assertEqual(" && ".join([allow, leave, *tail]), android_capture.bar_restore_command(Path("/sdk/adb"), EMULATOR, original))
+        self.assertTrue(android_capture.bar_restore_command(Path("/my sdk/adb"), EMULATOR, None).startswith("'/my sdk/adb' -s "))
+
+    def test_a_failed_picture_still_takes_the_bar_out_and_puts_the_setting_back_after_it(self):
+        fake = FakeAdb(screencap_code=1)
+        with self.assertRaisesRegex(ValueError, "画面を撮れませんでした") as caught:
+            self.bar(fake)
+        self.assertNotIn("ステータスバーを元に戻せませんでした", str(caught.exception))
+        self.assertEqual(["exit", "delete"], self.changes(fake)[-2:])
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+        self.assertFalse(self.out.exists())
+
+    def test_an_interrupt_and_a_terminate_or_hang_up_signal_put_the_bar_back_and_the_handlers_are_given_back(self):
+        def stop():
+            raise KeyboardInterrupt()
+        fake = FakeAdb(on_screencap=stop)
+        with self.assertRaises(KeyboardInterrupt):
+            self.bar(fake)
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number):
+                before = {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGHUP)}
+                fake = FakeAdb(demo_setting="0", on_screencap=lambda number=number: os.kill(os.getpid(), number))
+                with self.assertRaises(SystemExit) as caught:
+                    self.bar(fake)
+                self.assertEqual(128 + int(number), caught.exception.code)
+                self.assertEqual(("0", False), (fake.demo_setting, fake.in_demo))
+                self.assertEqual(["exit", "put 0"], self.changes(fake)[-2:])
+                self.assertEqual(before, {name: signal.getsignal(name) for name in before})
+
+    def test_a_signal_before_the_bar_was_changed_changes_nothing(self):
+        fake = FakeAdb(settings_code=lambda words: os.kill(os.getpid(), signal.SIGTERM) if words[0] == "get" else 0)
+        with self.assertRaises(SystemExit):
+            self.bar(fake)
+        self.assertEqual([], self.changes(fake))
+
+    def test_exit_comes_before_the_setting_and_a_bar_that_stays_in_the_demo_mode_keeps_the_setting_and_gives_the_way_back(self):
+        fake = FakeAdb(ignore_exit=True)
+        result = self.bar(fake)
+        command = android_capture.bar_restore_command(Path(ADB), EMULATOR, None)
+        self.assertEqual(["exit"], self.changes(fake)[-1:])  # The setting is not put back while the bar is still fixed.
+        self.assertEqual(("1", True), (fake.demo_setting, fake.in_demo))
+        dumps = [args for args in fake.args() if args[2:] == android_capture.DEMO_DUMP]
+        self.assertEqual(3 + android_capture.DEMO_TRIES, len(dumps))  # The check, the two waits on the way in, and every read on the way out.
+        bar = result["status_bar"]
+        self.assertEqual((True, False, command), (bar["changed"], bar["restored"], bar["restore_command"]))
+        self.assertIn("撮影後に元へ戻せませんでした。次を実行して戻してください: " + command, " ".join(result["notes"]))
+        self.assertNotIn("読み戻して確かめました", " ".join(result["notes"]))
+        # The commands given do bring it back, in that order, on a SystemUI that acts as the emulator did.
+        fake.ignore_exit = False
+        with patch("android_capture.subprocess.run", fake):
+            for part in command.split(" && "):
+                android_capture.adb(Path(ADB), part.split()[1:], 15)
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+
+    def test_the_setting_put_back_first_would_leave_the_bar_fixed(self):
+        # The order matters on the device: with the setting gone, SystemUI ignores `exit` and stays in the demo mode.
+        fake = FakeAdb(demo_setting="1", in_demo=True)
+        with patch("android_capture.subprocess.run", fake):
+            android_capture.write_demo_allowed(Path(ADB), EMULATOR, None)
+            android_capture.demo_broadcast(Path(ADB), EMULATOR, android_capture.DEMO_EXIT)
+        self.assertEqual((None, True), (fake.demo_setting, fake.in_demo))
+
+    def test_a_bar_that_does_not_enter_stops_before_the_picture_and_is_put_back(self):
+        fake = FakeAdb(ignore_enter=True)
+        with self.assertRaisesRegex(ValueError, "デモモードに入れませんでした.*撮らずに中止しました"):
+            self.bar(fake)
+        self.assertEqual(["put 1", "enter", "exit", "delete"], self.changes(fake))
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+        self.assertFalse(self.out.exists())
+
+    def test_systemui_taking_the_setting_late_is_waited_for_and_one_that_never_takes_it_stops(self):
+        fake = FakeAdb(allowed_lag=3)
+        result = self.bar(fake)
+        self.assertTrue(result["status_bar"]["restored"])
+        self.assertEqual([True], fake.demo_at_shot)
+        self.assertIn(unittest.mock.call(android_capture.DEMO_POLL), self.sleep.call_args_list)
+        fake = FakeAdb(allowed_lag=android_capture.DEMO_TRIES + 5)
+        with self.assertRaisesRegex(ValueError, "許可しましたが、SystemUIが受け取りませんでした"):
+            self.bar(fake)
+        self.assertNotIn("shot", self.changes(fake))
+        self.assertNotIn("enter", self.changes(fake))
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+
+    def test_the_settle_waits_come_after_entering_and_after_the_values(self):
+        order = []
+        fake = FakeAdb(on_demo=lambda command: order.append(command), on_screencap=lambda: order.append("shot"))
+        self.fake, self.err = fake, io.StringIO()
+        with patch("android_capture.time.sleep", side_effect=lambda seconds: order.append(seconds)), patch("sys.stderr", self.err):
+            self.run_shot(fake, app=APP, clean_status_bar=True)
+        settle = android_capture.DEMO_SETTLE
+        self.assertEqual(["enter", settle, "clock", "network", "battery", "status", "notifications", settle, "shot", "exit"], order)
+        self.assertGreaterEqual(settle, 1)
+
+    def test_a_broadcast_or_a_setting_that_fails_stops_the_run_and_what_cannot_be_put_back_is_named(self):
+        fake = FakeAdb(broadcast_code=1)
+        with self.assertRaisesRegex(ValueError, "指示を送れませんでした.*さらに、ステータスバーを元に戻せませんでした。次を実行して戻してください: ") as caught:
+            self.bar(fake)
+        self.assertIn(android_capture.bar_restore_command(Path(ADB), EMULATOR, None), str(caught.exception))
+        self.assertEqual("1", fake.demo_setting)  # Kept allowed, so the `exit` of the way back is acted on.
+        for text in ("Broadcasting: Intent { act=com.android.systemui.demo }\n", ""):
+            with self.subTest(text):
+                fake = FakeAdb(broadcast_text=text)
+                with self.assertRaisesRegex(ValueError, "指示を送れませんでした"):
+                    self.bar(fake)
+        fake = FakeAdb(settings_code=lambda words: 1 if words[0] == "put" else 0)
+        with self.assertRaisesRegex(ValueError, "設定（sysui_demo_allowed）を変えられませんでした") as caught:
+            self.bar(fake)
+        self.assertNotIn("元に戻せませんでした", str(caught.exception))
+        self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+        self.assertFalse(self.out.exists())
+
+    def test_a_setting_that_does_not_read_back_as_it_was_is_not_called_restored(self):
+        fake = FakeAdb(settings_code=lambda words: 1 if words[0] == "delete" else 0)
+        result = self.bar(fake)
+        self.assertFalse(result["status_bar"]["restored"])
+        self.assertEqual(android_capture.bar_restore_command(Path(ADB), EMULATOR, None), result["status_bar"]["restore_command"])
+        self.assertFalse(fake.in_demo)
+
+    def test_a_put_back_that_answers_well_but_does_not_hold_is_found_by_the_readback(self):
+        for setting, words in ((None, "delete"), ("0", "put")):
+            with self.subTest(setting=setting):
+                fake = FakeAdb(demo_setting=setting, keep_setting=lambda sent, first=words: sent[0] == first and sent[-1] != "1")
+                result = self.bar(fake, out=self.root / f"kept-{words}")
+                self.assertEqual("1", fake.demo_setting)
+                self.assertFalse(result["status_bar"]["restored"])
+                self.assertEqual(android_capture.bar_restore_command(Path(ADB), EMULATOR, setting), result["status_bar"]["restore_command"])
+                self.assertTrue(any("元へ戻せませんでした" in note for note in result["notes"]))
+                self.assertFalse(fake.in_demo)
+
+    def test_without_the_flag_nothing_about_the_bar_is_called_or_said(self):
+        for number, options in enumerate(({}, {"language": ["ja"], "recreate": True}, {"language": ["ja", "en"], "recreate": True})):
+            with self.subTest(options):
+                fake = FakeAdb(picture_for=lambda tags: distinct_png({"ja": 1, "en": 2}.get(tags[0], 3) if tags else 3))
+                result = self.go(fake, **{"language": None, "recreate": False, "out": self.root / f"plain{number}", **options})
+                self.assertEqual([], [args for args in fake.args() if args[2:4] in (["shell", "settings"], ["shell", "dumpsys"], ["shell", "am"])])
+                self.assertNotIn("status_bar", result)
+                self.assertIn("写ったまま", " ".join(result["notes"]))
+
+    def test_several_languages_are_shot_inside_one_demo_mode_and_the_languages_are_put_back_before_it_ends(self):
+        fake = FakeAdb(locales={APP: ["fr"]}, picture_for=lambda tags: distinct_png({"ja": 1, "en": 2}.get(tags[0], 3)))
+        result = self.go(fake, language=["ja", "en"], clean_status_bar=True)
+        self.assertEqual(["put 1", "enter", "clock", "network", "battery", "status", "notifications", "lang ja", "shot", "lang en", "shot",
+                          "lang fr", "exit", "delete"], self.changes(fake))
+        self.assertEqual([True, True], fake.demo_at_shot)
+        self.assertEqual((["fr"], None, False), (fake.locales[APP], fake.demo_setting, fake.in_demo))
+        self.assertTrue(result["status_bar"]["restored"])
+        self.assertTrue(result["languages"]["restored"])
+        notes = " ".join(result["notes"])
+        self.assertIn("デモモードで固定しました", notes)
+        self.assertIn("端末全体の言語は変えていません", notes)
+        self.assertNotIn("写ったまま", notes)
+        self.assertEqual(2, self.err.getvalue().count("[device-capture]"))
+        self.assertLess(self.err.getvalue().index("ステータスバーを一時的に"), self.err.getvalue().index("アプリ「"))
+
+    def test_one_language_and_the_bar_keep_the_one_language_shape(self):
+        result = self.go(FakeAdb(), clean_status_bar=True)
+        self.assertEqual(("ja", ["ja"], True), (result["language"]["requested"], result["language"]["applied"], result["language"]["restored"]))
+        self.assertTrue(result["status_bar"]["restored"])
+        self.assertEqual("01.png", result["file"]["name"])
+
+    def test_a_failure_part_way_through_the_languages_puts_back_the_languages_and_then_the_bar(self):
+        fake = FakeAdb(locales={APP: ["fr"]}, ignore_set=lambda number: number == 1)
+        with self.assertRaisesRegex(ValueError, "言語「en」の撮影で止まりました.*削除せずに残してあります") as caught:
+            self.go(fake, language=["ja", "en"], clean_status_bar=True)
+        self.assertNotIn("ステータスバーを元に戻せませんでした", str(caught.exception))
+        self.assertEqual(["lang fr", "exit", "delete"], self.changes(fake)[-3:])
+        self.assertEqual((["fr"], None, False), (fake.locales[APP], fake.demo_setting, fake.in_demo))
+        self.assertTrue((self.out / "ja" / "01.png").is_file())
+
+    def test_a_terminate_signal_between_languages_puts_back_both_and_gives_the_handlers_back(self):
+        before = {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGHUP)}
+        taken = []
+        def terminate():
+            taken.append(1)
+            if len(taken) == 2:
+                os.kill(os.getpid(), signal.SIGTERM)
+        fake = FakeAdb(locales={APP: ["fr"]}, on_screencap=terminate, picture_for=lambda tags: distinct_png({"ja": 1, "en": 2}.get(tags[0], 3)))
+        with self.assertRaises(SystemExit) as caught:
+            self.go(fake, language=["ja", "en"], clean_status_bar=True)
+        self.assertEqual(128 + int(signal.SIGTERM), caught.exception.code)
+        self.assertEqual((["fr"], None, False), (fake.locales[APP], fake.demo_setting, fake.in_demo))
+        self.assertEqual(["lang fr", "exit", "delete"], self.changes(fake)[-3:])
+        self.assertEqual(before, {name: signal.getsignal(name) for name in before})
+
+    def test_when_neither_can_be_put_back_the_error_gives_both_ways_back(self):
+        def broken_exit(command):
+            if command == "exit":
+                fake.broadcast_code = 1
+        fake = FakeAdb(locales={APP: ["fr"]}, screencap_code=1, on_demo=broken_exit,
+                       set_code=lambda number, tags: 1 if tags == ["fr"] else 0)
+        with self.assertRaises(ValueError) as caught:
+            self.go(fake, language=["ja"], clean_status_bar=True)
+        text = str(caught.exception)
+        self.assertIn("画面を撮れませんでした", text)
+        self.assertIn(android_capture.restore_command(Path(ADB), EMULATOR, APP, ["fr"]), text)
+        self.assertIn("ステータスバーを元に戻せませんでした。次を実行して戻してください: " + android_capture.bar_restore_command(Path(ADB), EMULATOR, None), text)
+        self.assertLess(text.index("アプリの言語を元に戻せませんでした"), text.index("ステータスバーを元に戻せませんでした"))
+
+    def test_an_interrupt_with_a_bar_that_cannot_be_put_back_prints_the_way_back(self):
+        def stop():
+            raise KeyboardInterrupt()
+        fake = FakeAdb(on_screencap=stop, ignore_exit=True)
+        with self.assertRaises(KeyboardInterrupt):
+            self.bar(fake)
+        self.assertIn("ステータスバーを元に戻せませんでした。次を実行して戻してください: " + android_capture.bar_restore_command(Path(ADB), EMULATOR, None),
+                      self.err.getvalue())
+
+
 class AppLanguageShapeTests(unittest.TestCase):
     """The three calls that read the app's APK files (stage A5), and nothing like them."""
 
@@ -1994,7 +2428,7 @@ class CommandTests(Folders):
         fake = FakeAdb()
         one, two, three = self.under_fakes(fake)
         with one, two, three:
-            for extra in ({"clean_status_bar": True}, {"language": ["ja"], "relaunch": True, "recreate": True}, {"relaunch": True}, {"locale": "ja_JP"},
+            for extra in ({"language": ["ja"], "relaunch": True, "recreate": True}, {"relaunch": True}, {"locale": "ja_JP"},
                           {"require_system_language": True}, {"open_url": ["myapp://screen"]}, {"open_wait": 0}):
                 with self.subTest(extra), self.assertRaisesRegex(ValueError, "Androidでは使えません"):
                     self.call(device_action="shot", device=EMULATOR, out=str(self.out), app=APP, **extra)
@@ -2021,6 +2455,20 @@ class CommandTests(Folders):
         self.assertEqual((1, True, []), (taken["languages"]["wait_seconds"], taken["languages"]["restored"], taken["languages"]["original"]))
         self.assertEqual([("com.example.sample", ["ja"]), ("com.example.sample", ["en"]), ("com.example.sample", [])], fake.sets)
         self.assertEqual(["en", "ja"], sorted(path.name for path in self.out.iterdir()))
+        self.assertEqual(before, self.counts())
+
+    def test_the_clean_status_bar_runs_through_the_command_alone_and_with_languages_and_saves_nothing_in_storegate(self):
+        before = self.counts()
+        for extra in ({}, {"language": ["ja", "en"], "recreate": True, "wait": 1}):
+            with self.subTest(extra):
+                fake = FakeAdb(picture_for=lambda tags: distinct_png({"ja": 1, "en": 2}.get(tags[0], 3) if tags else 3))
+                one, two, three = self.under_fakes(fake)
+                out = self.root / f"bar{len(extra)}"
+                with one, two, three, patch("android_capture.time.sleep"), patch("sys.stderr", io.StringIO()):
+                    taken = self.call(device_action="shot", device=EMULATOR, out=str(out), app=APP, clean_status_bar=True, **extra)["device_capture"]
+                self.assertEqual((True, True), (taken["status_bar"]["changed"], taken["status_bar"]["restored"]))
+                self.assertEqual((None, False), (fake.demo_setting, fake.in_demo))
+                self.assertTrue(all(fake.demo_at_shot))
         self.assertEqual(before, self.counts())
 
     def test_a_language_without_recreate_or_the_app_is_refused_through_the_command_before_adb(self):
@@ -2097,6 +2545,12 @@ class CliTests(unittest.TestCase):
                 self.assertNotEqual(0, code)
                 self.assertIn("Androidでは使えません", text)
                 self.assertIn(extra[0], text)
+
+    def test_the_clean_status_bar_is_taken_for_android_by_the_real_command(self):
+        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x", "--clean-status-bar")
+        self.assertNotEqual(0, code)
+        self.assertNotIn("Androidでは使えません", text)
+        self.assertIn("adbが見つかりません", text)
 
     def test_allow_physical_is_refused_for_ios_by_the_real_command(self):
         code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", "/tmp/x", "--allow-physical")

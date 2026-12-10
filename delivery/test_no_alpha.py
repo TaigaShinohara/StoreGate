@@ -438,6 +438,47 @@ class LanguagesShotTests(Folders):
         self.assertEqual([("ja", "listed"), ("de", "not_listed")],
                          [(item["requested"], item["app_language"]) for item in result["languages"]["items"]])
         self.assertEqual(["ja"], result["languages"]["app_languages"])
+
+    def test_with_a_clean_status_bar_the_three_stages_work_together_and_the_copies_come_last(self):
+        # Stages A4, A5 and A6 together: the app's languages are read before anything changes, the status bar is fixed once around
+        # all the languages, and each copy is written once both the language and the status bar are put back.
+        fake = FakeAdb(apks={BASE: "'--_--' 'ja'"}, picture_for=lambda tags: roomy(shade=200 if tags == ["ja"] else 100))
+        seen = []
+        real = no_alpha.copy_without_alpha
+
+        def watched(path, sha256=None):
+            seen.append((Path(path).parent.name, list(fake.sets), fake.in_demo, fake.demo_setting))
+            return real(path, sha256)
+        with patch("android_capture.no_alpha.copy_without_alpha", watched):
+            result = self.run_languages(fake, ["ja", "de"], drop_alpha=True, aapt2=TOOL, clean_status_bar=True)
+        everything = [(APP, ["ja"]), (APP, ["de"]), (APP, [])]
+        self.assertEqual([("ja", everything, False, None), ("de", everything, False, None)], seen)
+        calls = fake.args()
+        def first(match):
+            return next(number for number, args in enumerate(calls) if match(args))
+        def last(match):
+            return max(number for number, args in enumerate(calls) if match(args))
+        demo = ["shell", "am", "broadcast", "-a", "com.android.systemui.demo", "-e", "command"]
+        read = first(lambda args: args[2:5] == ["shell", "pm", "path"])
+        allow = first(lambda args: args[2:] == ["shell", "settings", "put", "global", "sysui_demo_allowed", "1"])
+        enter = first(lambda args: args[2:] == [*demo, "enter"])
+        set_first = first(lambda args: args[2:6] == ["shell", "cmd", "locale", "set-app-locales"])
+        set_last = last(lambda args: args[2:6] == ["shell", "cmd", "locale", "set-app-locales"])
+        leave = first(lambda args: args[2:] == [*demo, "exit"])
+        put_back = first(lambda args: args[2:] == ["shell", "settings", "delete", "global", "sysui_demo_allowed"])
+        self.assertLess(read, allow)
+        self.assertLess(allow, enter)
+        self.assertLess(enter, set_first)
+        self.assertLess(set_last, leave)
+        self.assertLess(leave, put_back)
+        self.assertEqual([True, True], fake.demo_at_shot)
+        for language in ("ja", "de"):
+            self.assertEqual(["01-no-alpha.png", "01.png"], listing(self.out / language))
+        self.assertEqual(["made", "made"], [file["no_alpha"]["state"] for file in result["files"]])
+        self.assertEqual(["ja"], result["languages"]["app_languages"])
+        self.assertTrue(result["languages"]["restored"])
+        self.assertTrue(result["status_bar"]["restored"])
+        self.assertNotIn("写ったまま", " ".join(result["notes"]))
         self.assertTrue(result["languages"]["restored"])
         self.assertEqual([], listing(self.root / "tmp"))
         notes = " ".join(result["notes"])
