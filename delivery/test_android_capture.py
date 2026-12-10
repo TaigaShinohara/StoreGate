@@ -53,6 +53,18 @@ def real_png(width, height, color=2, shade=None):
     return PNG + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(body)) + chunk(b"IEND", b"")
 
 
+@lru_cache(maxsize=None)
+def distinct_png(index, color=2):
+    """A varied picture (white above, black below) that differs from every other `index` in one row, as pictures of two
+    languages differ in their text."""
+    step = 3 if color == 2 else 4
+    def row(value):
+        return b"\x00" + (bytes([value] * 3) + (b"\xff" if step == 4 else b"")) * ROOMY[0]
+    half = ROOMY[1] // 2
+    body = row(255) * (half - 1) + row(10 + index) + row(0) * (ROOMY[1] - half)
+    return PNG + chunk(b"IHDR", struct.pack(">IIBBBBB", ROOMY[0], ROOMY[1], 8, color, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(body)) + chunk(b"IEND", b"")
+
+
 LISTING = """List of devices attached
 emulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1
 R5CT123ABCD            device usb:1-1 product:phone_x model:Phone_X device:phone_xr transport_id:2
@@ -74,12 +86,14 @@ class FakeAdb:
     (None writes nothing) and `screencap_code` its exit code; `raises` maps the first word of a call to an exception.
 
     It also keeps the per-app languages the device holds (`locales`, package -> tags) and changes them like `cmd locale` does:
+    `picture_for(tags)` gives the picture for the languages the app has when the picture is taken (instead of `picture`);
     `set_code(n, tags)` is the exit code of the n-th set (default 0); `ignore_set` (a flag, or a function of the set's number) makes the
     device take a set and keep the old value; `readback(package, tags)` changes what a get prints; `get_text` fixes the whole answer of a get; `on_screencap` runs
     when the picture is taken; `pids_after_set` and `pid_code_after_set` are what `pidof` answers once a set was made."""
     def __init__(self, rows=((EMULATOR, "device"),), client=41, build="36.0.2-14143358", props=None, pids=f"4242\n", pid_code=0,
                  picture=STANDARD, screencap_code=0, screencap_error="", raises=None, devices_text=None, locales=None, set_code=None,
-                 ignore_set=False, readback=None, get_text=None, on_screencap=None, pids_after_set=None, pid_code_after_set=0):
+                 ignore_set=False, readback=None, get_text=None, on_screencap=None, pids_after_set=None, pid_code_after_set=0,
+                 picture_for=None):
         self.rows, self.client, self.build = rows, client, build
         self.props = {"sys.boot_completed": "1", "ro.build.version.sdk": "35", **(props or {})}
         self.pids, self.pid_code = pids, pid_code
@@ -89,6 +103,7 @@ class FakeAdb:
         self.locales = {APP: [], **(locales or {})}
         self.set_code, self.ignore_set, self.readback, self.get_text = set_code or (lambda n, tags: 0), ignore_set, readback, get_text
         self.on_screencap, self.pids_after_set, self.pid_code_after_set = on_screencap, pids_after_set, pid_code_after_set
+        self.picture_for = picture_for
         self.sets, self.shot_with = [], []
         self.calls = []
 
@@ -131,8 +146,9 @@ class FakeAdb:
             self.shot_with.append(list(self.locales.get(APP, [])))
             if self.on_screencap is not None:
                 self.on_screencap()
-            if self.picture is not None and self.screencap_code == 0:
-                kwargs["stdout"].write(self.picture)
+            picture = self.picture_for(list(self.locales.get(APP, []))) if self.picture_for else self.picture
+            if picture is not None and self.screencap_code == 0:
+                kwargs["stdout"].write(picture)
             return done(self.screencap_code, "", self.screencap_error)
         raise AssertionError(f"unexpected adb call {args}")
 
@@ -718,18 +734,36 @@ class LanguageOptionTests(unittest.TestCase):
             with self.subTest(kwargs), self.assertRaisesRegex(ValueError, "--app.*--recreate"):
                 self.check(**kwargs)
 
-    def test_exactly_one_language_is_taken_in_its_canonical_spelling(self):
-        self.assertEqual({"app": APP, "language": "ja-JP", "wait": android_capture.WAIT_DEFAULT}, self.check(("ja-jp",)))
-        self.assertEqual("zh-Hans", self.check(("zh-hans",))["language"])
-        self.assertEqual("ja", android_capture.check_language_options("ja", True, None, APP)["language"])
-        with self.assertRaisesRegex(ValueError, "1つだけ"):
-            self.check(("ja", "en"))
-        with self.assertRaisesRegex(ValueError, "1つだけ"):
-            self.check(("ja", "ja"))
+    def languages(self, *language, **kwargs):
+        return [item["language"] for item in self.check(language, **kwargs)["items"]]
+
+    def test_a_language_is_taken_in_its_canonical_spelling(self):
+        self.assertEqual({"app": APP, "items": [{"language": "ja-JP"}], "wait": android_capture.WAIT_DEFAULT}, self.check(("ja-jp",)))
+        self.assertEqual(["zh-Hans"], self.languages("zh-hans"))
+        self.assertEqual([{"language": "ja"}], android_capture.check_language_options("ja", True, None, APP)["items"])
+
+    def test_several_languages_are_taken_in_the_order_given_each_in_its_canonical_spelling(self):
+        self.assertEqual(["ja", "en-GB", "zh-Hans", "fr"], self.languages("ja", "en-gb", "zh-hans", "fr"))
+        self.assertEqual(["fr", "ja"], self.languages("fr", "ja"))
+        self.assertEqual(7, self.check(("ja", "en"), wait=7)["wait"])
+
+    def test_ten_languages_are_the_most_and_a_repeat_is_refused_in_any_case(self):
+        ten = ["ja", "en", "fr", "de", "es", "it", "ko", "pt", "ru", "zh-Hans"]
+        self.assertEqual(10, android_capture.LANGUAGES_MAX)
+        self.assertEqual(ten, self.languages(*ten))
+        with self.assertRaisesRegex(ValueError, "1回に10個まで"):
+            self.check(ten + ["nl"])
+        for pair in (("ja", "ja"), ("ja-JP", "ja-jp"), ("en", "fr", "EN")):
+            with self.subTest(pair), self.assertRaisesRegex(ValueError, "重複"):
+                self.check(pair)
 
     def test_a_region_pair_and_a_tag_that_is_not_a_language_are_refused(self):
         with self.assertRaisesRegex(ValueError, "言語=地域.*en-GB"):
             self.check(("en=en_GB",))
+        with self.assertRaisesRegex(ValueError, "言語=地域.*en-GB"):
+            self.check(("ja", "en=en_GB"))
+        with self.assertRaisesRegex(ValueError, "言語の形"):
+            self.check(("ja", "ja_JP"))
         for bad in ("", "j", "ja_JP", "japanese", "ja-JP-x", "ja jp", "ja;id", "-ja", "ja-", "123", "ja,en", None, 5):
             with self.subTest(bad), self.assertRaisesRegex(ValueError, "言語の形"):
                 self.check((bad,))
@@ -744,6 +778,8 @@ class LanguageOptionTests(unittest.TestCase):
 
     def test_the_simulator_options_are_refused_and_the_hints_name_what_to_use(self):
         self.assertIsNone(android_capture.refuse_ios_options(False, False, None))
+        with self.assertRaisesRegex(ValueError, "--language（10個まで）"):
+            android_capture.refuse_ios_options(True, False, None)
         for kwargs, word in (({"clean_status_bar": True}, "--clean-status-bar"), ({"relaunch": True}, "--relaunch"), ({"locale": "ja_JP"}, "--locale"),
                              ({"require_system_language": True}, "--require-system-language")):
             options = {"clean_status_bar": False, "relaunch": False, "locale": None, **kwargs}
@@ -827,8 +863,8 @@ class LocaleCallTests(unittest.TestCase):
         self.assertTrue(android_capture.restore_command(Path("/a'b/adb"), EMULATOR, APP, []).startswith("'/a'\\''b/adb' -s "))
 
 
-class LanguageShotTests(Folders):
-    """A shot in the app's own language: the language is set, read back, waited on, shot and put back."""
+class LanguageRun(Folders):
+    """What a language shot, of one language or several, needs: the way to run it, and a check that it leaves no handler behind."""
     S = ["-s", EMULATOR, "shell", "cmd", "locale"]
 
     def tearDown(self):
@@ -846,6 +882,10 @@ class LanguageShotTests(Folders):
     def calls(self, *tail):
         return [["version"], ["devices", "-l"], ["-s", EMULATOR, "shell", "getprop", "sys.boot_completed"],
                 ["-s", EMULATOR, "shell", "getprop", "ro.build.version.sdk"], ["-s", EMULATOR, "shell", "pidof", APP], *tail]
+
+
+class LanguageShotTests(LanguageRun):
+    """A shot in the app's own language: the language is set, read back, waited on, shot and put back."""
 
     def test_the_calls_come_in_this_order_and_the_picture_is_taken_in_the_language(self):
         result = self.go()
@@ -941,8 +981,9 @@ class LanguageShotTests(Folders):
         self.refused(FakeAdb(get_text=f"Locales for {APP} for user 0 are [ja;reboot]"), "読めませんでした")
 
     def test_bad_options_are_refused_before_adb_is_called(self):
-        for kwargs, word in (({"app": None}, "--app"), ({"recreate": False}, "--recreate"), ({"language": ["ja", "en"]}, "1つだけ"),
-                             ({"language": ["en=en_GB"]}, "言語=地域"), ({"language": ["ja_JP"]}, "言語の形"), ({"wait": 121}, "--wait")):
+        for kwargs, word in (({"app": None}, "--app"), ({"recreate": False}, "--recreate"), ({"language": ["ja", "JA"]}, "重複"),
+                             ({"language": ["ja", "en=en_GB"]}, "言語=地域"), ({"language": ["en=en_GB"]}, "言語=地域"),
+                             ({"language": ["ja", "en", "fr", "de", "es", "it", "ko", "pt", "ru", "zh", "nl"]}, "10個まで"), ({"language": ["ja_JP"]}, "言語の形"), ({"wait": 121}, "--wait")):
             fake = FakeAdb()
             with self.subTest(kwargs), self.assertRaisesRegex(ValueError, word):
                 self.go(fake, **kwargs)
@@ -1052,6 +1093,313 @@ class LanguageShotTests(Folders):
         self.assertEqual(real_png(*ROOMY), (self.out / "02.png").read_bytes())
         self.assertEqual(b"mine", (self.out / "01.png").read_bytes())
         self.assertEqual(["01.png", "02.png"], sorted(path.name for path in self.out.iterdir()))
+
+
+class LanguagesShotTests(LanguageRun):
+    """One shot per language in one run: each language is set, read back, waited on and shot in turn, each picture goes into a
+    folder of its own, and the languages the app had are put back once, at the end."""
+    INDEX = {"ja": 1, "en": 2, "fr": 3, "de": 4}
+
+    def make(self, **kwargs):
+        """An emulator whose pictures differ from language to language, as the text of a real screen does."""
+        return FakeAdb(picture_for=lambda tags: distinct_png(self.INDEX.get(tags[0], 0) if tags else 0), **kwargs)
+
+    def many(self, fake=None, languages=("ja", "en"), **kwargs):
+        return self.go(fake or self.make(), language=list(languages), **kwargs)
+
+    def shown(self, *parts):
+        """A path under the output folder as the command writes it: with the folder's links (/var on a Mac) resolved."""
+        return str(self.out.resolve().joinpath(*parts))
+
+    def test_the_calls_come_in_this_order_one_picture_a_language_and_the_old_value_is_put_back_once(self):
+        result = self.many()
+        one = lambda tag: [[*self.S, "set-app-locales", APP, "--locales", tag], [*self.S, "get-app-locales", APP],
+                           ["-s", EMULATOR, "shell", "pidof", APP], ["-s", EMULATOR, "exec-out", "screencap", "-p"]]
+        self.assertEqual(self.calls([*self.S, "get-app-locales", APP], *one("ja"), *one("en"),
+                                    [*self.S, "set-app-locales", APP], [*self.S, "get-app-locales", APP]), self.fake.args())
+        self.assertEqual([["ja"], ["en"]], self.fake.shot_with)
+        self.assertEqual([(APP, ["ja"]), (APP, ["en"]), (APP, [])], self.fake.sets)
+        self.assertEqual([], self.fake.locales[APP])
+        self.assertEqual(["ja", "en"], [file["language"] for file in result["files"]])
+        self.assertEqual(["01.png", "01.png"], [file["name"] for file in result["files"]])
+        self.assertNotIn("file", result)
+        self.assertNotIn("language", result)
+        self.assertEqual({"items": [{"requested": "ja", "applied": ["ja"]}, {"requested": "en", "applied": ["en"]}], "original": [],
+                          "wait_seconds": 5, "restored": True}, result["languages"])
+        json.dumps(result)
+
+    def test_what_the_app_had_before_is_put_back_exactly_and_only_once(self):
+        for original in (["en-GB", "ja"], ["fr-CA"], []):
+            with self.subTest(original):
+                fake = self.make(locales={APP: list(original)})
+                result = self.many(fake, languages=("ja", "en", "fr"), out=self.root / ("o-" + "-".join(original)))
+                self.assertEqual(original, fake.locales[APP])
+                self.assertEqual([(APP, ["ja"]), (APP, ["en"]), (APP, ["fr"]), (APP, original)], fake.sets)
+                self.assertEqual(original, result["languages"]["original"])
+                self.assertEqual([["ja"], ["en"], ["fr"]], fake.shot_with)
+
+    def test_each_language_has_a_folder_of_its_own_in_its_canonical_spelling_and_nothing_lies_beside_them(self):
+        result = self.many(languages=("ja", "zh-hans"))
+        self.assertEqual(["ja", "zh-Hans"], sorted(path.name for path in self.out.iterdir()))
+        self.assertTrue(all(path.is_dir() for path in self.out.iterdir()))
+        self.assertEqual(distinct_png(1), (self.out / "ja" / "01.png").read_bytes())
+        self.assertEqual(distinct_png(0), (self.out / "zh-Hans" / "01.png").read_bytes())
+        self.assertEqual([self.shown("ja", "01.png"), self.shown("zh-Hans", "01.png")], [file["path"] for file in result["files"]])
+        self.assertEqual([], [path for path in self.out.rglob("*") if path.name.startswith(".")])
+
+    def test_a_picture_that_is_already_in_a_language_folder_is_never_replaced(self):
+        (self.out / "ja").mkdir(parents=True)
+        (self.out / "ja" / "01.png").write_bytes(b"mine")
+        (self.out / "readme.txt").write_bytes(b"also mine")
+        result = self.many()
+        self.assertEqual(["02.png", "01.png"], [file["name"] for file in result["files"]])
+        self.assertEqual(b"mine", (self.out / "ja" / "01.png").read_bytes())
+        self.assertEqual(b"also mine", (self.out / "readme.txt").read_bytes())
+        self.assertEqual(distinct_png(1), (self.out / "ja" / "02.png").read_bytes())
+
+    def test_one_language_still_goes_into_the_folder_itself_with_the_result_it_had(self):
+        result = self.many(languages=("ja",))
+        self.assertEqual("01.png", result["file"]["name"])
+        self.assertEqual(self.shown("01.png"), result["file"]["path"])
+        self.assertNotIn("language", result["file"])
+        self.assertNotIn("files", result)
+        self.assertNotIn("languages", result)
+        self.assertEqual(["01.png"], [path.name for path in self.out.iterdir()])
+
+    def test_the_wait_is_made_after_each_language(self):
+        self.many(languages=("ja", "en", "fr"), wait=3)
+        self.assertEqual([3, 3, 3], [call.args[0] for call in self.sleep.call_args_list])
+        self.assertEqual(0, self.many(wait=0, out=self.root / "again")["languages"]["wait_seconds"])
+        self.assertEqual([0, 0], [call.args[0] for call in self.sleep.call_args_list])
+
+    def test_the_way_back_is_printed_once_before_anything_is_changed(self):
+        seen = []
+        fake = self.make(locales={APP: ["en-GB", "ja"]}, set_code=lambda number, tags: seen.append(self.err.getvalue()) or 0)
+        self.many(fake)
+        self.assertEqual(1, self.err.getvalue().count("[device-capture]"))
+        self.assertEqual(3, len(seen))
+        self.assertEqual({self.err.getvalue()}, set(seen))
+        self.assertIn(f"{ADB} -s {EMULATOR} shell cmd locale set-app-locales {APP} --locales en-GB,ja", seen[0])
+
+    def test_the_notes_say_what_was_changed_in_which_order_and_put_back_once(self):
+        notes = " ".join(self.many()["notes"])
+        for word in ("「ja」、「en」の順に、1つずつ設定して撮りました", "アプリは再起動していません", "設定を変えるたびに画面（Activity）が作り直されます", "言語ごとのフォルダに入れました",
+                     "元の値（なし（端末の言語に従う））に1回だけ戻して、読み戻して確かめました", "持っているかは確認していません", "端末全体の言語は変えていません",
+                     "素材パックには入れていません"):
+            self.assertIn(word, notes)
+        self.assertNotIn("元に戻せませんでした", notes)
+        self.assertNotIn("撮る前からその言語", notes)
+
+    def test_a_language_the_app_already_had_is_named_and_is_still_set_and_shot(self):
+        fake = self.make(locales={APP: ["en"]})
+        notes = " ".join(self.many(fake, languages=("en", "ja"))["notes"])
+        self.assertIn("「en」 は、撮る前からその言語に設定されていました", notes)
+        self.assertEqual([(APP, ["en"]), (APP, ["ja"]), (APP, ["en"])], fake.sets)
+        self.assertEqual([["en"], ["ja"]], fake.shot_with)
+
+    def refused(self, fake, word, **kwargs):
+        with self.assertRaisesRegex(ValueError, word):
+            self.many(fake, **kwargs)
+        self.assertEqual([], fake.sets)
+        self.assertNotIn(["-s", EMULATOR, "exec-out", "screencap", "-p"], fake.args())
+        self.sleep.assert_not_called()
+        self.assertEqual("", self.err.getvalue())
+
+    def test_a_language_folder_that_is_a_link_a_file_or_full_is_refused_before_adb_is_called(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        self.out.mkdir()
+        (self.out / "ja").symlink_to(elsewhere)
+        fake = self.make()
+        self.refused(fake, "「ja」フォルダがリンクです")
+        self.assertEqual([], fake.calls)
+        self.assertEqual([], list(elsewhere.iterdir()))
+        other = self.root / "second"
+        other.mkdir()
+        (other / "en").write_bytes(b"x")
+        fake = self.make()
+        self.refused(fake, "「en」がフォルダではありません", out=other)
+        self.assertEqual([], fake.calls)
+        third = self.root / "third"
+        (third / "ja").mkdir(parents=True)
+        for number in range(1, 100):
+            (third / "ja" / f"{number:02d}.png").write_bytes(b"x")
+        fake = self.make()
+        self.refused(fake, "99枚", out=third)
+        self.assertEqual([], fake.calls)
+        self.assertEqual(99, len(list((third / "ja").iterdir())))
+
+    def test_an_output_folder_that_cannot_be_made_is_a_message_and_changes_nothing_on_the_device(self):
+        closed = self.root / "closed"
+        closed.mkdir()
+        closed.chmod(0o500)
+        self.addCleanup(closed.chmod, 0o700)
+        if os.access(closed, os.W_OK):
+            self.skipTest("this account can write into a folder that has no write permission")
+        fake = self.make()
+        with self.assertRaisesRegex(ValueError, "出力先のフォルダを作れませんでした"):
+            self.many(fake, out=closed / "shots")
+        self.assertEqual([], fake.sets)
+        self.assertEqual("", self.err.getvalue())
+        self.assertEqual([], list(closed.iterdir()))
+
+    def test_a_phone_and_a_device_older_than_android_13_are_never_changed_for_several_languages_either(self):
+        self.refused(self.make(rows=((PHONE, "device"),)), "エミュレータだけ", serial=PHONE, allow_physical=True)
+        self.refused(self.make(props={"ro.build.version.sdk": "32"}), "Android 13", out=self.root / "old")
+        self.assertFalse(self.out.exists())
+
+    def test_a_picture_that_cannot_be_taken_stops_the_run_keeps_the_earlier_pictures_and_puts_the_languages_back(self):
+        fake = FakeAdb(locales={APP: ["fr"]}, picture_for=lambda tags: None if tags == ["en"] else distinct_png(1))
+        with self.assertRaisesRegex(ValueError, "言語「en」の撮影で止まりました。画面を撮れませんでした。.*"
+                                    "ここまでに撮れた画像は、削除せずに残してあります: " + re.escape(self.shown("ja", "01.png"))) as caught:
+            self.go(fake, language=["ja", "en", "de"])
+        self.assertNotIn("さらに", str(caught.exception))
+        self.assertEqual(["fr"], fake.locales[APP])
+        self.assertEqual([(APP, ["ja"]), (APP, ["en"]), (APP, ["fr"])], fake.sets)
+        self.assertEqual(["ja"], [path.name for path in self.out.iterdir()])
+        self.assertEqual(distinct_png(1), (self.out / "ja" / "01.png").read_bytes())
+        self.assertEqual(1, self.err.getvalue().count("[device-capture]"))
+
+    def test_a_run_that_stops_at_the_first_language_keeps_nothing_and_removes_the_folders_it_made(self):
+        fake = FakeAdb(locales={APP: ["fr"]}, screencap_code=1)
+        with self.assertRaisesRegex(ValueError, "言語「ja」の撮影で止まりました。画面を撮れませんでした") as caught:
+            self.go(fake, language=["ja", "en"])
+        self.assertNotIn("ここまでに撮れた画像", str(caught.exception))
+        self.assertEqual(["fr"], fake.locales[APP])
+        self.assertFalse(self.out.exists())
+        self.out.mkdir()
+        with self.assertRaisesRegex(ValueError, "撮れませんでした"):
+            self.go(FakeAdb(screencap_code=1), language=["ja", "en"])
+        self.assertEqual([], list(self.out.iterdir()))  # A folder that was there before is not the command's to remove.
+        (self.out / "keep.txt").write_bytes(b"mine")
+        with self.assertRaisesRegex(ValueError, "撮れませんでした"):
+            self.go(FakeAdb(screencap_code=1), language=["ja", "en"])
+        self.assertEqual(["keep.txt"], [path.name for path in self.out.iterdir()])
+
+    def test_a_failed_run_and_a_failed_put_back_are_in_one_message_with_the_pictures_kept(self):
+        fake = FakeAdb(locales={APP: ["en-GB"]}, picture_for=lambda tags: None if tags == ["en"] else distinct_png(1),
+                       set_code=lambda number, tags: 1 if number == 2 else 0)
+        command = f"{ADB} -s {EMULATOR} shell cmd locale set-app-locales {APP} --locales en-GB"
+        with self.assertRaisesRegex(ValueError, "言語「en」の撮影で止まりました.*ここまでに撮れた画像は、削除せずに残してあります: .*01\\.png。 "
+                                    "さらに、アプリの言語を元に戻せませんでした。次を実行して戻してください: " + re.escape(command)):
+            self.go(fake, language=["ja", "en"])
+        self.assertTrue((self.out / "ja" / "01.png").is_file())
+
+    def test_a_device_that_keeps_the_old_language_is_caught_for_the_second_language_too(self):
+        fake = self.make(ignore_set=lambda number: number == 1)
+        with self.assertRaisesRegex(ValueError, "言語「en」の撮影で止まりました。アプリの言語を「en」に設定しましたが、読み戻すと「ja」でした.*撮らずに中止しました.*ここまでに撮れた画像"):
+            self.go(fake, language=["ja", "en"])
+        self.assertEqual([["ja"]], fake.shot_with)
+        self.assertEqual([], fake.locales[APP])
+        self.assertEqual((APP, []), fake.sets[-1])
+
+    def test_an_app_that_stops_after_a_later_language_is_reported_and_the_languages_put_back(self):
+        fake = self.make(locales={APP: ["fr"]})
+        fake.on_screencap = lambda: (setattr(fake, "pids", ""), setattr(fake, "pid_code", 1))
+        with self.assertRaisesRegex(ValueError, "言語「en」の撮影で止まりました。言語を変えた後、アプリが起動した状態ではなくなりました"):
+            self.go(fake, language=["ja", "en"])
+        self.assertEqual(["fr"], fake.locales[APP])
+        self.assertEqual([["ja"]], fake.shot_with)
+        self.assertTrue((self.out / "ja" / "01.png").is_file())
+
+    def test_an_interrupt_between_languages_puts_the_languages_back_and_says_what_was_kept(self):
+        taken = []
+        def interrupt():
+            taken.append(1)
+            if len(taken) == 2:
+                raise KeyboardInterrupt()
+        fake = self.make(locales={APP: ["fr"]}, on_screencap=interrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.go(fake, language=["ja", "en"])
+        self.assertEqual(["fr"], fake.locales[APP])
+        self.assertEqual((APP, ["fr"]), fake.sets[-1])
+        self.assertEqual(["ja"], [path.name for path in self.out.iterdir()])
+        self.assertTrue((self.out / "ja" / "01.png").is_file())
+        self.assertIn("中断しました。ここまでに撮れた画像は、削除せずに残してあります: " + self.shown("ja", "01.png"), self.err.getvalue())
+
+    def test_a_terminate_signal_between_languages_puts_the_languages_back_and_the_handlers_are_given_back(self):
+        taken = []
+        def terminate():
+            taken.append(1)
+            if len(taken) == 2:
+                os.kill(os.getpid(), signal.SIGTERM)
+        before = {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGHUP)}
+        fake = self.make(locales={APP: ["fr"]}, on_screencap=terminate)
+        with self.assertRaises(SystemExit) as caught:
+            self.go(fake, language=["ja", "en"])
+        self.assertEqual(128 + int(signal.SIGTERM), caught.exception.code)
+        self.assertEqual(["fr"], fake.locales[APP])
+        self.assertTrue((self.out / "ja" / "01.png").is_file())
+        self.assertEqual(before, {name: signal.getsignal(name) for name in before})
+
+    def test_a_language_that_cannot_be_put_back_after_a_good_run_is_said_with_the_command(self):
+        fake = self.make(locales={APP: ["en-GB"]}, set_code=lambda number, tags: 1 if number == 2 else 0)
+        result = self.many(fake)
+        command = f"{ADB} -s {EMULATOR} shell cmd locale set-app-locales {APP} --locales en-GB"
+        self.assertFalse(result["languages"]["restored"])
+        self.assertEqual(command, result["languages"]["restore_command"])
+        notes = " ".join(result["notes"])
+        self.assertIn("元に戻せませんでした。次を実行して戻してください: " + command, notes)
+        self.assertNotIn("読み戻して確かめました", notes)
+        self.assertEqual(2, len(result["files"]))
+
+    def test_pictures_of_different_languages_that_are_the_same_file_are_pointed_out(self):
+        result = self.many(FakeAdb(), languages=("ja", "en", "fr"))
+        self.assertEqual([["ja", "en", "fr"]], result["languages"]["identical"])
+        note = next(note for note in result["notes"] if "同じ画像になったものがあります" in note)
+        for word in ("「ja」、「en」、「fr」", "既定の言語で表示する", "文字のない画面"):
+            self.assertIn(word, note)
+        fake = FakeAdb(picture_for=lambda tags: distinct_png({"ja": 1, "en": 2, "fr": 1}[tags[0]]))
+        result = self.many(fake, languages=("ja", "en", "fr"), out=self.root / "pair")
+        self.assertEqual([["ja", "fr"]], result["languages"]["identical"])
+        self.assertIn("「ja」、「fr」", next(note for note in result["notes"] if "同じ画像" in note))
+
+    def test_pictures_that_differ_say_nothing_of_the_kind(self):
+        result = self.many()
+        self.assertNotIn("identical", result["languages"])
+        self.assertFalse(any("同じ画像" in note for note in result["notes"]))
+
+    def test_a_picture_that_is_nearly_one_colour_is_named_by_its_language_and_kept(self):
+        blank = real_png(*ROOMY, shade=0)
+        fake = FakeAdb(picture_for=lambda tags: blank if tags == ["en"] else distinct_png(1))
+        result = self.many(fake)
+        self.assertEqual(["en"], result["languages"]["nearly_one_color"])
+        self.assertEqual(["varied", "nearly_one_color"], [file["content_check"]["state"] for file in result["files"]])
+        note = next(note for note in result["notes"] if "ほぼ1色" in note)
+        for word in ("次の言語の画像が", "「en」（#000000が100.00%）", "言語ごとに、言語を変えてから撮るまでの待ちは5秒", "--wait を長く", "消さずに残してあります"):
+            self.assertIn(word, note)
+        self.assertNotIn("「ja」", note)
+        self.assertEqual(blank, (self.out / "en" / "01.png").read_bytes())
+
+    def test_a_picture_that_cannot_be_judged_is_named_by_its_language(self):
+        fake = FakeAdb(picture_for=lambda tags: png(1080, 2400, 6) if tags == ["en"] else distinct_png(1))
+        result = self.many(fake)
+        note = next(note for note in result["notes"] if "判定できなかった画像があります" in note)
+        self.assertIn("「en」（", note)
+        self.assertNotIn("「ja」", note)
+        self.assertNotIn("nearly_one_color", result["languages"])
+
+    def test_pictures_of_different_sizes_are_pointed_out_and_the_first_is_the_one_judged(self):
+        fake = FakeAdb(picture_for=lambda tags: real_png(300, 2400) if tags == ["en"] else real_png(*ROOMY))
+        result = self.many(fake)
+        self.assertTrue(any("寸法が言語ごとに違います" in note and "最初の画像" in note for note in result["notes"]))
+        self.assertEqual(ROOMY, (result["files"][0]["width"], result["files"][0]["height"]))
+        self.assertEqual("listed", result["size"]["state"])
+
+    def test_what_google_play_would_refuse_is_said_once_for_every_picture_and_by_language_for_some(self):
+        result = self.many(FakeAdb(picture_for=lambda tags: distinct_png(self.INDEX[tags[0]], color=6)))
+        alpha = [note for note in result["notes"] if "アルファ" in note]
+        self.assertEqual(1, len(alpha))
+        self.assertFalse(alpha[0].startswith("「"))
+        result = self.many(FakeAdb(picture_for=lambda tags: distinct_png(1, color=6) if tags == ["ja"] else distinct_png(2)), out=self.root / "some")
+        alpha = [note for note in result["notes"] if "アルファ" in note]
+        self.assertEqual(1, len(alpha))
+        self.assertTrue(alpha[0].startswith("「ja」の画像: "))
+
+    def test_the_result_holds_no_picture_and_no_file_content(self):
+        text = json.dumps(self.many())
+        self.assertNotIn(PNG.decode("latin-1"), text)
+        self.assertLess(len(text), 20000)
 
 
 class ContentTests(Folders):
@@ -1283,6 +1631,18 @@ class CommandTests(Folders):
         self.assertEqual([("com.example.sample", ["ja"]), ("com.example.sample", [])], fake.sets)
         self.assertEqual(before, self.counts())
 
+    def test_several_languages_run_through_the_command_and_save_nothing_in_storegate(self):
+        before = self.counts()
+        fake = FakeAdb(picture_for=lambda tags: distinct_png(1 if tags == ["ja"] else 2))
+        one, two, three = self.under_fakes(fake)
+        with one, two, three, patch("android_capture.time.sleep"), patch("sys.stderr", io.StringIO()):
+            taken = self.call(device_action="shot", device=EMULATOR, out=str(self.out), app=APP, language=["ja", "en"], recreate=True, wait=1)["device_capture"]
+        self.assertEqual(["ja", "en"], [item["requested"] for item in taken["languages"]["items"]])
+        self.assertEqual((1, True, []), (taken["languages"]["wait_seconds"], taken["languages"]["restored"], taken["languages"]["original"]))
+        self.assertEqual([("com.example.sample", ["ja"]), ("com.example.sample", ["en"]), ("com.example.sample", [])], fake.sets)
+        self.assertEqual(["en", "ja"], sorted(path.name for path in self.out.iterdir()))
+        self.assertEqual(before, self.counts())
+
     def test_a_language_without_recreate_or_the_app_is_refused_through_the_command_before_adb(self):
         fake = FakeAdb()
         one, two, three = self.under_fakes(fake)
@@ -1333,7 +1693,9 @@ class CliTests(unittest.TestCase):
     def test_the_language_options_are_checked_by_the_real_command_before_adb(self):
         base = ("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x")
         for extra, word in ((("--language", "ja"), "--app"), (("--language", "ja", "--app", APP), "--recreate"), (("--recreate",), "--language と一緒"),
-                            (("--language", "ja", "--language", "en", "--app", APP, "--recreate"), "1つだけ"),
+                            (("--language", "ja", "--language", "JA", "--app", APP, "--recreate"), "重複"),
+                            (("--language", "ja", "--language", "en=en_GB", "--app", APP, "--recreate"), "言語=地域"),
+                            ((*sum((("--language", tag) for tag in "ja en fr de es it ko pt ru zh nl".split()), ()), "--app", APP, "--recreate"), "10個まで"),
                             (("--language", "en=en_GB", "--app", APP, "--recreate"), "言語=地域"),
                             (("--language", "ja", "--app", APP, "--recreate", "--wait", "500"), "--wait は")):
             with self.subTest(extra):

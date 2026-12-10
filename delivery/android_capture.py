@@ -1,8 +1,9 @@
-"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 and A2).
+"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 to A3).
 
 This is the Android side of device-capture. Stage A1 lists the connected devices and takes one PNG; it changes nothing on the
 device. Stage A2 (--language with --recreate) first sets the app's own language on an emulator, takes the picture and puts the
-language back (see `take_language`). Nothing here boots an emulator, starts or stops an app, installs, uninstalls, pushes,
+language back. Stage A3 gives --language more than once: one picture per language, each in a folder of its own, and the
+language put back once at the end (see `take_languages`). Nothing here boots an emulator, starts or stops an app, installs, uninstalls, pushes,
 pulls, reboots or erases anything, and it never starts, stops or replaces the adb server: a server that is not running is
 reported and left alone, and so is one whose version differs from the SDK's adb (an adb client replaces such a server, which
 would take it from Android Studio and every other tool using it).
@@ -28,7 +29,8 @@ import time
 from pathlib import Path
 
 from assets import inspect_png
-from device_capture import FILE_LIMIT, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language, check_content, check_out, next_name
+from device_capture import (FILE_LIMIT, LANGUAGES_MAX, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language, check_content,
+                            check_language_folders, check_out, identical_languages, next_name)
 import play_sizes
 
 HOST, PORT = "127.0.0.1", 5037
@@ -310,13 +312,14 @@ def refuse_ios_options(clean_status_bar, relaunch, locale, require_system_langua
         hint += " --relaunch はiOSシミュレータの再起動のための指定です。Androidで言語を変えるときは --recreate を使います。"
     if "--locale" in given:
         hint += " 地域は、--language に en-GB のように地域まで含めた言語タグで渡します。"
-    raise ValueError("、".join(given) + " は、Androidでは使えません。Androidで使えるのは、--language（1つ）・--recreate・--wait だけで、"
-                     "ステータスバーは変えません。" + hint)
+    raise ValueError("、".join(given) + " は、Androidでは使えません。Androidで使えるのは、--language（"
+                     f"{LANGUAGES_MAX}個まで）・--recreate・--wait だけで、ステータスバーは変えません。" + hint)
 
 
 def check_language_options(language, recreate, wait, app):
-    """The values of --language, --recreate and --wait, before anything else. None when no language was asked for, otherwise
-    the plan: the app, the language in its canonical spelling and the seconds to wait."""
+    """The values of --language (once or several times), --recreate and --wait, before anything else. None when no language
+    was asked for, otherwise the plan: the app, the languages in their canonical spelling and in the order given (`items`), and
+    the seconds to wait after each is set."""
     if language is None or (isinstance(language, (list, tuple)) and not language):
         if recreate or wait is not None:
             raise ValueError("--recreate・--wait は、--language と一緒に指定してください。")
@@ -326,18 +329,22 @@ def check_language_options(language, recreate, wait, app):
                          "Androidではアプリを再起動せず、端末に残るアプリ別言語の設定を変えて画面を作り直させます。撮影後に元の値へ戻しますが、"
                          "変えること自体を明示したときだけ行います。")
     asked = [language] if isinstance(language, str) else language
-    if not isinstance(asked, (list, tuple)) or len(asked) != 1:
-        raise ValueError("Androidでは、--language は1つだけ指定できます。言語ごとに分けて実行してください。")
-    entry = asked[0]
-    if isinstance(entry, str) and "=" in entry:
-        raise ValueError("Androidでは、--language に「言語=地域」の形は使えません。地域まで含めた en-GB のような言語タグを指定してください。")
-    tag = canonical_language(entry)
-    if tag is None:
+    if not isinstance(asked, (list, tuple)):
         raise ValueError("--language は、ja・en-US・zh-Hans のような言語の形で指定してください。")
+    if any(isinstance(entry, str) and "=" in entry for entry in asked):
+        raise ValueError("Androidでは、--language に「言語=地域」の形は使えません。地域まで含めた en-GB のような言語タグを指定してください。")
+    tags = [canonical_language(entry) for entry in asked]
+    if None in tags:
+        raise ValueError("--language は、ja・en-US・zh-Hans のような言語の形で指定してください。")
+    if len(tags) > LANGUAGES_MAX:
+        raise ValueError(f"--language は、1回に{LANGUAGES_MAX}個までです。言語ごとに設定を変えて待つので、分けて実行してください。")
+    repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
+    if repeated:
+        raise ValueError("--language に同じ言語が重複しています（大文字小文字の違いは同じ言語として数えます）: " + "、".join(repeated))
     seconds = WAIT_DEFAULT if wait is None else wait
     if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= WAIT_MAX:
         raise ValueError(f"--wait は、0〜{WAIT_MAX}秒の整数で指定してください。")
-    return {"app": app, "language": tag, "wait": seconds}
+    return {"app": app, "items": [{"language": tag} for tag in tags], "wait": seconds}
 
 
 def read_app_locales(adb_path, serial, package):
@@ -420,52 +427,95 @@ def put_back(adb_path, serial, package, original, state):
         state["restore_command"] = restore_command(adb_path, serial, package, original)
 
 
-def take_language(adb_path, serial, folder, plan, original):
-    """One picture of the app in the language asked for. The app's languages are set, read back, waited on, and put back to
-    `original` once, whether the shot worked or not (an interrupt and a terminate signal included). The way to put them back by
-    hand is printed before anything is changed, for a stop that cannot be caught. A failure says in the same message what could
-    not be put back and how to."""
-    package, language = plan["app"], plan["language"]
+def take_languages(adb_path, serial, folder, plan, original, taken):
+    """One picture of the app in each language asked for. Each language is set, read back, waited on and shot in turn, and the
+    app's languages are put back to `original` once at the end, whether it worked or not (an interrupt and a terminate signal
+    included). One language goes into `folder` itself; several go into a folder each under it. What is taken is added to `taken`
+    as it goes and is never deleted, so a failure part way still says what was kept. The way to put the languages back by hand
+    is printed before anything is changed, for a stop that cannot be caught. A failure says in the same message what could not
+    be put back and how to."""
+    package, items = plan["app"], plan["items"]
+    many = len(items) > 1
     command = restore_command(adb_path, serial, package, original)
-    print(f"[device-capture] アプリ「{package}」の言語を一時的に変えます。変える前の値: {show_locales(original)}。"
-          f"途中で強制終了したときは、次で元に戻せます: {command}", file=sys.stderr, flush=True)
-    state = {"changed": False, "restored": None}
+    state = {"changed": False, "restored": None, "applied": {}}
     saved = catch_signals()
+    made = many and not folder.exists()
     try:
         try:
-            state["changed"] = True  # From here a restore is owed: the language may be set even when the call then fails.
-            write_app_locales(adb_path, serial, package, [language])
-            applied = read_app_locales(adb_path, serial, package)
-            if not same_locales(applied, [language]):
-                raise ValueError(f"アプリの言語を「{language}」に設定しましたが、読み戻すと「{show_locales(applied)}」でした。"
-                                 "端末が設定を受け付けなかったため、撮らずに中止しました。")
-            time.sleep(plan["wait"])
-            if not app_running(adb_path, serial, package):
-                raise ValueError("言語を変えた後、アプリが起動した状態ではなくなりました（落ちた可能性があります）。")
-            file = grab(adb_path, serial, folder)
+            if many:
+                try:
+                    folder.mkdir(exist_ok=True)
+                except OSError:
+                    raise ValueError("出力先のフォルダを作れませんでした。書き込めるか確認してください。") from None
+            print(f"[device-capture] アプリ「{package}」の言語を一時的に変えます。変える前の値: {show_locales(original)}。"
+                  f"途中で強制終了したときは、次で元に戻せます: {command}", file=sys.stderr, flush=True)
+            for item in items:
+                language = item["language"]
+                try:
+                    state["changed"] = True  # From here a restore is owed: the language may be set even when the call then fails.
+                    write_app_locales(adb_path, serial, package, [language])
+                    applied = read_app_locales(adb_path, serial, package)
+                    if not same_locales(applied, [language]):
+                        raise ValueError(f"アプリの言語を「{language}」に設定しましたが、読み戻すと「{show_locales(applied)}」でした。"
+                                         "端末が設定を受け付けなかったため、撮らずに中止しました。")
+                    time.sleep(plan["wait"])
+                    if not app_running(adb_path, serial, package):
+                        raise ValueError("言語を変えた後、アプリが起動した状態ではなくなりました（落ちた可能性があります）。")
+                    file = grab(adb_path, serial, folder / language if many else folder)
+                except ValueError as error:
+                    if many:
+                        raise ValueError(f"言語「{language}」の撮影で止まりました。{error}") from None
+                    raise
+                state["applied"][language] = applied
+                taken.append({"language": language, **file} if many else file)
         except BaseException as error:
             put_back(adb_path, serial, package, original, state)
-            if isinstance(error, ValueError) and state.get("restore_command"):
-                raise ValueError(f"{error} さらに、アプリの言語を元に戻せませんでした。次を実行して戻してください: "
-                                 f"{state['restore_command']}") from None
+            kept = "、".join(file["path"] for file in taken)
+            if taken and not isinstance(error, ValueError):
+                print(f"[device-capture] 中断しました。ここまでに撮れた画像は、削除せずに残してあります: {kept}", file=sys.stderr, flush=True)
+            if isinstance(error, ValueError):
+                notes = []
+                if taken:
+                    notes.append(f"ここまでに撮れた画像は、削除せずに残してあります: {kept}。")
+                if state.get("restore_command"):
+                    notes.append("さらに、アプリの言語を元に戻せませんでした。次を実行して戻してください: " + state["restore_command"])
+                if notes:
+                    raise ValueError(f"{error} " + " ".join(notes)) from None
             raise
         put_back(adb_path, serial, package, original, state)
-        return file, applied, state
+        return state
     finally:
         release_signals(saved)
+        if made and folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
 
 
 def language_notes(plan, original, state):
     """What the person has to know about a language shot: what was changed on the device, what was put back, what was not checked."""
-    notes = [f"アプリの言語を「{plan['language']}」にしてから撮りました。端末に残るアプリ別言語の設定を一時的に変えたもので、アプリは再起動していません。"
-             "設定を変えると画面（Activity）が作り直されます。作り直した後に今の画面が残るかどうかはアプリによるため、撮った画像で確かめてください。"]
-    if state["restored"]:
-        notes.append(f"撮影後、アプリの言語を元の値（{show_locales(original)}）に戻して、読み戻して確かめました。"
-                     "このとき画面がもう一度作り直されます。")
+    languages = [item["language"] for item in plan["items"]]
+    names = "、".join(f"「{language}」" for language in languages)
+    recreated = ("設定を変えると画面（Activity）が作り直されます。作り直した後に今の画面が残るかどうかはアプリによるため、"
+                 "撮った画像で確かめてください。")
+    if len(languages) == 1:
+        notes = [f"アプリの言語を「{languages[0]}」にしてから撮りました。端末に残るアプリ別言語の設定を一時的に変えたもので、アプリは再起動していません。"
+                 + recreated]
+        if state["restored"]:
+            notes.append(f"撮影後、アプリの言語を元の値（{show_locales(original)}）に戻して、読み戻して確かめました。"
+                         "このとき画面がもう一度作り直されます。")
+        if same_locales(original, languages):
+            notes.append("このアプリは、撮る前からその言語に設定されていました。")
     else:
+        notes = [f"アプリの言語を{names}の順に、1つずつ設定して撮りました。端末に残るアプリ別言語の設定を一時的に変えたもので、アプリは再起動していません。"
+                 "設定を変えるたびに画面（Activity）が作り直されます。作り直した後に今の画面が残るかどうかはアプリによるため、"
+                 "撮った画像で確かめてください。画像は、言語ごとのフォルダに入れました。"]
+        if state["restored"]:
+            notes.append(f"全部撮り終えた後、アプリの言語を元の値（{show_locales(original)}）に1回だけ戻して、読み戻して確かめました。"
+                         "このとき画面がもう一度作り直されます。")
+        already = [language for language in languages if same_locales(original, [language])]
+        if already:
+            notes.append("、".join(f"「{language}」" for language in already) + " は、撮る前からその言語に設定されていました。")
+    if not state["restored"]:
         notes.append("アプリの言語を元に戻せませんでした。次を実行して戻してください: " + state["restore_command"])
-    if same_locales(original, [plan["language"]]):
-        notes.append("このアプリは、撮る前からその言語に設定されていました。")
     notes.append("アプリがその言語を持っているかは確認していません。持っていない言語を指定しても端末は何も言わず、アプリの既定の言語のまま表示されます。"
                  "撮った画像で確かめてください。")
     notes.append("端末全体の言語は変えていません。キーボードや権限のダイアログなど、アプリの外の表示は端末の言語のままです。"
@@ -473,31 +523,74 @@ def language_notes(plan, original, state):
     return notes
 
 
-def content_notes(file, plan):
-    """What the person has to know about a picture that looks like a screen not drawn yet, or that could not be judged. Nothing
+def identical_notes(files):
+    """A note when pictures of different languages are the same file, byte for byte. A language the app does not have is shown
+    in its default one, so such a pair is the way to notice it; a pair that differs proves nothing, because the clock in the
+    status bar changes the file."""
+    identical = identical_languages(files) if len(files) > 1 else []
+    if not identical:
+        return [], []
+    return identical, ["言語が違うのに、同じ画像になったものがあります: "
+                       + " / ".join("、".join(f"「{language}」" for language in group) for group in identical)
+                       + "。アプリがその言語を持っていないと、端末は何も言わずアプリの既定の言語で表示するため、同じ画像になります。"
+                       "文字のない画面を撮ったときも、同じ画像になることがあります。"]
+
+
+def form_notes(files, sizes):
+    """What Google Play would refuse in the files. A problem every picture has is said once; one that only some pictures have
+    names their languages."""
+    found = {}
+    for file, size in zip(files, sizes):
+        for problem in size["form"]["problems"]:
+            found.setdefault(problem, []).append(file.get("language"))
+    return [("「" + "」「".join(languages) + "」の画像: " if len(files) > 1 and len(languages) < len(files) else "") + problem
+            for problem, languages in found.items()]
+
+
+def content_notes(files, plan):
+    """What the person has to know about pictures that look like a screen not drawn yet, or that could not be judged. Nothing
     is said about a picture that is `varied`: that check cannot tell a real screen from one that only looks like one."""
-    check = file["content_check"]
-    if check["state"] == "nearly_one_color":
-        advice = (f"言語を変えてから撮るまでの待ちは{plan['wait']}秒でした。--wait を長くして撮り直すと、画面が出てから撮れることがあります。"
-                  if plan is not None else "撮りたい画面が端末に出ているか確認してください。")
-        return [f"撮れた画像は、ほぼ1色（同じ1色が全体の{NEARLY_ONE_COLOR * 100:g}%以上）でした"
-                f"（{check['dominant_color']}が全体の{check['dominant_share'] * 100:.2f}%）。"
-                "画面の作り直し中や、画面が出る前の画像を撮った可能性があります。画像は消さずに残してあります。"
-                "本当にその色の画面なら、そのままで構いません。" + advice]
-    if check["state"] == "unchecked":
-        return ["撮れた画像は、ほぼ1色かどうかを判定できませんでした。" + check["message"] + " 画像を見て、撮りたい画面になっているか確認してください。"]
-    return []
+    many = len(files) > 1
+    blank, unchecked = [], []
+    for file in files:
+        check, label = file["content_check"], (f"「{file['language']}」" if many else "")
+        if check["state"] == "nearly_one_color":
+            share = f"{check['dominant_share'] * 100:.2f}%"
+            blank.append(f"{label}（{check['dominant_color']}が{share}）" if many else f"{check['dominant_color']}が全体の{share}")
+        elif check["state"] == "unchecked":
+            unchecked.append(f"{label}（{check['message']}）" if many else check["message"])
+    notes = []
+    if blank:
+        threshold = f"同じ1色が全体の{NEARLY_ONE_COLOR * 100:g}%以上"
+        found = (f"次の言語の画像が、ほぼ1色（{threshold}）でした: {'、'.join(blank)}。" if many
+                 else f"撮れた画像は、ほぼ1色（{threshold}）でした（{blank[0]}）。")
+        if plan is not None:
+            each = "言語ごとに、" if many else ""
+            advice = (f"{each}言語を変えてから撮るまでの待ちは{plan['wait']}秒でした。--wait を長くして撮り直すと、"
+                      "画面が出てから撮れることがあります。")
+        else:
+            advice = "撮りたい画面が端末に出ているか確認してください。"
+        notes.append(found + "画面の作り直し中や、画面が出る前の画像を撮った可能性があります。画像は消さずに残してあります。"
+                     "本当にその色の画面なら、そのままで構いません。" + advice)
+    if unchecked:
+        head = ("判定できなかった画像があります: " + "、".join(unchecked) if many
+                else "撮れた画像は、ほぼ1色かどうかを判定できませんでした。" + unchecked[0])
+        notes.append(head + " 画像を見て、撮りたい画面になっているか確認してください。")
+    return notes
 
 
 def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None):
-    """The whole command for one shot. Nothing is changed on the device unless a language was asked for and every check before
-    it passed, and nothing is written unless the checks pass."""
+    """The whole command for one shot, or for one shot per language. Nothing is changed on the device unless a language was asked
+    for and every check before it passed, and nothing is written unless the checks pass."""
     if not valid_serial(serial):
         raise ValueError("--device は、`device-capture list --platform android` に出た端末のシリアルを指定してください。")
     if app is not None and not valid_package(app):
         raise ValueError("--app は、パッケージ名の形（com.example.app のように、ピリオドでつないだ英数字とアンダースコア）にしてください。")
     plan = check_language_options(language, recreate, wait, app)
     folder = check_out(out, workspace, root)
+    languages = [item["language"] for item in plan["items"]] if plan is not None else []
+    if len(languages) > 1:
+        check_language_folders(folder, languages, workspace, root)
     adb_path = find_adb()
     info = check_server(adb_path)
     device = next((item for item in connected_devices(adb_path) if item["serial"] == serial), None)
@@ -528,25 +621,41 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
     if plan is None:
-        file, state, original, applied = grab(adb_path, serial, folder), None, None, None
+        files, state, original = [grab(adb_path, serial, folder)], None, None
     else:
-        original = read_app_locales(adb_path, serial, app)
-        file, applied, state = take_language(adb_path, serial, folder, plan, original)
-    file["content_check"] = check_content(file["path"])
-    size = play_sizes.describe_play_size(file["width"], file["height"], file["color_type"], file["alpha"], file["bytes"])
+        original, files = read_app_locales(adb_path, serial, app), []
+        state = take_languages(adb_path, serial, folder, plan, original, files)
+    for file in files:
+        file["content_check"] = check_content(file["path"])
+    sizes = [play_sizes.describe_play_size(file["width"], file["height"], file["color_type"], file["alpha"], file["bytes"]) for file in files]
+    size = sizes[0]
     if plan is None:
         notes.append("端末の設定や表示は変えていません。ステータスバー（時刻・電波・電池）や通知は、写ったままです。")
     else:
         notes.extend(language_notes(plan, original, state))
-    notes.extend(size["form"]["problems"])
-    notes.extend(content_notes(file, plan))
+    identical, same_notes = identical_notes(files)
+    notes.extend(same_notes)
+    if len({(file["width"], file["height"]) for file in files}) > 1:
+        notes.append("画像の寸法が言語ごとに違います。撮影の途中で端末の向きや画面を変えていないか確認してください。寸法の判定は、最初の画像のものです。")
+    notes.extend(form_notes(files, sizes))
+    notes.extend(content_notes(files, plan))
     if device["kind"] == "physical":
         notes.append("実機の画面を撮りました。通知やアカウント名など、個人情報が写っていないか、画像を開いて確かめてください。")
     notes.append("撮った画像は素材パックには入れていません。確認してから自分でパックへ入れてください。")
-    result = {"device": {**device, "api_level": api}, "app": app, "file": file, "size": size, "adb": info, "notes": notes}
+    single = len(files) == 1
+    result = {"device": {**device, "api_level": api}, "app": app, **({"file": files[0]} if single else {"files": files}),
+              "size": size, "adb": info, "notes": notes}
     if plan is not None:
-        result["language"] = {"requested": plan["language"], "applied": applied, "original": original,
-                              "wait_seconds": plan["wait"], "restored": state["restored"]}
+        summary = {"original": original, "wait_seconds": plan["wait"], "restored": state["restored"]}
+        if single:
+            result["language"] = {"requested": languages[0], "applied": state["applied"][languages[0]], **summary}
+        else:
+            result["languages"] = {"items": [{"requested": language, "applied": state["applied"][language]} for language in languages], **summary}
+            if identical:
+                result["languages"]["identical"] = identical
+            blank = [file["language"] for file in files if file["content_check"]["state"] == "nearly_one_color"]
+            if blank:
+                result["languages"]["nearly_one_color"] = blank
         if state.get("restore_command"):
-            result["language"]["restore_command"] = state["restore_command"]
+            result["language" if single else "languages"]["restore_command"] = state["restore_command"]
     return result
