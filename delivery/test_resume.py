@@ -1,6 +1,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -8,8 +9,8 @@ from unittest.mock import Mock, patch
 
 from builds import declaration_source, git_source
 from readback import android_app, device_readback
-from storegate import (ROOT, audit_metadata, context_keys, database, execute, observe, record, rule_digests, save_config,
-                       save_operation, snapshot, submit_with_saved_approval)
+from storegate import (GUARD_RULES, ROOT, audit_metadata, context_keys, database, execute, observe, record, rule_digests,
+                       save_config, save_operation, snapshot, submit_with_saved_approval)
 from stores import Apple
 
 
@@ -612,6 +613,12 @@ class EvidenceScopeTests(unittest.TestCase):
             self.confirm("checklist")
             self.assertNotIn("rules_updated", self.states()[1]["checklist"])
         self.assertIn("rules_updated", self.states()[1]["checklist"])
+
+    def test_every_script_the_guard_calls_is_followed_by_the_audit(self):
+        guard = (ROOT / "agent-os/hooks/storegate-guard.sh").read_text()
+        helpers = set(re.findall(r"resolve_helper ([\w-]+\.py)", guard))
+        self.assertIn("guard-context.py", helpers)
+        self.assertLessEqual({f"scripts/{name}" for name in helpers}, set(GUARD_RULES))
 
     def test_changes_a_declaration_can_depend_on_still_take_it_back(self):
         changes = {

@@ -74,7 +74,7 @@ GUARD_RULES = {
     "agent-os/hooks/storegate-guard.sh": "ソース監査のガード", "scripts/fleet-sweep.py": "監査結果の読み取り",
     "scripts/macos-source-audit.py": "macOSのソース監査", "scripts/android-target-sdk.py": "Androidの対象SDKの判定",
     "scripts/validate-privacy-manifest.py": "Privacy Manifestの検査", "scripts/deadline-checker.py": "規制の期限の判定",
-    "data/regulatory-deadlines.json": "規制の期限データ",
+    "data/regulatory-deadlines.json": "規制の期限データ", "scripts/guard-context.py": "ガードの前後関係の読み取り",
 }
 LISTING_RULES = {"scripts/metadata-audit.py": "掲載原稿の監査"}
 # 入力の組み立てを変えた人の確認。変える前の入力で記録し、その入力が今も同じなら、新しい入力へ引き継ぐ（carry_forward）。
@@ -479,10 +479,12 @@ def context_keys(profile, target, release, source, images, artifact, *, declared
         "qa": [identity, artifact_digest, target.get("qa_command")],
         "publication": [store, terms],
     }
+    # 変える前の入力には、後から足したガードの補助は入っていなかった。
+    recorded_rules = [rules[name] for name in GUARD_RULES if name != "scripts/guard-context.py"]
     legacy = {
         "declaration_plan": [store, source, terms],
         "declarations": [store, source, artifact_digest, terms],
-        "checklist": [store, source, artifact_digest, assets, listing, terms, guard_rules, listing_rules],
+        "checklist": [store, source, artifact_digest, assets, listing, terms, recorded_rules, listing_rules],
     }
     # 版に保存した回答と、`start` で答えて版にまだ保存していない申告の両方を、再確認の判定に入れる。
     answers = {item["key"]: item["value"] for item in checklist(release, target)["fields"]
