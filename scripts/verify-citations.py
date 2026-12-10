@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,7 +22,9 @@ BLOCKED_CODES = {401, 403, 405, 429}
 # Server-side faults. The URL is not fabricated, the host is failing. Surfaced
 # as a warning because a monitor that fetches it is silently getting nothing.
 TRANSIENT_CODES = {500, 502, 503, 504}
-TIMEOUT = 20
+TIMEOUT = 45
+RETRIES = 2
+RETRY_BACKOFF = 5
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 
@@ -103,7 +106,7 @@ def fingerprint(body, url=None):
     return hashlib.sha256(body[:200000]).hexdigest()[:16]
 
 
-def fetch(url):
+def fetch_once(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
@@ -112,6 +115,19 @@ def fetch(url):
         return e.code, b""
     except Exception:
         return 0, b""
+
+
+def fetch(url):
+    # A slow or briefly failing government host (a timeout, a 5xx) is not a dead
+    # link. Retry with a short backoff before calling it, so only a URL that
+    # keeps failing is reported. A 4xx is a real answer and is not retried.
+    code, body = fetch_once(url)
+    for attempt in range(RETRIES):
+        if code != 0 and code not in TRANSIENT_CODES:
+            break
+        time.sleep(RETRY_BACKOFF * (attempt + 1))
+        code, body = fetch_once(url)
+    return code, body
 
 
 def host_of(url):
