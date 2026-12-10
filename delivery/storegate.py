@@ -1211,6 +1211,8 @@ def audit_source(db, profile, release, target, artifact, key):
         sdk_evidence["android_target"] = {"sdk": artifact["sdk"], "artifact_sha256": artifact["sha256"]}
     env = dict(os.environ)
     env.pop("APP_STORE_GUARD_OK", None)
+    # The release record reviews every finding itself (review-finding), so a guard waiver never hides one here.
+    env.pop("STOREGATE_WAIVERS", None)
     guard = run(command, timeout=180, env=env)
     lines = [line for line in guard.stdout.decode(errors="replace").strip().splitlines() if line]
     # The standalone guard is advisory and can return zero with incomplete evidence.

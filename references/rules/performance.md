@@ -445,22 +445,6 @@ How to detect.
 python3 scripts/accessibility-audit.py . --rule APPLE-ACCESSIBILITY-DYNAMICTYPE
 ```
 
-## APPLE-ACCESSIBILITY-HAPTICS
-
-- Title. Haptics tactile feedback missing on interactions
-- Platform. apple
-- Guideline or policy. Design - Accessibility
-- Severity. medium
-- What triggers it. Interactive elements, buttons, or custom controls lacking feedback generators or CoreHaptics calls.
-- How to fix it. Add haptic feedback to buttons, toggles, and swipe actions using UIImpactFeedbackGenerator or selection feedback.
-- Detection signals. UIImpactFeedbackGenerator, UINotificationFeedbackGenerator, UISelectionFeedbackGenerator, CHHapticEngine
-
-How to detect.
-
-```bash
-python3 scripts/accessibility-audit.py . --rule APPLE-ACCESSIBILITY-HAPTICS
-```
-
 ## APPLE-ACCESSIBILITY-KEYBOARD
 
 - Title. Keyboard navigation and focus state support missing
@@ -540,4 +524,21 @@ How to detect.
 
 ```bash
 grep -rqE 'HKHealthStore' --include='*.swift' --include='*.m' . && grep -rnE 'CKContainer|CKDatabase|NSUbiquitousKeyValueStore|NSPersistentCloudKitContainer' --include='*.swift' --include='*.m' .
+```
+
+## APPLE-ACCESSIBILITY-HAPTICS
+
+- Title. Haptic feedback advisory, not an App Review requirement
+- Platform. apple
+- Guideline or policy. Design - Accessibility
+- Severity. low
+- What triggers it. Advisory only. scripts/accessibility-audit.py lists interactive controls in a file with no feedback generator or CoreHaptics call; the pre-submission guard does not report it. Apple's HIG asks apps to make haptics optional and not to overuse them, pairs haptics with audio cues for accessibility, and names no tap or button that needs one. The App Review Guidelines name no haptics requirement.
+- How to fix it. Optional. Where a haptic adds meaning (a confirmed action, a selection change), play it with UIImpactFeedbackGenerator, UISelectionFeedbackGenerator or CoreHaptics, keep it consistent with the system, and let people turn it off.
+- Detection signals. UIImpactFeedbackGenerator, UINotificationFeedbackGenerator, UISelectionFeedbackGenerator, CHHapticEngine
+- Source. https://developer.apple.com/design/human-interface-guidelines/playing-haptics, read 2026-12-10. Apple's own design guidance, the primary source for this store's expectations only. Read on 2026-12-10 with https://developer.apple.com/design/human-interface-guidelines/accessibility and https://developer.apple.com/app-store/review/guidelines/. Severity lowered from medium to low and the guard check removed: nothing read makes haptics a requirement.
+
+How to detect.
+
+```bash
+python3 scripts/accessibility-audit.py . --rule APPLE-ACCESSIBILITY-HAPTICS
 ```

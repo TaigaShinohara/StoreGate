@@ -816,6 +816,25 @@ class DeliveryTests(unittest.TestCase):
             original = contexts(profile, profile["targets"]["android"], release, "src", [], verified)
             self.assertNotEqual(original["source"], other["source"])
 
+    def test_source_audit_runs_the_guard_without_waivers_or_an_override(self):
+        with self.workspace() as (folder, db):
+            profile = {"repo": str(folder), "targets": {"android": {
+                "platform": "android", "bundle": "org.example.app", "locales": ["ja"],
+            }}}
+            release = {"id": "fixture", "platform": "android", "version": "1", "build": "2", "track": "internal"}
+            save_config(db, "releases", release)
+            artifact = {"name": "artifact", "state": "blocked"}
+            report = b"Summary. critical=0 high=0 medium=0\nCoverage. complete ios=0 android=1 web=0"
+            fingerprints = contexts(profile, profile["targets"]["android"], release, "src", [], artifact)
+            held = {"STOREGATE_WAIVERS": str(folder / "waivers.json"), "APP_STORE_GUARD_OK": "1"}
+            with patch.dict(os.environ, held), \
+                 patch("storegate.snapshot", return_value=({"checks": [artifact]}, fingerprints)), \
+                 patch("storegate.run", return_value=Mock(stdout=report, returncode=0)) as runner:
+                audit(db, profile, release)
+            env = runner.call_args.kwargs["env"]
+            self.assertNotIn("STOREGATE_WAIVERS", env)
+            self.assertNotIn("APP_STORE_GUARD_OK", env)
+
     def test_packaged_privacy_checks_and_reconciles_only_exact_source_finding(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

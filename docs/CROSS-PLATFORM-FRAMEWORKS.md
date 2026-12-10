@@ -62,6 +62,14 @@ exists only in a localized `InfoPlist.strings` file was also copied into the
 real `Info.plist` shipped in the archive (ITMS-90683). Check this by hand
 before submitting.
 
+## Plugin code and each platform's files
+
+A Flutter app often keeps plugin sources in the repository (a `patches/` folder, for example), each with `ios`, `darwin`, `macos` and `android` folders. The guard reads them as app code, because Apple holds the app responsible for what its libraries use ([QA1937](https://developer.apple.com/library/archive/qa/qa1937/_index.html), read 2026-12-10). Three rules keep that reading accurate.
+
+- Each platform reads its own files. The iOS checks read Apple folders (`ios`, `darwin`, `macos`, and Kotlin Multiplatform `iosMain` and `appleMain`), Apple file types, and shared source such as Dart, JS, JSON and YAML. The Android checks read `android` and `androidMain` folders, Java, Kotlin and `AndroidManifest.xml`, and the same shared source. `linux` and `windows` folders are read by neither. The shared checks read everything as before.
+- Compiled-out code is not a use. Objective-C and C lines inside an `#if` that the plugin's own `Package.swift` `cSettings` (`.define("PERMISSION_LOCATION", to: "0")`) or the Podfile's `GCC_PREPROCESSOR_DEFINITIONS` (`'PERMISSION_LOCATION=0'`, for plugin code outside the Podfile's folder) rule out are not in the binary, so they are not read. A macro the package does not set, a value taken from the build environment, a `.when` condition, a comparison or `__has_include` is not decided, and that code stays live. `scripts/guard-context.py` writes the blanked copy, keeping line numbers, and the finding names the original file.
+- An empty `NSPrivacyAccessedAPITypes` stays critical ([TN3181](https://developer.apple.com/documentation/technotes/tn3181-debugging-invalid-privacy-manifest), read 2026-12-10). When a StoreGate profile on this machine registers the file in `privacy_manifest_sources`, the step that removes the key at packaging, and nothing else in the file is wrong, it is reported as high with the profile's name, because the registration is a declaration and not proof. `python3 delivery/storegate.py resume <ID> --prepare` against the signed IPA is the check that settles it.
+
 ## First delivery of a Flutter app
 
 The same four guard findings and two environment gaps came up on a first Flutter delivery.

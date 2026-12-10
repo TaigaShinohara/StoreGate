@@ -635,5 +635,44 @@ class TestStoreLocales(unittest.TestCase):
         self.assertIn("twice", out)
 
 
+
+class TestPatternSource(unittest.TestCase):
+    """A pattern changed on the strength of a page names it and the day it was read."""
+
+    def check(self, **fields):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("validate_mod", os.path.join(ROOT, "scripts", "validate.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.errors.clear(); mod.warnings.clear()
+        pattern = {"id": "TEST-PATTERN", **fields}
+        mod.validate_pattern_source(pattern, "TEST-PATTERN", datetime.now(timezone.utc).date())
+        return list(mod.errors), list(mod.warnings)
+
+    def test_a_pattern_without_a_source_is_quiet(self):
+        self.assertEqual(self.check(), ([], []))
+
+    def test_a_sourced_pattern_passes(self):
+        self.assertEqual(self.check(source_url="https://example.org/p", verified_on=day(-1), source_note="Read."), ([], []))
+
+    def test_a_source_needs_https_and_a_day(self):
+        errors, _ = self.check(source_url="http://example.org/p")
+        self.assertTrue(any("https" in e for e in errors), errors)
+        self.assertTrue(any("verified_on" in e for e in errors), errors)
+
+    def test_a_day_in_the_future_fails(self):
+        errors, _ = self.check(source_url="https://example.org/p", verified_on=day(2))
+        self.assertTrue(any("in the future" in e for e in errors), errors)
+
+    def test_a_stale_read_warns(self):
+        errors, warnings = self.check(source_url="https://example.org/p", verified_on=day(-181))
+        self.assertEqual(errors, [])
+        self.assertTrue(any("Re-read" in w for w in warnings), warnings)
+
+    def test_an_empty_note_fails(self):
+        errors, _ = self.check(source_url="https://example.org/p", verified_on=day(-1), source_note=" ")
+        self.assertTrue(any("source_note" in e for e in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()
