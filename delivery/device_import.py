@@ -14,13 +14,20 @@ What is written is a copy:
   - the language folder of a capture is mapped to a store locale through data/store-locales.json, and a language that
     maps to none of the target's locales is refused unless the person names the locale (`locale_map`).
 
+A Google Play release (platform android) takes the pictures of `device-capture shot --platform android` the same way, into
+02_images/screenshots/google-play/<slot>/<locale>/. Google Play states ranges, not sizes
+(data/store-play-screenshot-rules.json), and a pixel size cannot say which device type a picture is for, so the folder
+(phone, tablet-7, tablet-10) is never taken from the size: the person names it (`slot`), and without it every picture is
+refused with the folders whose range holds its size. The language goes to the Google Play code of the same table.
+
 The pictures themselves are not judged. Whether a picture shows the right screen, and nothing private, is for the person
 to see: this module only reports the paths to look at.
 
-A simulator picture is RGBA with every pixel opaque, and the pack's check (like Apple) refuses any alpha channel. Such a
-picture is copied without its alpha channel, only when every pixel is fully opaque; the colours are not recomputed (the
-filtered bytes of the colour channels are kept as they are, which is valid because each PNG filter works within one
-channel). A picture with any transparent or translucent pixel is refused: no background is made up."""
+A simulator picture, and an emulator's screencap, is RGBA with every pixel opaque, and the pack's check (like Apple's and
+Google Play's pages) refuses any alpha channel. Such a picture is copied without its alpha channel, only when every pixel
+is fully opaque; the colours are not recomputed (the filtered bytes of the colour channels are kept as they are, which is
+valid because each PNG filter works within one channel). A picture with any transparent or translucent pixel is refused:
+no background is made up."""
 import hashlib
 import json
 import os
@@ -31,6 +38,7 @@ import zlib
 from pathlib import Path
 
 import device_capture
+import play_sizes
 import screenshot_sizes
 import store_locales
 from assets import MANIFEST, PNG, SLOTS, inspect_images, inspect_png
@@ -48,6 +56,25 @@ APPLE_SLOTS = sorted(set(SLOTS["ios"].values()))
 # Dynamic Island entry lists is not placed by guessing: the person names the folder with `slot`.
 SLOT_OF_CLASS = {"APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE": "iphone",
                  "APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM": "iphone-medium"}
+PLAY_SCREENSHOTS = "02_images/screenshots/google-play"
+# The pack's Google Play screenshot folders (assets.SLOTS["android"]; the feature graphic and the icon are not screenshots),
+# each with the range of data/store-play-screenshot-rules.json it is held to. The two tablet folders share one range.
+PLAY_RANGE = {"phone": "phone", "tablet-7": "tablet", "tablet-10": "tablet"}
+PLAY_SLOTS = list(PLAY_RANGE)
+FOLDERS = {"ios": SCREENSHOTS, "android": PLAY_SCREENSHOTS}
+SLOT_CHOICES = {"ios": APPLE_SLOTS, "android": PLAY_SLOTS}
+ALPHA_NOTE = {
+    "ios": "シミュレータの画像は、全画素が不透明なアルファチャンネルを持っています。Appleは画像にアルファチャンネルや透明を"
+           "含められないとしているため、色はそのままでアルファだけを外した複製をパックに置きます（元の撮影画像は変えません）。",
+    "android": "Android端末の画面（screencap）の画像は、アルファチャンネル付き（RGBA）で、そのままではGoogle Playに出せません"
+               "（Google Playは24ビットPNG（アルファなし）かJPEGを求めます）。全画素が不透明なので、色はそのままでアルファだけを外した"
+               "複製をパックに置きます（元の撮影画像は変えません）。",
+}
+STALE_NOTE = {
+    "ios": "寸法の資料の確認から日数がたっています。公式ページ（Screenshot specifications）で、この寸法が今も載っているか確かめてください。",
+    "android": "Google Playの画像サイズの資料の確認から日数がたっています。公式ページ（Play Console ヘルプの Add preview assets to "
+               "showcase your app）で、範囲が今も同じか確かめてください。",
+}
 KEEP_CHUNKS = (b"iCCP", b"sRGB", b"gAMA", b"cHRM")  # how the colours are meant to look; kept when the alpha is dropped
 IGNORED_SHOWN = 10
 LOOK = ("各画像を自分で開いて、撮りたい画面か・起動画面や空白でないか・個人情報や仮のデータが写っていないかを確かめてください。"
@@ -213,12 +240,13 @@ def parse_pick(values):
     return numbers
 
 
-def store_code(text, locales, table):
-    """The App Store code a typed language stands for, when the target has it as a listing language."""
+def store_code(text, locales, table, platform="ios"):
+    """The store's code (App Store, or Google Play for android) a typed language stands for, when the target has it as a
+    listing language."""
     if text in locales:
         return text if FOLDER_NAME.fullmatch(text) else None
     kept = store_locales.canonical(text, table)
-    code = store_locales.code_for(kept, "ios", table) if kept else None
+    code = store_locales.code_for(kept, platform, table) if kept else None
     return code if code in locales and FOLDER_NAME.fullmatch(code) else None
 
 
@@ -268,7 +296,7 @@ def discover(root):
     return groups, ignored
 
 
-def assign_locales(groups, locale, locale_map, locales, table):
+def assign_locales(groups, locale, locale_map, locales, table, platform="ios"):
     """{group: store locale}. Nothing is guessed: a language that no table entry ties to one of the target's locales is
     refused and the person names the locale."""
     shown = "、".join(locales)
@@ -277,7 +305,7 @@ def assign_locales(groups, locale, locale_map, locales, table):
             raise ValueError("撮影フォルダに言語フォルダがないため、--locale-map は使えません。--locale を指定してください。")
         if locale is None:
             raise ValueError(f"撮影フォルダに言語フォルダがないため、どの言語の画像かを --locale で指定してください（対象の言語: {shown}）。")
-        code = store_code(locale, locales, table)
+        code = store_code(locale, locales, table, platform)
         if code is None:
             raise ValueError(f"--locale「{locale}」は、この対象版の言語ではありません（対象の言語: {shown}）。")
         return {None: code}
@@ -288,7 +316,7 @@ def assign_locales(groups, locale, locale_map, locales, table):
         raise ValueError(f"--locale-map の「{'」「'.join(unknown)}」は、撮影フォルダにある言語フォルダではありません。")
     result = {}
     for name in sorted(groups):
-        code = store_code(locale_map.get(name, name), locales, table)
+        code = store_code(locale_map.get(name, name), locales, table, platform)
         if code is None:
             raise ValueError(
                 f"言語フォルダ「{name}」を、この対象版のどの言語にするかを決められません（対象の言語: {shown}）。"
@@ -332,18 +360,58 @@ def decide_slot(width, height, forced, classes):
                      "--slot で枠を指定してください。")
 
 
-def build_item(path, forced, classes):
-    """What would be written for one capture, or ValueError(reason). Reading and checking only."""
+class SlotChoice(ValueError):
+    """A picture whose folder the person has to name. `candidates` are the folders whose range holds its pixel size."""
+    def __init__(self, message, candidates):
+        super().__init__(message)
+        self.candidates = candidates
+
+
+def decide_play_slot(width, height, forced, rules):
+    """(slot, the Google Play range that holds this size for it). The folder is never taken from the pixel size, which
+    cannot say whether a picture is of a phone or a tablet: without `forced` a size inside a range is refused with the
+    folders that range is for (SlotChoice), and a size inside none is refused with what keeps it out."""
+    if forced is not None:
+        rule = rules.get(PLAY_RANGE[forced])
+        if rule is None:
+            raise ValueError(f"Google Playの「{forced}」の寸法の資料が未確認です。寸法を確かめられないため、取り込みません。")
+        missing = play_sizes.shortfalls(width, height, rule)
+        if missing:
+            raise ValueError(f"{width}×{height} は、Google Playの「{rule['title']}」の範囲に入りません（{'、'.join(missing)}）。"
+                             "推測で当てはめず、拡大・切り抜きもしません。その種類の端末（画面）で撮り直してください。")
+        return forced, rule
+    ranges = [rules[kind] for kind in play_sizes.RANGE_KINDS if kind in rules]
+    inside = [rule for rule in ranges if not play_sizes.shortfalls(width, height, rule)]
+    if not inside:
+        reasons = "；".join(f"{rule['title']}の範囲には、{'、'.join(play_sizes.shortfalls(width, height, rule))}"
+                           for rule in ranges)
+        raise ValueError(f"{width}×{height} は、Google Playの画面サイズの範囲に入っていません。{reasons}。"
+                         "推測で当てはめず、拡大・切り抜きもしません。別の端末（画面）で撮り直してください。")
+    kinds = {rule["kind"] for rule in inside}
+    candidates = [slot for slot in PLAY_SLOTS if PLAY_RANGE[slot] in kinds]
+    names = "と".join(f"「{rule['title']}」" for rule in inside)
+    raise SlotChoice(f"{width}×{height} は、Google Playの{names}の範囲に入ります。どの種類の端末の画像かは画素数からは決められないため、"
+                     f"枠を推測しません。画像を見て、--slot {' / '.join(candidates)} のどれかを指定してください。", candidates)
+
+
+def build_item(path, forced, sizes, platform="ios"):
+    """What would be written for one capture, or ValueError(reason). Reading and checking only. `sizes` is Apple's size
+    list for ios and Google Play's ranges for android."""
     data = read_source(path)
     try:
         width, height, _, _ = inspect_png(data)
     except ValueError:
         raise ValueError("PNGとして読めません。") from None
-    slot, matches = decide_slot(width, height, forced, classes)
+    if platform == "android":
+        slot, rule = decide_play_slot(width, height, forced, sizes)
+        title, stale = rule["title"], rule["stale"]
+    else:
+        slot, matches = decide_slot(width, height, forced, sizes)
+        title, stale = matches[0]["title"], matches[0]["stale"]
     output, removed = strip_alpha(data)
     if len(output) > OUTPUT_LIMIT:
         raise ValueError("画像が8 MiBを超えます（素材パックの検査の上限）。")
-    return {"slot": slot, "width": width, "height": height, "title": matches[0]["title"], "stale": matches[0]["stale"],
+    return {"slot": slot, "width": width, "height": height, "title": title, "stale": stale,
             "alpha": "removed" if removed else "none", "source_sha256": hashlib.sha256(data).hexdigest(),
             "sha256": hashlib.sha256(output).hexdigest(), "bytes": len(output), "data": output}
 
@@ -365,9 +433,9 @@ def read_manifest(root):
     return manifest, raw
 
 
-def check_destination(root, slot, locale):
+def check_destination(root, base, slot, locale):
     current = root
-    for part in (*SCREENSHOTS.split("/"), slot, locale):
+    for part in (*base.split("/"), slot, locale):
         current = current / part
         if current.is_symlink():
             raise ValueError(f"素材パックの中の「{part}」がリンクです。リンクの先には書き込みません。")
@@ -384,26 +452,28 @@ def confirmation(release_id, root, items):
 
 def prepare(release_id, pack, platform, locales, slots, source, locale, locale_map, slot, pick):
     """The whole plan, with the bytes each file would have. Nothing is written."""
-    if platform != "ios":
-        raise ValueError("取り込めるのは、iOSの対象版だけです（iOSシミュレータで撮った画像のため）。")
+    if platform not in FOLDERS:
+        raise ValueError("取り込めるのは、iOSとAndroid（Google Play）の対象版だけです（iOSシミュレータとAndroid端末で撮った画像のため）。")
     if not pack:
         raise ValueError("この対象版には素材パックが登録されていません。先に素材パックを登録してください。")
-    if slot is not None and slot not in APPLE_SLOTS:
-        raise ValueError(f"--slot は {' / '.join(APPLE_SLOTS)} のどれかにしてください。")
+    choices = SLOT_CHOICES[platform]
+    if slot is not None and slot not in choices:
+        raise ValueError(f"--slot は {' / '.join(choices)} のどれかにしてください。")
     root = Path(pack).resolve()
     if not root.is_dir():
         raise ValueError("素材パックのフォルダが見つかりません。")
     table = store_locales.table()
     if table is None:
         raise ValueError("言語の資料（data/store-locales.json）を読み込めません。画像を言語に割り当てられないため、取り込みません。")
-    classes, problem = screenshot_sizes.size_classes()
+    sizes, problem = play_sizes.load_rules() if platform == "android" else screenshot_sizes.size_classes()
     if problem:
         raise ValueError(problem + "寸法を確かめられないため、取り込みません。")
+    base = FOLDERS[platform]
     capture = capture_folder(source)
     if root == capture or root in capture.parents or capture in root.parents:
         raise ValueError("撮影フォルダと素材パックは、別のフォルダにしてください（一方が他方の中にあります）。")
     groups, ignored = discover(capture)
-    mapping = assign_locales(groups, locale, parse_map(locale_map), locales, table)
+    mapping = assign_locales(groups, locale, parse_map(locale_map), locales, table, platform)
     wanted = parse_pick(pick)
     manifest, previous = read_manifest(root)
     existing, _ = inspect_images(root, platform, locales, locales[0], slots)
@@ -420,9 +490,10 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
                 refused.append({"source": str(where / f"{number}.png"), "reason": "この番号の画像がありません。"})
                 continue
             try:
-                item = build_item(path, slot, classes)
+                item = build_item(path, slot, sizes, platform)
             except ValueError as exc:
-                refused.append({"source": str(path), "reason": str(exc)})
+                refused.append({"source": str(path), "reason": str(exc),
+                                **({"candidates": exc.candidates} if isinstance(exc, SlotChoice) else {})})
                 continue
             code = mapping[name]
             if (code, item["slot"], item["sha256"]) in present:
@@ -431,7 +502,7 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
                                                                f"{number_before}枚目にあります。"})
                 continue
             for order in range(1, PER_SLOT + 1):
-                relative = f"{SCREENSHOTS}/{item['slot']}/{code}/shot-{order:02d}.png"
+                relative = f"{base}/{item['slot']}/{code}/shot-{order:02d}.png"
                 if (code, item["slot"], order) not in taken and relative not in listed and not os.path.lexists(root / relative):
                     break
             else:
@@ -442,23 +513,32 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
             items.append({**item, "source": str(path), "number": number, "language": name, "locale": code, "order": order,
                           "file": relative})
     for item in items:
-        check_destination(root, item["slot"], item["locale"])
+        check_destination(root, base, item["slot"], item["locale"])
+    if any("candidates" in entry for entry in refused):
+        notes.append("Google Playの枠（phone・tablet-7・tablet-10）は、寸法からは決めません（画素数では、スマートフォンとタブレットの"
+                     "どちらの画像かが分からないため）。画像を見て --slot で指定してください。1回の取り込みでは、全部の画像が同じ枠に入ります。")
     if any(item["alpha"] == "removed" for item in items):
-        notes.append("シミュレータの画像は、全画素が不透明なアルファチャンネルを持っています。Appleは画像にアルファチャンネルや透明を"
-                     "含められないとしているため、色はそのままでアルファだけを外した複製をパックに置きます（元の撮影画像は変えません）。")
+        notes.append(ALPHA_NOTE[platform])
     if any(item["stale"] for item in items):
-        notes.append("寸法の資料の確認から日数がたっています。公式ページ（Screenshot specifications）で、この寸法が今も載っているか確かめてください。")
-    outside = sorted({item["slot"] for item in items} - set(slots))
-    if outside:
-        notes.append(f"{' / '.join(outside)} は、この対象版の slots（枚数の予定）にありません。取り込みは出来ますが、枚数の検査の対象になりません。")
+        notes.append(STALE_NOTE[platform])
+    if platform == "android":
+        # assets.inspect_images expects at least 2 phone pictures when the target names no count, and 0 tablet pictures.
+        outside = sorted({item["slot"] for item in items if item["slot"] != "phone"} - set(slots))
+        if outside:
+            notes.append(f"{' / '.join(outside)} は、この対象版の slots（枚数の予定）にありません。取り込みは出来ますが、素材パックの検査は"
+                         "予定0枚として数えるため、枚数の問題として報告します。出すときは、対象版の slots に枚数を登録してください。")
+    else:
+        outside = sorted({item["slot"] for item in items} - set(slots))
+        if outside:
+            notes.append(f"{' / '.join(outside)} は、この対象版の slots（枚数の予定）にありません。取り込みは出来ますが、枚数の検査の対象になりません。")
     if ignored:
         shown = "、".join(ignored[:IGNORED_SHOWN]) + (f" ほか{len(ignored) - IGNORED_SHOWN}件" if len(ignored) > IGNORED_SHOWN else "")
         notes.append(f"取り込み対象ではないため、読まなかったもの: {shown}")
-    if wanted is None and refused:
+    if wanted is None and any("candidates" not in entry for entry in refused):
         notes.append("取り込めない画像があります。--pick で取り込む画像の番号を選ぶか、撮り直してください。")
     notes.append("撮影フォルダの画像は変えません。素材パックの既存の画像も、上書きしません。")
-    return {"root": root, "items": items, "refused": refused, "ignored": ignored, "notes": notes, "manifest": manifest,
-            "previous": previous, "existing": existing, "release": release_id,
+    return {"root": root, "base": base, "items": items, "refused": refused, "ignored": ignored, "notes": notes,
+            "manifest": manifest, "previous": previous, "existing": existing, "release": release_id,
             "confirm": confirmation(release_id, root, items) if items and not refused else None}
 
 
@@ -515,7 +595,7 @@ def write(plan, platform, locales, slots):
     try:
         for item in items:
             current = root
-            for part in (*SCREENSHOTS.split("/"), item["slot"], item["locale"]):
+            for part in (*plan["base"].split("/"), item["slot"], item["locale"]):
                 current = current / part
                 make_folder(current, made_folders)
             create_file(root / item["file"], item["data"], made_files)
