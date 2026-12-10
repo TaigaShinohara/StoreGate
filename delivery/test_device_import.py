@@ -312,7 +312,8 @@ class PlanTests(Small):
         self.assertIn("判定していません", shown["review"]["message"])
         self.assertIn(shown["review"]["value"], shown["review"]["then"])
         self.assertEqual("removed", shown["items"][0]["alpha"])
-        self.assertTrue(any("アルファ" in note for note in shown["notes"]))
+        self.assertTrue(any("シミュレータの画像は" in note and "アルファ" in note for note in shown["notes"]))
+        self.assertFalse(any("Google Play" in note for note in shown["notes"]))
 
     def test_the_value_changes_with_the_picture_the_pack_the_release_and_the_choices(self):
         self.shot("01.png", seed=1)
@@ -404,7 +405,9 @@ class PlanTests(Small):
         self.shot("01.png")
         stale = [{**item, "stale": True} for item in classes()]
         with patch("screenshot_sizes.size_classes", return_value=(stale, None)):
-            self.assertTrue(any("日数がたっています" in note for note in self.plan(locale="ja")["notes"]))
+            notes = self.plan(locale="ja")["notes"]
+        self.assertTrue(any("日数がたっています" in note and "Screenshot specifications" in note for note in notes))
+        self.assertFalse(any("Google Play" in note for note in notes))
 
     def test_nothing_is_taken_when_the_size_list_cannot_be_read(self):
         self.shot("01.png")
@@ -430,8 +433,8 @@ class PlanTests(Small):
 
     def test_the_platform_the_pack_and_the_capture_folder_are_checked(self):
         self.shot("01.png")
-        with self.assertRaisesRegex(ValueError, "iOS"):
-            self.plan(locale="ja", platform="android")
+        with self.assertRaisesRegex(ValueError, "iOSとAndroid"):
+            self.plan(locale="ja", platform="macos")
         with self.assertRaisesRegex(ValueError, "素材パックが登録されていません"):
             self.plan(locale="ja", pack=None)
         with self.assertRaisesRegex(ValueError, "見つかりません"):
@@ -981,12 +984,10 @@ class CommandTests(unittest.TestCase):
         mapped = self.run_import(locale="en-US", pick=["01"])
         self.assertEqual(["en-US"], [item["locale"] for item in mapped["items"]])
 
-    def test_an_unregistered_release_and_a_release_for_another_platform_are_refused(self):
+    def test_an_unregistered_release_is_refused(self):
         self.shot("01.png")
         with self.assertRaisesRegex(ValueError, "登録を確認してください"):
             self.run_import(id="nothing/ios/1/1/production")
-        with self.assertRaisesRegex(ValueError, "iOS"):
-            self.run_import(id="simple-timer/android/1.0.0/1/production")
 
     def test_the_parser_takes_the_options(self):
         script = str(Path(device_import.__file__).with_name("storegate.py"))
@@ -1000,15 +1001,322 @@ class CommandTests(unittest.TestCase):
         code, text = call("some/id")
         self.assertEqual(2, code)
         self.assertIn("--from", text)
-        code, text = call("some/id", "--from", str(self.capture), "--slot", "phone")
-        self.assertEqual(2, code)
-        self.assertIn("--slot", text)
+        for wrong in ("tablet", "feature", "icon", "mac"):
+            code, text = call("some/id", "--from", str(self.capture), "--slot", wrong)
+            self.assertEqual(2, code, wrong)
+            self.assertIn("--slot", text)
+        for slot in ("phone", "tablet-7", "tablet-10", "iphone"):
+            code, text = call("some/id", "--from", str(self.capture), "--slot", slot)
+            self.assertNotIn("invalid choice", text, slot)
+            self.assertIn("登録を確認してください", text, slot)
         code, text = call("some/id", "--from", str(self.capture), "--pick", "01", "03", "--locale-map", "fr=fr-FR", "--locale-map", "de=de-DE",
                           "--locale", "ja", "--slot", "iphone", "--reviewed", "abc")
         self.assertNotIn("unrecognized", text)
         self.assertNotIn("usage:", text)
         self.assertIn("登録を確認してください", text)
 
+
+
+ANDROID_RELEASE = "demo/android/1.0.0/1/production"
+PLAY_LOCALES = ["ja-JP", "en-US"]
+PIXEL_8 = (1080, 2400)     # inside the phone range and the Chromebook and tablet range of Google Play's page
+SMALL_PHONE = (720, 1280)  # inside the phone range only: the short side is under the tablet minimum of 1,080
+NARROW = (320, 704)        # the smallest phone side, cheap enough for pictures with every filter type
+BIG_TABLET = (1670, 3841)  # inside the tablet range only: the long side is over the phone maximum of 3,840
+
+
+def varied(width, height, seed, alpha=255):
+    """An RGBA picture with every filter type and varied pixels, cheap at a real size: a few random rows repeated."""
+    rows = random_rows(width, 5, 4, seed, alpha)
+    return encode(width, height, [rows[y % 5] for y in range(height)], filters=[y % 5 for y in range(height)])
+
+
+def play_rules(**changes):
+    """The real Google Play ranges, with `changes` ({kind: None to drop it, or {key: value}}) applied."""
+    import play_sizes
+    rules, problem = play_sizes.load_rules()
+    assert problem is None, problem
+    for kind, change in changes.items():
+        if change is None:
+            rules.pop(kind)
+        else:
+            rules[kind] = {**rules[kind], **change}
+    return rules
+
+
+class AndroidTests(Folders):
+    """A Google Play release: the real data/store-play-screenshot-rules.json, with pictures of real sizes."""
+    def plan(self, **kwargs):
+        kwargs.setdefault("platform", "android")
+        kwargs.setdefault("locales", PLAY_LOCALES)
+        slots = kwargs.pop("slots", {})
+        locales = kwargs.pop("locales")
+        source = kwargs.pop("source", self.capture)
+        return device_import.run(ANDROID_RELEASE, kwargs.pop("pack", self.pack), kwargs.pop("platform"), locales, slots, source,
+                                 **kwargs)
+
+    def picture(self, name="01.png", size=PIXEL_8, rgb=(10, 20, 30), **kwargs):
+        return self.put(name, solid(*size, rgb=rgb, **kwargs))
+
+    def test_without_a_slot_nothing_is_taken_and_the_folders_the_size_fits_are_named(self):
+        self.picture("01.png", PIXEL_8)
+        self.picture("02.png", SMALL_PHONE)
+        self.picture("03.png", BIG_TABLET)
+        before = (tree(self.capture), tree(self.pack))
+        shown = self.plan(locale="ja-JP")
+        self.assertEqual(before, (tree(self.capture), tree(self.pack)))
+        self.assertEqual([], shown["items"])
+        self.assertEqual([["phone", "tablet-7", "tablet-10"], ["phone"], ["tablet-7", "tablet-10"]],
+                         [entry["candidates"] for entry in shown["refused"]])
+        for entry in shown["refused"]:
+            self.assertIn("--slot", entry["reason"])
+            self.assertIn("推測しません", entry["reason"])
+        self.assertIn("--slot phone / tablet-7 / tablet-10", shown["refused"][0]["reason"])
+        self.assertIn("「phone」と「Chromebook and tablet (7-inch and 10-inch)」", shown["refused"][0]["reason"])
+        self.assertNotIn("value", shown["review"])
+        self.assertTrue(any("寸法からは決めません" in note for note in shown["notes"]))
+        self.assertFalse(any("--pick" in note for note in shown["notes"]))
+        self.picture("04.png", (300, 600))
+        self.assertTrue(any("--pick" in note for note in self.plan(locale="ja-JP")["notes"]))
+        (self.capture / "04.png").unlink()
+        with self.assertRaisesRegex(ValueError, "取り込めない画像"):
+            self.plan(locale="ja-JP", reviewed="0" * 16)
+        self.assertEqual(before, (tree(self.capture), tree(self.pack)))
+
+    def test_a_named_slot_puts_the_picture_into_the_google_play_folder(self):
+        self.picture("01.png", PIXEL_8)
+        before = tree(self.pack)
+        shown = self.plan(locale="ja-JP", slot="phone")
+        self.assertEqual(before, tree(self.pack))
+        self.assertEqual([], shown["refused"])
+        item = shown["items"][0]
+        self.assertEqual(("phone", "ja-JP", 1, "02_images/screenshots/google-play/phone/ja-JP/shot-01.png", "phone", "removed"),
+                         (item["slot"], item["locale"], item["order"], item["file"], item["title"], item["alpha"]))
+        self.assertTrue(any("そのままではGoogle Playに出せません" in note for note in shown["notes"]))
+        self.assertFalse(any("Apple" in note for note in shown["notes"]))
+        self.assertFalse(any("寸法からは決めません" in note for note in shown["notes"]))
+        tablet = self.plan(locale="ja-JP", slot="tablet-10")["items"][0]
+        self.assertEqual(("tablet-10", "02_images/screenshots/google-play/tablet-10/ja-JP/shot-01.png",
+                          "Chromebook and tablet (7-inch and 10-inch)"), (tablet["slot"], tablet["file"], tablet["title"]))
+        self.assertNotEqual(shown["review"]["value"], self.plan(locale="ja-JP", slot="tablet-7")["review"]["value"])
+
+    def test_a_named_slot_must_hold_the_size_and_nothing_is_rounded(self):
+        cases = ((SMALL_PHONE, "tablet-7", "短い辺（720）が1080に届かない"),
+                 (BIG_TABLET, "phone", "長い辺（3841）が3840を超える"),
+                 ((1080, 2485), "phone", "長い辺が短い辺の2.3倍を超える"),
+                 ((1080, 2485), "tablet-10", "長い辺が短い辺の2.3倍を超える"),
+                 ((319, 640), "phone", "短い辺（319）が320に届かない"))
+        for size, slot, text in cases:
+            with self.subTest(size=size, slot=slot):
+                self.picture("01.png", size)
+                shown = self.plan(locale="ja-JP", slot=slot)
+                self.assertEqual([], shown["items"])
+                self.assertIn(text, shown["refused"][0]["reason"])
+                self.assertIn("推測で当てはめず", shown["refused"][0]["reason"])
+                self.assertNotIn("candidates", shown["refused"][0])
+        for size, slot in (((1080, 2484), "phone"), ((1080, 2484), "tablet-7"), ((320, 736), "phone"), ((1080, 1080), "tablet-10"),
+                           (BIG_TABLET, "tablet-7")):
+            with self.subTest(size=size, slot=slot):
+                self.picture("01.png", size)
+                self.assertEqual(slot, self.plan(locale="ja-JP", slot=slot)["items"][0]["slot"])
+
+    def test_a_size_inside_no_range_is_refused_without_candidates(self):
+        self.picture("01.png", (300, 600))
+        self.picture("02.png", (1080, 2500))
+        shown = self.plan(locale="ja-JP")
+        self.assertEqual([], shown["items"])
+        for entry in shown["refused"]:
+            self.assertNotIn("candidates", entry)
+            self.assertIn("範囲に入っていません", entry["reason"])
+            self.assertIn("撮り直してください", entry["reason"])
+        self.assertIn("短い辺（300）が320に届かない", shown["refused"][0]["reason"])
+        self.assertFalse(any("寸法からは決めません" in note for note in shown["notes"]))
+
+    def test_the_slot_must_be_a_google_play_screenshot_folder(self):
+        self.picture("01.png")
+        for wrong in ("iphone", "ipad", "feature", "icon", "tablet"):
+            with self.subTest(wrong), self.assertRaisesRegex(ValueError, "--slot は phone / tablet-7 / tablet-10 のどれか"):
+                self.plan(locale="ja-JP", slot=wrong)
+        with self.assertRaisesRegex(ValueError, "--slot は ipad / iphone / iphone-medium のどれか"):
+            self.plan(locale="ja", locales=LOCALES, platform="ios", slot="phone")
+        self.assertEqual(sorted(set(device_import.SLOTS["android"].values()) - {"feature", "icon"}),
+                         sorted(device_import.PLAY_SLOTS))
+
+    def test_the_import_writes_what_the_pack_check_accepts_for_google_play(self):
+        first = self.put("01.png", varied(*NARROW, seed=1))
+        self.put("02.png", varied(*NARROW, seed=2))
+        sources = tree(self.capture)
+        result = self.do(locale="ja-JP", slot="phone", slots={"phone": 2})
+        self.assertEqual("imported", result["state"])
+        self.assertEqual(sources, tree(self.capture))
+        self.assertEqual([("ja-JP", "phone", 1), ("ja-JP", "phone", 2)],
+                         [(image["locale"], image["slot"], image["order"]) for image in result["images"]])
+        for item in result["items"]:
+            written = (self.pack / item["file"]).read_bytes()
+            self.assertEqual((item["width"], item["height"], 2, False), inspect_png(written))
+            self.assertEqual(rgb_of(Path(item["source"]).read_bytes()), rgb_of(written))
+            self.assertEqual(item["sha256"], hashlib.sha256(written).hexdigest())
+        self.assertEqual(rgb_of(first.read_bytes())[7], rgb_of((self.pack / result["items"][0]["file"]).read_bytes())[7])
+        manifest = json.loads((self.pack / device_import.MANIFEST).read_text())
+        self.assertEqual([("02_images/screenshots/google-play/phone/ja-JP/shot-01.png", "ja-JP", 1),
+                          ("02_images/screenshots/google-play/phone/ja-JP/shot-02.png", "ja-JP", 2)],
+                         [(entry["file"], entry["locale"], entry["order"]) for entry in manifest["images"]])
+        images, problems = inspect_images(self.pack, "android", PLAY_LOCALES, "ja-JP", {"phone": 2})
+        self.assertEqual(2, len(images))
+        self.assertFalse(any("ja-JP / phone" in problem or "shot-0" in problem for problem in problems))
+        self.assertEqual(problems, result["pack_check"]["problems"])
+        self.assertTrue(any("en-US / phone" in problem for problem in problems))
+        again = self.plan(locale="ja-JP", slot="phone")
+        self.assertIn("すでに素材パックの ja-JP / phone の1枚目にあります", again["refused"][0]["reason"])
+
+    def test_an_rgb_picture_is_copied_byte_for_byte_and_a_translucent_one_is_refused(self):
+        data = solid(*PIXEL_8, color=2)
+        self.put("01.png", data)
+        result = self.do(locale="ja-JP", slot="phone")
+        self.assertEqual("none", result["items"][0]["alpha"])
+        self.assertEqual(data, (self.pack / result["items"][0]["file"]).read_bytes())
+        self.assertFalse(any("アルファ" in note for note in result["notes"]))
+        self.put("01.png", varied(*NARROW, seed=3, alpha=254))
+        shown = self.plan(locale="ja-JP", slot="phone")
+        self.assertEqual([], shown["items"])
+        self.assertIn("透明", shown["refused"][0]["reason"])
+
+    def test_language_folders_go_to_the_google_play_codes(self):
+        for name, rgb in (("ja", (1, 1, 1)), ("en-GB", (2, 2, 2)), ("zh-Hans", (3, 3, 3))):
+            self.picture(f"{name}/01.png", rgb=rgb)
+        shown = self.plan(slot="phone", locales=["ja-JP", "en-GB", "zh-CN"])
+        self.assertEqual([("ja", "ja-JP"), ("en-GB", "en-GB"), ("zh-Hans", "zh-CN")],
+                         [(item["language"], item["locale"]) for item in shown["items"]])
+        self.assertEqual("02_images/screenshots/google-play/phone/zh-CN/shot-01.png", shown["items"][2]["file"])
+        with self.assertRaisesRegex(ValueError, "「en-GB」.*対象の言語: ja-JP、en-US.*--locale-map en-GB="):
+            self.plan(slot="phone")
+        mapped = self.plan(slot="phone", locales=["ja-JP", "en-US", "zh-CN"], locale_map=["en-GB=en-US"])
+        self.assertEqual(["ja-JP", "en-US", "zh-CN"], [item["locale"] for item in mapped["items"]])
+
+    def test_a_language_with_no_google_play_code_of_the_target_is_refused_until_named(self):
+        self.picture("ja/01.png", rgb=(1, 1, 1))
+        self.picture("fr/01.png", rgb=(2, 2, 2))
+        with self.assertRaisesRegex(ValueError, "「fr」.*推測しません。--locale-map fr="):
+            self.plan(slot="phone", locales=["ja-JP", "fr-FR"])
+        shown = self.plan(slot="phone", locales=["ja-JP", "fr-FR"], locale_map=["fr=fr-FR"])
+        self.assertEqual(["ja-JP", "fr-FR"], [item["locale"] for item in shown["items"]])
+        with self.assertRaisesRegex(ValueError, "「fr」"):
+            self.plan(slot="phone", locales=["ja-JP", "fr-FR"], locale_map=["fr=fr"])
+        (self.capture / "fr" / "01.png").unlink()
+        (self.capture / "fr").rmdir()
+        self.picture("es-MX/01.png", rgb=(3, 3, 3))  # Apple lists es-MX; Google Play does not
+        with self.assertRaisesRegex(ValueError, "「es-MX」"):
+            self.plan(slot="phone", locales=["ja-JP", "es-419"])
+
+    def test_a_flat_folder_takes_the_locale_in_either_stores_code(self):
+        self.picture("01.png")
+        for text, expected in (("ja-JP", "ja-JP"), ("ja", "ja-JP"), ("en-US", "en-US"), ("en", "en-US"), ("JA-jp", "ja-JP")):
+            with self.subTest(text):
+                self.assertEqual(expected, self.plan(locale=text, slot="phone")["items"][0]["locale"])
+        for text in ("fr", "fr-FR", "zh-Hans", "xx"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "この対象版の言語ではありません（対象の言語: ja-JP、en-US）"):
+                self.plan(locale=text, slot="phone")
+        with self.assertRaisesRegex(ValueError, "--locale"):
+            self.plan(slot="phone")
+
+    def test_a_tablet_folder_without_a_count_is_said_so(self):
+        self.picture("01.png")
+        note = "予定0枚として数える"
+        self.assertTrue(any(note in text for text in self.plan(locale="ja-JP", slot="tablet-7")["notes"]))
+        self.assertFalse(any(note in text for text in self.plan(locale="ja-JP", slot="tablet-7", slots={"tablet-7": 1})["notes"]))
+        self.assertFalse(any("slots" in text for text in self.plan(locale="ja-JP", slot="phone")["notes"]))
+        result = self.do(locale="ja-JP", slot="tablet-10")
+        self.assertIn("ja-JP / tablet-10 の掲載順または枚数を確認してください（予定 0 枚）。", result["pack_check"]["problems"])
+        self.assertEqual([("tablet-10", 1)], [(image["slot"], image["order"]) for image in result["images"]])
+
+    def test_the_google_play_ranges_are_needed_and_their_age_is_said(self):
+        import play_sizes
+        self.picture("01.png")
+        with patch("play_sizes.load_rules", return_value=({}, play_sizes.UNREADABLE)), \
+                self.assertRaisesRegex(ValueError, "Google Playの画像サイズの資料を読み込めません。.*取り込みません"):
+            self.plan(locale="ja-JP", slot="phone")
+        with patch("play_sizes.load_rules", return_value=(play_rules(phone={"stale": True}), None)):
+            notes = self.plan(locale="ja-JP", slot="phone")["notes"]
+        self.assertTrue(any("Google Playの画像サイズの資料の確認から日数" in note for note in notes))
+        self.assertFalse(any("Screenshot specifications" in note for note in notes))
+        with patch("play_sizes.load_rules", return_value=(play_rules(tablet=None), None)):
+            shown = self.plan(locale="ja-JP", slot="tablet-7")
+            self.assertIn("未確認", shown["refused"][0]["reason"])
+            self.assertEqual(["phone"], self.plan(locale="ja-JP")["refused"][0]["candidates"])
+        self.assertFalse(any("日数" in note for note in self.plan(locale="ja-JP", slot="phone")["notes"]))
+
+    def test_links_on_the_google_play_path_are_never_followed(self):
+        self.picture("01.png")
+        outside = self.root / "outside"
+        outside.mkdir()
+        for link, text in (("02_images/screenshots/google-play", "google-play"), ("02_images/screenshots/google-play/phone", "phone"),
+                           ("02_images/screenshots/google-play/phone/ja-JP", "ja-JP")):
+            with self.subTest(link):
+                self.pack.joinpath(link).parent.mkdir(parents=True, exist_ok=True)
+                self.pack.joinpath(link).symlink_to(outside)
+                with self.assertRaisesRegex(ValueError, f"「{text}」がリンク"):
+                    self.plan(locale="ja-JP", slot="phone")
+                self.assertEqual([], os.listdir(outside))
+                self.pack.joinpath(link).unlink()
+
+    def test_ios_and_google_play_pictures_share_one_manifest(self):
+        self.picture("01.png")
+        self.do(locale="ja-JP", slot="phone")
+        self.add_existing("iphone", "ja", 1)
+        ios_images, _ = inspect_images(self.pack, "ios", LOCALES, "ja", {})
+        play_images, _ = inspect_images(self.pack, "android", PLAY_LOCALES, "ja-JP", {})
+        self.assertEqual([("iphone", "ja")], [(image["slot"], image["locale"]) for image in ios_images])
+        self.assertEqual([("phone", "ja-JP")], [(image["slot"], image["locale"]) for image in play_images])
+        self.picture("01.png", rgb=(9, 9, 9))
+        self.assertEqual(2, self.plan(locale="ja-JP", slot="phone")["items"][0]["order"])
+
+
+class AndroidCommandTests(unittest.TestCase):
+    """The command line with the Google Play release that `start` registered beside the iOS one."""
+    start = CommandTests.start
+    run_import = CommandTests.run_import
+
+    def setUp(self):
+        CommandTests.setUp(self)
+        self.release = "simple-timer/android/1.0.0/1/production"
+
+    def picture(self, name, size=PIXEL_8, rgb=(10, 20, 30)):
+        path = self.capture / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(solid(*size, rgb=rgb))
+
+    def test_the_google_play_release_asks_for_the_slot_and_then_imports(self):
+        self.picture("ja/01.png", rgb=(1, 2, 3))
+        self.picture("en-US/01.png", rgb=(4, 5, 6))
+        shown = self.run_import(locale=None)
+        self.assertEqual([["phone", "tablet-7", "tablet-10"]] * 2, [entry["candidates"] for entry in shown["refused"]])
+        shown = self.run_import(locale=None, slot="phone")
+        self.assertEqual([("ja-JP", "02_images/screenshots/google-play/phone/ja-JP/shot-01.png"),
+                          ("en-US", "02_images/screenshots/google-play/phone/en-US/shot-01.png")],
+                         [(item["locale"], item["file"]) for item in shown["items"]])
+        result = self.run_import(locale=None, slot="phone", reviewed=shown["review"]["value"])
+        self.assertEqual("imported", result["state"])
+        self.assertEqual(2, result["pack_images_after"])
+        self.assertNotIn("images", result)
+        self.assertNotIn("size_classes", result)
+        self.assertNotIn("required_sizes", result)
+        with database(self.folder) as db:
+            release = fetch(db, "releases", self.release)
+            profile = fetch(db, "profiles", release["app"])
+            with patch("storegate.git_source", return_value="src"):
+                check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
+        self.assertIn("phone の掲載順または枚数", check["message"])
+        self.assertNotIn("shot-01.png", check["message"])
+
+    def test_the_handler_passes_each_option_on(self):
+        self.picture("01.png", rgb=(1, 1, 1))
+        self.picture("02.png", size=SMALL_PHONE, rgb=(2, 2, 2))
+        shown = self.run_import(locale="ja", pick=["02"], slot="phone")
+        self.assertEqual([("02", "phone", "ja-JP")], [(item["number"], item["slot"], item["locale"]) for item in shown["items"]])
+        mapped = self.run_import(locale="en-US", pick=["01"], slot="tablet-7")
+        self.assertEqual([("01", "tablet-7", "en-US")], [(item["number"], item["slot"], item["locale"]) for item in mapped["items"]])
+        with self.assertRaisesRegex(ValueError, "--slot は phone"):
+            self.run_import(slot="iphone")
 
 if __name__ == "__main__":
     unittest.main()

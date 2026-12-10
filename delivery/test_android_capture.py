@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import struct
@@ -26,11 +27,17 @@ from storegate import database, execute
 
 PNG = b"\x89PNG\r\n\x1a\n"
 ADB = "/fake/sdk/platform-tools/adb"
+AAPT2 = "/fake/sdk/build-tools/36.0.0/aapt2"
+TOOL = {"path": Path(AAPT2), "build_tools": "36.0.0"}
+BASE = "/data/app/~~AbC-12_x==/com.example.sample-XyZ_9-q==/base.apk"
+SPLIT_JA = BASE.replace("base.apk", "split_config.ja.apk")
 EMULATOR = "emulator-5554"
 PHONE = "R5CT123ABCD"
 APP = "com.example.sample"
 ROOMY = (1080, 2400)  # Inside the phone range and the tablet range of data/store-play-screenshot-rules.json.
 STANDARD = object()
+NOT_CHECKED = {"app_languages": None, "app_languages_check": {"state": "unchecked", "reason": "no_aapt2", "message": android_capture.NOT_READ["no_aapt2"]}}
+UNCHECKED_ITEM = {"app_language": "unchecked", "matched_locale": None}
 
 
 def chunk(kind, body):
@@ -97,12 +104,19 @@ class FakeAdb:
     is how many dumps SystemUI takes to see a new setting; `ignore_enter`/`ignore_exit` make it not act on those (a flag, or a
     function of how many of that kind came before); `broadcast_code`, `broadcast_text`, `settings_code` (a function of the
     words after `settings`) and `dump_text` change the answers; `keep_setting` (a function of those words) makes a put or a
-    delete answer as if it worked and change nothing; `on_demo` runs at each broadcast with its command."""
+    delete answer as if it worked and change nothing; `on_demo` runs at each broadcast with its command.
+
+    For the app's language list (stage A5) it keeps the app's APK files (`apks`, path -> the `locales:` line aapt2 prints for
+    it, or None for no such line): `pm path` lists them (`pm_text` and `pm_code` replace the answer), `stat` gives the size of
+    the bytes `exec-out cat` writes (`stat_text` replaces it, `cat_code` and `cat_short` spoil the copy, `on_cat` runs during
+    it), and the aapt2 at AAPT2 reads the copy back (`aapt2_code`, `aapt2_raises`, `aapt2_text` replace its answer)."""
     def __init__(self, rows=((EMULATOR, "device"),), client=41, build="36.0.2-14143358", props=None, pids=f"4242\n", pid_code=0,
                  picture=STANDARD, screencap_code=0, screencap_error="", raises=None, devices_text=None, locales=None, set_code=None,
                  ignore_set=False, readback=None, get_text=None, on_screencap=None, pids_after_set=None, pid_code_after_set=0,
-                 picture_for=None, demo_setting=None, in_demo=False, allowed_lag=0, ignore_enter=False, ignore_exit=False,
-                 broadcast_code=0, broadcast_text=None, settings_code=None, dump_text=None, on_demo=None, keep_setting=None):
+                 picture_for=None, apks=None, pm_text=None, pm_code=0, stat_text=None, cat_code=0, cat_short=False, on_cat=None,
+                 aapt2_code=0, aapt2_raises=None, aapt2_text=None, demo_setting=None, in_demo=False, allowed_lag=0,
+                 ignore_enter=False, ignore_exit=False, broadcast_code=0, broadcast_text=None, settings_code=None, dump_text=None,
+                 on_demo=None, keep_setting=None):
         self.rows, self.client, self.build = rows, client, build
         self.props = {"sys.boot_completed": "1", "ro.build.version.sdk": "35", **(props or {})}
         self.pids, self.pid_code = pids, pid_code
@@ -113,6 +127,9 @@ class FakeAdb:
         self.set_code, self.ignore_set, self.readback, self.get_text = set_code or (lambda n, tags: 0), ignore_set, readback, get_text
         self.on_screencap, self.pids_after_set, self.pid_code_after_set = on_screencap, pids_after_set, pid_code_after_set
         self.picture_for = picture_for
+        self.apks = {BASE: "'--_--' 'ja'"} if apks is None else apks
+        self.pm_text, self.pm_code, self.stat_text, self.cat_code, self.cat_short, self.on_cat = pm_text, pm_code, stat_text, cat_code, cat_short, on_cat
+        self.aapt2_code, self.aapt2_raises, self.aapt2_text = aapt2_code, aapt2_raises, aapt2_text
         self.sets, self.shot_with = [], []
         self.calls = []
         self.demo_setting, self.in_demo, self.allowed_lag = demo_setting, in_demo, allowed_lag
@@ -175,8 +192,26 @@ class FakeAdb:
             return done(self.broadcast_code, text)
         return None
 
+    @staticmethod
+    def content(path):
+        return f"APK {path}".encode()
+
+    def badging(self, argv, kwargs):
+        """What the SDK's aapt2 prints for a copy: the copy is read, so a file that was not written or was spoiled is noticed."""
+        if self.aapt2_raises is not None:
+            raise self.aapt2_raises
+        data = Path(argv[3]).read_bytes()
+        path = next((path for path in self.apks if self.content(path) == data), None)
+        line = self.apks.get(path)
+        text = self.aapt2_text if self.aapt2_text is not None else (
+            "package: name='com.example.sample'\n" + (f"locales: {line}\n" if line is not None else "") + "densities: '160'\n")
+        code = self.aapt2_code if path is not None else 1
+        return subprocess.CompletedProcess(argv, code, text.encode(), b"" if code == 0 else b"error: failed opening zip")
+
     def __call__(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
+        if argv[0] == AAPT2:
+            return self.badging(argv, kwargs)
         args = argv[5:]
         key = args[2] if args[:1] == ["-s"] else args[0]
         if key in self.raises:
@@ -222,11 +257,27 @@ class FakeAdb:
             if picture is not None and self.screencap_code == 0:
                 kwargs["stdout"].write(picture)
             return done(self.screencap_code, "", self.screencap_error)
+        if args[2:5] == ["shell", "pm", "path"]:
+            text = "".join(f"package:{path}\n" for path in self.apks) if self.pm_text is None else self.pm_text
+            return done(self.pm_code, text)
+        if args[2:6] == ["shell", "stat", "-c", "%s"]:
+            if self.stat_text is not None:
+                return done(0, self.stat_text)
+            return done(0, f"{len(self.content(args[6]))}\n") if args[6] in self.apks else done(1, "", f"stat: '{args[6]}': No such file or directory")
+        if args[2:4] == ["exec-out", "cat"]:
+            if self.on_cat is not None:
+                self.on_cat(kwargs["stdout"])
+            data = self.content(args[4])
+            kwargs["stdout"].write(data[:-1] if self.cat_short else data)
+            return done(self.cat_code, "")
         raise AssertionError(f"unexpected adb call {args}")
 
     def args(self):
-        """The arguments of every call, after the program and the fixed server address."""
-        return [argv[5:] for argv, _ in self.calls]
+        """The arguments of every adb call, after the program and the fixed server address."""
+        return [argv[5:] for argv, _ in self.calls if argv[0] != AAPT2]
+
+    def aapt2_calls(self):
+        return [(argv, kwargs) for argv, kwargs in self.calls if argv[0] == AAPT2]
 
 
 class FakeConnection:
@@ -268,9 +319,14 @@ class Folders(unittest.TestCase):
         self.playbook.mkdir()
         self.out = self.root / "shots"
 
-    def run_shot(self, fake, server=41, **kwargs):
+    def run_shot(self, fake, server=41, aapt2=None, **kwargs):
+        """One shot against the fake adb. The SDK's aapt2 is never the one on this Mac: none by default, so the app's languages
+        are not read, or the fake one when `aapt2` is given. The temporary folder for the APK copies is inside this test's own
+        folder, so a copy that is not removed never stays behind in this Mac's temporary folder."""
         options = dict(serial=EMULATOR, out=self.out, app=None, workspace=self.workspace, root=self.playbook)
-        with patch("android_capture.find_adb", return_value=Path(ADB)), patch("android_capture.subprocess.run", fake), running_server(server):
+        (self.root / "tmp").mkdir(exist_ok=True)
+        with patch("android_capture.find_adb", return_value=Path(ADB)), patch("android_capture.subprocess.run", fake), running_server(server), \
+                patch("android_capture.find_aapt2", return_value=aapt2), patch.object(tempfile, "tempdir", str(self.root / "tmp")):
             return android_capture.shot(**{**options, **kwargs})
 
 
@@ -880,7 +936,7 @@ class LanguageOptionTests(unittest.TestCase):
 
     def test_the_simulator_options_are_refused_and_the_hints_name_what_to_use(self):
         self.assertIsNone(android_capture.refuse_ios_options(False, None))
-        with self.assertRaisesRegex(ValueError, "--language（10個まで）・--recreate・--wait・--clean-status-bar です"):
+        with self.assertRaisesRegex(ValueError, "--language（10個まで）・--recreate・--wait・--clean-status-bar・--drop-alpha です"):
             android_capture.refuse_ios_options(True, None)
         for kwargs, word in (({"relaunch": True}, "--relaunch"), ({"locale": "ja_JP"}, "--locale"),
                              ({"require_system_language": True}, "--require-system-language")):
@@ -999,7 +1055,8 @@ class LanguageShotTests(LanguageRun):
         self.assertEqual([], self.fake.locales[APP])
         self.sleep.assert_called_once_with(5)
         self.assertEqual("01.png", result["file"]["name"])
-        self.assertEqual({"requested": "ja", "applied": ["ja"], "original": [], "wait_seconds": 5, "restored": True}, result["language"])
+        self.assertEqual({"requested": "ja", "applied": ["ja"], **UNCHECKED_ITEM, "original": [], "wait_seconds": 5, "restored": True, **NOT_CHECKED},
+                         result["language"])
         json.dumps(result)
 
     def test_what_the_app_had_before_is_put_back_exactly(self):
@@ -1021,7 +1078,7 @@ class LanguageShotTests(LanguageRun):
     def test_the_notes_say_what_was_changed_put_back_and_not_checked(self):
         notes = " ".join(self.go()["notes"])
         for word in ("「ja」にしてから撮りました", "アプリは再起動していません", "画面（Activity）が作り直されます", "元の値（なし（端末の言語に従う））に戻して、読み戻して確かめました",
-                     "持っているかは確認していません", "端末全体の言語は変えていません", "素材パックには入れていません"):
+                     "アプリが持つ言語は確認できませんでした（SDKのbuild-toolsにaapt2が見つかりません", "端末全体の言語は変えていません", "素材パックには入れていません"):
             self.assertIn(word, notes)
         self.assertNotIn("端末の設定や表示は変えていません", notes)
         self.assertNotIn("元に戻せませんでした", notes)
@@ -1226,8 +1283,8 @@ class LanguagesShotTests(LanguageRun):
         self.assertEqual(["01.png", "01.png"], [file["name"] for file in result["files"]])
         self.assertNotIn("file", result)
         self.assertNotIn("language", result)
-        self.assertEqual({"items": [{"requested": "ja", "applied": ["ja"]}, {"requested": "en", "applied": ["en"]}], "original": [],
-                          "wait_seconds": 5, "restored": True}, result["languages"])
+        self.assertEqual({"items": [{"requested": "ja", "applied": ["ja"], **UNCHECKED_ITEM}, {"requested": "en", "applied": ["en"], **UNCHECKED_ITEM}],
+                          "original": [], "wait_seconds": 5, "restored": True, **NOT_CHECKED}, result["languages"])
         json.dumps(result)
 
     def test_what_the_app_had_before_is_put_back_exactly_and_only_once(self):
@@ -1286,7 +1343,7 @@ class LanguagesShotTests(LanguageRun):
     def test_the_notes_say_what_was_changed_in_which_order_and_put_back_once(self):
         notes = " ".join(self.many()["notes"])
         for word in ("「ja」、「en」の順に、1つずつ設定して撮りました", "アプリは再起動していません", "設定を変えるたびに画面（Activity）が作り直されます", "言語ごとのフォルダに入れました",
-                     "元の値（なし（端末の言語に従う））に1回だけ戻して、読み戻して確かめました", "持っているかは確認していません", "端末全体の言語は変えていません",
+                     "元の値（なし（端末の言語に従う））に1回だけ戻して、読み戻して確かめました", "アプリが持つ言語は確認できませんでした", "端末全体の言語は変えていません",
                      "素材パックには入れていません"):
             self.assertIn(word, notes)
         self.assertNotIn("元に戻せませんでした", notes)
@@ -1835,6 +1892,323 @@ class StatusBarTests(LanguageRun):
                       self.err.getvalue())
 
 
+class AppLanguageShapeTests(unittest.TestCase):
+    """The three calls that read the app's APK files (stage A5), and nothing like them."""
+
+    def test_the_apk_calls_are_allowed_only_in_these_forms(self):
+        s = ["-s", EMULATOR]
+        for args in ([*s, "shell", "pm", "path", APP], [*s, "shell", "stat", "-c", "%s", BASE], [*s, "exec-out", "cat", BASE],
+                     [*s, "exec-out", "cat", SPLIT_JA], [*s, "exec-out", "cat", "/system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk"],
+                     ["-s", PHONE, "shell", "pm", "path", APP]):
+            self.assertTrue(allowed_shape(args), args)
+        for args in ([*s, "shell", "pm", "path"], [*s, "shell", "pm", "path", APP, "--user", "0"], [*s, "shell", "pm", "path", "a;b.c"],
+                     [*s, "shell", "pm", "path", "app"], [*s, "shell", "pm", "list", "packages"], [*s, "shell", "pm", "clear", APP],
+                     [*s, "shell", "pm", "uninstall", APP], [*s, "shell", "pm", "path", APP, ";", "reboot"], [*s, "shell", "stat", BASE],
+                     [*s, "shell", "stat", "-c", "%n", BASE], [*s, "shell", "stat", "-c", "%s", BASE, BASE], [*s, "shell", "stat", "-c", "%s", "/sdcard/a"],
+                     [*s, "shell", "stat", "-c", "%s"], [*s, "exec-out", "cat"], [*s, "exec-out", "cat", BASE, BASE], [*s, "exec-out", "cat", "/sdcard/a"],
+                     [*s, "exec-out", "cat", "base.apk"], [*s, "exec-out", "cat", "data/app/base.apk"], [*s, "exec-out", "cat", "/data/app/../../sdcard/x.apk"],
+                     [*s, "exec-out", "cat", "/data/./app/base.apk"], [*s, "exec-out", "cat", "/data/app/.."], [*s, "exec-out", "cat", "/data//app/base.apk"],
+                     [*s, "exec-out", "cat", "/data/app/a b.apk"], [*s, "exec-out", "cat", "/data/app/a;reboot.apk"], [*s, "exec-out", "cat", "/data/app/$(id).apk"],
+                     [*s, "exec-out", "cat", "/data/app/`id`.apk"], [*s, "exec-out", "cat", "/data/app/a\n.apk"], [*s, "exec-out", "cat", "/data/app/a*.apk"],
+                     [*s, "exec-out", "cat", "/data/app/a|b.apk"], [*s, "exec-out", "cat", "/data/app/a>b.apk"], [*s, "exec-out", "cat", "/data/app/a&b.apk"],
+                     [*s, "exec-out", "cat", "/data/app/base.apk/"], [*s, "exec-out", "cat", "/data/app/base.apk.bak"], [*s, "exec-out", "cat", "-n", BASE],
+                     [*s, "exec-out", "cat", "/" + "a/" * 40 + "b.apk"], [*s, "exec-out", "cat", "/" + "a" * 256 + ".apk"], [*s, "shell", "cat", BASE],
+                     [*s, "exec-out", "head", BASE], ["exec-out", "cat", BASE], [*s, "exec-out", "cat", None], [*s, "exec-out", "cat", Path(BASE)]):
+            self.assertFalse(allowed_shape(args), args)
+
+
+class FindAapt2Tests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def tool(self, sdk, version, mode=0o755, name="aapt2"):
+        folder = self.root / sdk / "build-tools" / version
+        folder.mkdir(parents=True)
+        (folder / name).write_text("#!/bin/sh\n")
+        (folder / name).chmod(mode)
+        return folder / name
+
+    def test_the_newest_build_tools_of_the_first_sdk_that_has_one_is_used(self):
+        for version in ("34.0.0", "36.0.0-rc1", "36.0.0", "35.0.0", "9.0.0"):
+            self.tool("first", version)
+        (self.root / "first" / "build-tools" / "latest").mkdir()
+        (self.root / "first" / "build-tools" / "99").mkdir()
+        for name in ("40.0.0.bak", "41.0.0 2", "42.0.0-preview"):
+            self.tool("first", name)
+        self.tool("second", "37.0.0")
+        environ = {"ANDROID_HOME": str(self.root / "first"), "ANDROID_SDK_ROOT": str(self.root / "second")}
+        found = android_capture.find_aapt2(environ, home=self.root / "home")
+        self.assertEqual({"path": self.root / "first" / "build-tools" / "36.0.0" / "aapt2", "build_tools": "36.0.0"}, found)
+        self.tool("first", "36.1.0-rc2")
+        self.assertEqual("36.1.0-rc2", android_capture.find_aapt2(environ, home=self.root / "home")["build_tools"])
+
+    def test_the_folders_are_those_of_adb_in_the_same_order_and_path_is_never_searched(self):
+        self.tool("home/Library/Android/sdk", "33.0.1")
+        self.tool("elsewhere", "37.0.0")
+        found = android_capture.find_aapt2({"PATH": str(self.root / "elsewhere" / "build-tools" / "37.0.0")}, home=self.root / "home")
+        self.assertEqual("33.0.1", found["build_tools"])
+        self.assertIsNone(android_capture.find_aapt2({"PATH": str(self.root / "elsewhere" / "build-tools" / "37.0.0")}, home=self.root / "nobody"))
+
+    def test_an_aapt2_that_cannot_be_trusted_is_passed_over(self):
+        self.tool("sdk", "36.0.0", mode=0o775)
+        self.tool("sdk", "35.0.0", mode=0o644)
+        (self.root / "sdk" / "build-tools" / "34.0.0").mkdir()
+        self.tool("sdk", "33.0.0")
+        self.assertEqual("33.0.0", android_capture.find_aapt2({"ANDROID_HOME": str(self.root / "sdk")}, home=self.root / "home")["build_tools"])
+        self.assertIsNone(android_capture.find_aapt2({"ANDROID_HOME": str(self.root / "none")}, home=self.root / "home"))
+
+
+class AppLanguageMatchTests(unittest.TestCase):
+    def check(self, language, locales):
+        return android_capture.match_app_language(language, locales)
+
+    def test_the_tag_itself_is_listed_in_any_case_and_under_androids_old_codes(self):
+        for language, locales, entry in (("ja", ["fr", "ja"], "ja"), ("zh-TW", ["zh-tw"], "zh-tw"), ("sr-Latn", ["sr", "sr-Latn"], "sr-Latn"),
+                                         ("he", ["iw"], "iw"), ("id", ["in"], "in"), ("yi", ["ji"], "ji"), ("fil", ["tl"], "tl"),
+                                         ("iw", ["he"], "he"), ("he-IL", ["iw-IL"], "iw-IL"), ("es-419", ["es", "es-419"], "es-419")):
+            with self.subTest(language):
+                self.assertEqual({"app_language": "listed", "matched_locale": entry}, self.check(language, locales))
+
+    def test_the_same_language_in_another_form_is_another_variant_with_the_forms_named(self):
+        for language, locales, same in (("en-US", ["en-AU", "en-GB", "ja"], ["en-AU", "en-GB"]), ("es-MX", ["es-419"], ["es-419"]),
+                                        ("zh-TW", ["zh-CN", "ja"], ["zh-CN"]), ("en", ["en-GB"], ["en-GB"]), ("en-GB", ["en"], ["en"]),
+                                        ("he-IL", ["iw"], ["iw"]), ("zh-Hant-TW", ["zh-TW"], ["zh-TW"])):
+            with self.subTest(language):
+                self.assertEqual({"app_language": "other_variant", "matched_locale": None, "same_language": same}, self.check(language, locales))
+
+    def test_a_language_the_list_does_not_have_is_not_listed(self):
+        for language, locales in (("de", ["ja", "en-GB"]), ("tlh", ["ja"]), ("ja", []), ("fi", ["tl", "fil"]), ("i", ["in"]), ("en", ["eng"])):
+            with self.subTest(language):
+                self.assertEqual({"app_language": "not_listed", "matched_locale": None}, self.check(language, locales))
+
+
+class AppLanguageShotTests(LanguageRun):
+    """The app's language list is read from its APK files before anything is changed, and never stops a shot."""
+    PM = ["-s", EMULATOR, "shell", "pm", "path", APP]
+
+    def read(self, fake=None, **kwargs):
+        self.copies = []
+        fake = fake or FakeAdb()
+        spy = fake.on_cat
+        def seen(handle):
+            self.copies.append(Path(handle.name))
+            if spy is not None:
+                spy(handle)
+        fake.on_cat = seen
+        return self.go(fake, aapt2=TOOL, **kwargs)
+
+    def assert_no_copy_left(self):
+        for copy in self.copies:
+            self.assertFalse(copy.exists(), copy)
+            self.assertFalse(copy.parent.exists(), copy.parent)
+            self.assertTrue(copy.parent.name.startswith("storegate-apk-"))
+            self.assertEqual((self.root / "tmp").resolve(), copy.parent.parent.resolve())
+            for guarded in (self.out, self.workspace, self.playbook):
+                self.assertNotIn(guarded.resolve(), copy.resolve().parents)
+        self.assertEqual([], [path for path in self.out.rglob("*") if path.suffix != ".png" and path.is_file()] if self.out.exists() else [])
+
+    def test_the_apk_files_are_read_before_anything_is_changed_and_the_copies_are_removed(self):
+        fake = FakeAdb(apks={BASE: "'--_--' 'ja' 'fr'"})
+        result = self.read(fake)
+        self.assertEqual(self.calls(self.PM, ["-s", EMULATOR, "shell", "stat", "-c", "%s", BASE], ["-s", EMULATOR, "exec-out", "cat", BASE],
+                                    [*self.S, "get-app-locales", APP], [*self.S, "set-app-locales", APP, "--locales", "ja"],
+                                    [*self.S, "get-app-locales", APP], ["-s", EMULATOR, "shell", "pidof", APP],
+                                    ["-s", EMULATOR, "exec-out", "screencap", "-p"], [*self.S, "set-app-locales", APP],
+                                    [*self.S, "get-app-locales", APP]), fake.args())
+        (argv, kwargs), = fake.aapt2_calls()
+        self.assertEqual([AAPT2, "dump", "badging", str(self.copies[0])], argv)
+        self.assertIs(False, kwargs["shell"])
+        self.assertEqual(subprocess.DEVNULL, kwargs["stdin"])
+        self.assertEqual("/usr/bin:/bin", kwargs["env"]["PATH"])
+        self.assertEqual({"HOME", "PATH"}, set(kwargs["env"]))
+        self.assertTrue(isinstance(kwargs["timeout"], int) and kwargs["timeout"] > 0)
+        self.assert_no_copy_left()
+        self.assertEqual(["01.png"], [path.name for path in self.out.iterdir()])
+        language = result["language"]
+        self.assertEqual(("listed", "ja", ["fr", "ja"]), (language["app_language"], language["matched_locale"], language["app_languages"]))
+        self.assertEqual({"state": "read", "default_resources": True, "apk_files": ["base.apk"], "aapt2": AAPT2, "build_tools": "36.0.0"},
+                         language["app_languages_check"])
+        notes = " ".join(result["notes"])
+        for word in ("どれもアプリが持つ言語の一覧（APKの資源にある言語）にありました", "ライブラリの資源も入るため"):
+            self.assertIn(word, notes)
+        self.assertNotIn("確認できませんでした", notes)
+        json.dumps(result)
+
+    def test_every_split_is_read_and_a_language_only_a_split_has_is_listed(self):
+        abi = BASE.replace("base.apk", "split_config.arm64_v8a.apk")
+        fake = FakeAdb(apks={BASE: "'--_--' 'es-419'", SPLIT_JA: "'ja'", abi: ""},
+                       picture_for=lambda tags: distinct_png({"ja": 1, "fr": 2}.get(tags[0], 3) if tags else 4))
+        result = self.read(fake, language=["ja", "fr"])
+        self.assertEqual([["-s", EMULATOR, "exec-out", "cat", path] for path in (BASE, SPLIT_JA, abi)],
+                         [args for args in fake.args() if args[2:4] == ["exec-out", "cat"]])
+        self.assertEqual(3, len(fake.aapt2_calls()))
+        self.assert_no_copy_left()
+        languages = result["languages"]
+        self.assertEqual([{"requested": "ja", "applied": ["ja"], "app_language": "listed", "matched_locale": "ja"},
+                          {"requested": "fr", "applied": ["fr"], "app_language": "not_listed", "matched_locale": None}], languages["items"])
+        self.assertEqual(["es-419", "ja"], languages["app_languages"])
+        self.assertEqual(["base.apk", "split_config.ja.apk", "split_config.arm64_v8a.apk"], languages["app_languages_check"]["apk_files"])
+        notes = " ".join(result["notes"])
+        for word in ("3個のAPK（ベースと分割APK）で入っているため、すべてを読みました", "端末に入っていない分割APKの言語は一覧に出ず", "「fr」 は、アプリが持つ言語の一覧"):
+            self.assertIn(word, notes)
+
+    def test_a_language_the_list_does_not_have_is_shot_all_the_same_and_named(self):
+        fake = FakeAdb(apks={BASE: "'--_--' 'ja'"})
+        result = self.read(fake, language=["de"])
+        self.assertEqual([["de"]], fake.shot_with)
+        self.assertEqual([(APP, ["de"]), (APP, [])], fake.sets)
+        self.assertTrue((self.out / "01.png").is_file())
+        self.assertEqual(("not_listed", None, True), (result["language"]["app_language"], result["language"]["matched_locale"], result["language"]["restored"]))
+        notes = " ".join(result["notes"])
+        for word in ("「de」 は、アプリが持つ言語の一覧（APKの資源にある言語）にありません", "既定の資源（言語の指定のない資源）で表示します", "撮るのは止めていません", "一覧: ja"):
+            self.assertIn(word, notes)
+        self.assertNotIn("どれも", notes)
+        self.assertNotIn("個のAPK", notes)
+
+    def test_a_base_and_one_split_are_two_files_and_said_so(self):
+        result = self.read(FakeAdb(apks={BASE: "'--_--'", SPLIT_JA: "'ja'"}))
+        self.assertEqual(["base.apk", "split_config.ja.apk"], result["language"]["app_languages_check"]["apk_files"])
+        self.assertIn("2個のAPK（ベースと分割APK）で入っているため、すべてを読みました", " ".join(result["notes"]))
+
+    def test_the_same_language_in_another_form_is_named_with_the_forms_the_list_has(self):
+        result = self.read(FakeAdb(apks={BASE: "'--_--' 'en-GB' 'en-AU' 'ja'"}), language=["en-US"])
+        self.assertEqual({"app_language": "other_variant", "matched_locale": None, "same_language": ["en-AU", "en-GB"]},
+                         {key: result["language"][key] for key in ("app_language", "matched_locale", "same_language")})
+        notes = " ".join(result["notes"])
+        self.assertIn("「en-US」（一覧にあるのは en-AU、en-GB） は、アプリが持つ言語の一覧に、同じ言語の別の地域や字体の分だけがあります", notes)
+        self.assertNotIn("にありません", notes)
+
+    def test_androids_old_codes_count_as_the_new_ones(self):
+        fake = FakeAdb(apks={BASE: "'--_--' 'iw' 'in' 'tl' 'ji'"}, picture_for=lambda tags: distinct_png(len(tags[0]) if tags else 9))
+        result = self.read(fake, language=["he", "id", "fil", "yi"])
+        self.assertEqual(["iw", "in", "tl", "ji"], [item["matched_locale"] for item in result["languages"]["items"]])
+        self.assertIn("どれもアプリが持つ言語の一覧", " ".join(result["notes"]))
+
+    def test_an_app_with_only_default_resources_has_an_empty_list(self):
+        result = self.read(FakeAdb(apks={BASE: "'--_--'"}))
+        self.assertEqual(([], True, "not_listed"), (result["language"]["app_languages"], result["language"]["app_languages_check"]["default_resources"],
+                                                    result["language"]["app_language"]))
+        notes = " ".join(result["notes"])
+        self.assertIn("このアプリの資源には言語の指定のない既定の資源しかなく（一覧: なし）、「ja」 も既定の資源で表示されます", notes)
+        self.assertNotIn("にありません", notes)
+
+    def test_an_entry_that_is_not_a_language_is_counted_and_said(self):
+        result = self.read(FakeAdb(apks={BASE: "'--_--' 'ja' 'b+sr+Latn' 'x'"}))
+        self.assertEqual(["ja"], result["language"]["app_languages"])
+        self.assertEqual(2, result["language"]["app_languages_check"]["unread_entries"])
+        self.assertIn("言語の形として読めない項目が2個", " ".join(result["notes"]))
+
+    def unchecked(self, fake, reason, **kwargs):
+        """The list could not be read: the picture is still taken and the language put back, nothing is left, and the result
+        and the notes say why."""
+        result = self.read(fake, **kwargs)
+        self.assertEqual([["ja"]], fake.shot_with)
+        self.assertEqual([(APP, ["ja"]), (APP, [])], fake.sets)
+        self.assert_no_copy_left()
+        language = result["language"]
+        self.assertEqual(("unchecked", None, None), (language["app_language"], language["matched_locale"], language["app_languages"]))
+        self.assertEqual({"state": "unchecked", "reason": reason, "message": android_capture.NOT_READ[reason]}, language["app_languages_check"])
+        self.assertIn(f"アプリが持つ言語は確認できませんでした（{android_capture.NOT_READ[reason]}）", " ".join(result["notes"]))
+        return fake
+
+    def test_no_aapt2_reads_nothing_from_the_device(self):
+        fake = FakeAdb()
+        result = self.go(fake)
+        self.assertNotIn(self.PM, fake.args())
+        self.assertEqual([], fake.aapt2_calls())
+        self.assertEqual("no_aapt2", result["language"]["app_languages_check"]["reason"])
+
+    def test_an_answer_of_pm_path_that_is_not_the_expected_form_is_not_read_and_its_paths_never_reach_adb(self):
+        many = "".join(f"package:/data/app/x/split_{number}.apk\n" for number in range(51))
+        for text, code, reason in (("", 1, "apk_path"), ("", 0, "apk_path"), ("package:/data/app/a;reboot.apk\n", 0, "apk_path"),
+                                   (f"package:{BASE}\nWARNING: linker\n", 0, "apk_path"), (f"package:{BASE}\n", 1, "apk_path"),
+                                   ("package:relative/base.apk\n", 0, "apk_path"), (many, 0, "too_many_files")):
+            with self.subTest(text[:40], code=code):
+                fake = self.unchecked(FakeAdb(pm_text=text, pm_code=code), reason, out=self.root / f"pm-{reason}-{code}-{len(text)}")
+                self.assertEqual([self.PM], [args for args in fake.args() if args[2:3] == ["shell"] and args[3] in ("pm", "stat")])
+                self.assertNotIn("cat", json.dumps(fake.args()))
+
+    def test_a_size_that_cannot_be_read_or_is_too_big_or_finds_no_room_copies_nothing(self):
+        for options, reason in (({"stat_text": "nope\n"}, "apk_size"), ({"stat_text": f"{android_capture.APK_BYTES_MAX + 1}\n"}, "too_large"),
+                                ({"stat_text": "9" * 16}, "apk_size")):
+            with self.subTest(reason):
+                fake = self.unchecked(FakeAdb(**options), reason, out=self.root / f"size-{reason}-{len(options['stat_text'])}")
+                self.assertNotIn("cat", json.dumps(fake.args()))
+        with patch("android_capture.shutil.disk_usage", return_value=shutil._ntuple_diskusage(10, 10, 0)):
+            fake = self.unchecked(FakeAdb(), "no_space", out=self.root / "room")
+        self.assertNotIn("cat", json.dumps(fake.args()))
+
+    def test_a_copy_that_fails_or_comes_out_short_is_not_read(self):
+        for options in ({"cat_code": 1}, {"cat_short": True}):
+            with self.subTest(options):
+                fake = self.unchecked(FakeAdb(**options), "copy", out=self.root / f"copy-{len(str(options))}")
+                self.assertEqual([], fake.aapt2_calls())
+
+    def test_an_aapt2_that_fails_or_answers_otherwise_is_not_read(self):
+        for options in ({"aapt2_code": 1}, {"apks": {BASE: None}}, {"aapt2_text": "locales: 'ja'\nlocales: 'fr'\n"},
+                        {"aapt2_raises": OSError("x")}, {"aapt2_raises": subprocess.TimeoutExpired([AAPT2], 60)}):
+            with self.subTest(options):
+                self.unchecked(FakeAdb(**options), "aapt2", out=self.root / f"aapt2-{len(str(options))}")
+
+    def test_an_adb_call_that_times_out_and_a_temporary_folder_that_cannot_be_made_are_not_read(self):
+        def late(handle):
+            raise subprocess.TimeoutExpired([ADB], 60)
+        self.unchecked(FakeAdb(on_cat=late), "adb", out=self.root / "late")
+        with patch("android_capture.tempfile.mkdtemp", side_effect=PermissionError("x")):
+            fake = self.unchecked(FakeAdb(), "temporary", out=self.root / "nowhere")
+        self.assertNotIn("cat", json.dumps(fake.args()))
+
+    def test_an_interrupt_or_a_signal_while_copying_removes_the_copies_and_changes_nothing(self):
+        def interrupt(handle):
+            raise KeyboardInterrupt()
+        for stop, expected in ((interrupt, KeyboardInterrupt), (lambda handle: os.kill(os.getpid(), signal.SIGTERM), SystemExit),
+                               (lambda handle: os.kill(os.getpid(), signal.SIGHUP), SystemExit)):
+            with self.subTest(expected):
+                before = {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGHUP)}
+                fake = FakeAdb(locales={APP: ["fr"]}, on_cat=stop)
+                with self.assertRaises(expected):
+                    self.read(fake)
+                self.assertEqual([], fake.sets)
+                self.assertEqual([], fake.shot_with)
+                self.assertEqual(["fr"], fake.locales[APP])
+                self.assert_no_copy_left()
+                self.assertFalse(self.out.exists())
+                self.assertEqual("", self.err.getvalue())
+                self.assertEqual(before, {name: signal.getsignal(name) for name in before})
+
+    def test_a_temporary_folder_that_cannot_be_removed_is_named(self):
+        with patch("android_capture.remove_folder", return_value=False):
+            result = self.read()
+        left = result["language"]["app_languages_check"]["left_behind"]
+        self.addCleanup(shutil.rmtree, left, True)
+        self.assertEqual(str(self.copies[0].parent), left)
+        self.assertIn(f"APKを取り出した一時フォルダを消せませんでした。中身はアプリのAPKだけです。自分で消してください: {left}", " ".join(result["notes"]))
+
+    def test_a_temporary_folder_that_cannot_be_removed_on_an_interrupt_is_named_on_standard_error(self):
+        def interrupt(handle):
+            raise KeyboardInterrupt()
+        fake = FakeAdb(on_cat=interrupt)
+        with patch("android_capture.remove_folder", return_value=False), self.assertRaises(KeyboardInterrupt):
+            self.read(fake)
+        left = self.copies[0].parent
+        self.addCleanup(shutil.rmtree, left, True)
+        self.assertEqual([], fake.sets)
+        self.assertIn(f"APKを取り出した一時フォルダを消せませんでした。中身はアプリのAPKだけです。自分で消してください: {left}", self.err.getvalue())
+
+    def test_the_list_is_read_only_for_a_language_shot_and_never_on_a_refused_device(self):
+        plain = FakeAdb()
+        self.run_shot(plain, app=APP, aapt2=TOOL, out=self.root / "plain")
+        self.assertNotIn(self.PM, plain.args())
+        for fake, word in ((FakeAdb(props={"ro.build.version.sdk": "32"}), "Android 13"), (FakeAdb(pids="", pid_code=1), "起動していません"),
+                           (FakeAdb(rows=((PHONE, "device"),)), "エミュレータだけ")):
+            with self.subTest(word), self.assertRaisesRegex(ValueError, word):
+                self.read(fake, **({"serial": PHONE, "allow_physical": True} if fake.rows[0][0] == PHONE else {}))
+            self.assertNotIn(self.PM, fake.args())
+            self.assertEqual([], fake.aapt2_calls())
+
+
 class ContentTests(Folders):
     """A picture that is nearly one colour is a screen not drawn yet (the picture right after a language change is black): told in
     the result and the notes, never stopped, never deleted."""
@@ -2012,6 +2386,13 @@ class DriftTests(Folders):
 
 
 class CommandTests(Folders):
+    def setUp(self):
+        super().setUp()
+        # The SDK's aapt2 on this Mac is never used: the app's languages are read only in the tests that give a fake one.
+        aapt2 = patch("android_capture.find_aapt2", return_value=None)
+        aapt2.start()
+        self.addCleanup(aapt2.stop)
+
     def call(self, **kwargs):
         options = {"command": "device-capture", "platform": "android", "clean_status_bar": False, "language": None, "relaunch": False,
                    "recreate": False, "locale": None, "wait": None, "allow_physical": False, **kwargs}

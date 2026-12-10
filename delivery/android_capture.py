@@ -1,14 +1,17 @@
-"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 to A4).
+"""Take a screenshot from an Android emulator or phone that adb already sees, into a folder the person names (stages A1 to A6).
 
 This is the Android side of device-capture. Stage A1 lists the connected devices and takes one PNG; it changes nothing on the
 device. Stage A2 (--language with --recreate) first sets the app's own language on an emulator, takes the picture and puts the
 language back. Stage A3 gives --language more than once: one picture per language, each in a folder of its own, and the
-language put back once at the end (see `take_languages`). Stage A4 (--clean-status-bar) puts the status bar of an emulator in
-SystemUI's demo mode with fixed values for the pictures and takes it out again at the end (see `tidy_status_bar`), around the
-language changes when both are asked for. Nothing here boots an emulator, starts or stops an app, installs, uninstalls, pushes,
-pulls, reboots or erases anything, and it never starts, stops or replaces the adb server: a server that is not running is
-reported and left alone, and so is one whose version differs from the SDK's adb (an adb client replaces such a server, which
-would take it from Android Studio and every other tool using it).
+language put back once at the end (see `take_languages`). Before a language is set, stage A5 reads the languages the app's
+resources have (see `read_app_languages`): the app's APK files are copied from the device into a private temporary folder on
+this Mac, read with the SDK's `aapt2 dump badging`, and removed again. Stage A4 (--clean-status-bar) puts the status bar of an
+emulator in SystemUI's demo mode with fixed values for the pictures and takes it out again at the end (see `tidy_status_bar`),
+around the language changes when both are asked for. Stage A6 (--drop-alpha) writes, beside each picture, a copy without its
+alpha channel when every pixel is opaque (see `no_alpha`); the picture itself is never changed. Nothing here boots an emulator,
+starts or stops an app, installs, uninstalls, pushes, reboots or erases anything, and it never starts, stops or replaces the adb
+server: a server that is not running is reported and left alone, and so is one whose version differs from the SDK's adb (an adb
+client replaces such a server, which would take it from Android Studio and every other tool using it).
 
 Every call is the SDK's own `adb` at a path found in the SDK folders (never in PATH), with an argument list, a timeout, an
 environment built from scratch and no shell. A call runs only when it has exactly one of the shapes in `allowed_shape`, and a
@@ -22,17 +25,20 @@ or sent."""
 import hashlib
 import os
 import re
+import shutil
 import signal
 import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 from assets import inspect_png
-from device_capture import (FILE_LIMIT, LANGUAGES_MAX, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language, check_content,
-                            check_language_folders, check_out, identical_languages, next_name)
+from device_capture import (FILE_LIMIT, LANGUAGE_LIST_LIMIT, LANGUAGES_MAX, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language,
+                            check_content, check_language_folders, check_out, identical_languages, next_name)
+import no_alpha
 import play_sizes
 
 HOST, PORT = "127.0.0.1", 5037
@@ -88,6 +94,33 @@ DEMO_TRIES, DEMO_POLL = 10, 0.5
 # Seconds after entering before the values are sent, and after them before the first picture. The first `network` sent at once
 # after the first entry since boot lost its signal level on the emulator below; 1 second each side gave the values every time.
 DEMO_SETTLE = 1
+# The languages the app's resources have (stage A5), read on a real emulator on 2026-12-10 (docs/DEVICE-CAPTURE.md): `pm path`
+# prints one `package:<path>` line per APK file (the base and each split), `stat -c %s` its size, `exec-out cat` its bytes, and
+# `aapt2 dump badging` one `locales:` line per file, `'--_--'` for the resources with no language (the default ones) and a
+# tag such as `'ja'`, `'es-419'` or `'sr-Latn'` for each language. A split with no resources prints `locales:` with nothing.
+# A path is checked by shape before it goes into a call: the device's shell reads it.
+APK_PATH = re.compile(r"(?:/[A-Za-z0-9._~=-]{1,255}){1,32}")
+APK_FILES_MAX = 50
+APK_BYTES_MAX = 1 << 30  # Every APK file of the app together. A bigger app is not copied, and its languages are not read.
+SPACE_MARGIN = 256 << 20  # Room left free in the temporary folder on this Mac after the copies.
+BUILD_TOOLS = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})(?:-rc([0-9]{1,3}))?")
+LOCALES_LINE = re.compile(r"^locales:(.*)$", re.M)
+DEFAULT_RESOURCES = "--_--"
+# Android's resources keep the old codes of four languages, and the emulator served them for the new ones: the Settings app's
+# `iw` for he, `in` for id and `tl` for fil, and a test app's `ji` for yi.
+OLD_CODES = {"iw": "he", "in": "id", "ji": "yi", "tl": "fil"}
+NOT_READ = {
+    "no_aapt2": "SDKのbuild-toolsにaapt2が見つかりません。Android StudioのSDK Managerで「Android SDK Build-Tools」を入れると読めます",
+    "apk_path": "アプリのAPKの場所を読めませんでした（pm path の答えが想定と違います）",
+    "too_many_files": f"アプリのAPKのファイルが{APK_FILES_MAX}個を超えるため、取り出しませんでした",
+    "apk_size": "APKの大きさを読めませんでした",
+    "too_large": f"アプリのAPKが合わせて{APK_BYTES_MAX >> 30} GiBを超えるため、取り出しませんでした",
+    "no_space": "このMacの一時フォルダに空きが足りないため、APKを取り出しませんでした",
+    "copy": "APKを端末から取り出せませんでした",
+    "aapt2": "aapt2でAPKを読めませんでした",
+    "adb": "adbの呼び出しが途中で失敗しました",
+    "temporary": "このMacの一時フォルダにAPKを置けませんでした",
+}
 DEVICE_LIST_HEADER = "List of devices attached"
 OPTIONS = re.compile(r"([a-z_]+):(\S+)")
 NO_ADB = ("AndroidのSDKのadbが見つかりません。Android Studioなどで SDK Platform-Tools を入れ、環境変数 ANDROID_HOME か "
@@ -115,6 +148,13 @@ def valid_locale_list(value):
     return isinstance(value, str) and LOCALE_LIST.fullmatch(value) is not None
 
 
+def valid_apk_path(value):
+    """An absolute path to a `.apk` file made of letters, digits and `._~=-` only, with no `.` or `..` part: the forms `pm path`
+    prints (`/system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk`, `/data/app/~~<id>==/<package>-<id>==/base.apk`)."""
+    return (isinstance(value, str) and APK_PATH.fullmatch(value) is not None and value.endswith(".apk")
+            and not any(part in (".", "..") for part in value.split("/")[1:]))
+
+
 def allowed_shape(args):
     """Whether `args` is exactly one of the calls this module makes. Anything else, such as `install`, `shell` with another
     command, `connect`, `kill-server` or a call without `-s`, is refused before it reaches adb."""
@@ -131,6 +171,13 @@ def allowed_shape(args):
         return rest[2] in PROPERTIES
     if len(rest) == 3 and rest[:2] == ["shell", "pidof"]:
         return valid_package(rest[2])
+    # Stage A5 reads the app's APK files and changes nothing: where they are, how big, and their bytes.
+    if len(rest) == 4 and rest[:3] == ["shell", "pm", "path"]:
+        return valid_package(rest[3])
+    if len(rest) == 5 and rest[:4] == ["shell", "stat", "-c", "%s"]:
+        return valid_apk_path(rest[4])
+    if len(rest) == 3 and rest[:2] == ["exec-out", "cat"]:
+        return valid_apk_path(rest[2])
     if rest[:4] == ["shell", "cmd", "locale", "get-app-locales"]:
         return len(rest) == 5 and valid_package(rest[4])
     if rest[:4] == ["shell", "cmd", "locale", "set-app-locales"]:
@@ -148,16 +195,16 @@ def allowed_shape(args):
     return False
 
 
-def trusted(path):
-    """Why this file is not used as the adb of the SDK, or None when it is: it has to be a plain file named adb that can be run,
-    belongs to this user or to root, and cannot be written by the group or by others."""
+def trusted(path, name="adb"):
+    """Why this file is not used as the SDK's tool `name` (adb or aapt2), or None when it is: it has to be a plain file of that
+    name that can be run, belongs to this user or to root, and cannot be written by the group or by others."""
     try:
         resolved = path.resolve(strict=True)
         status = resolved.stat()
     except (OSError, RuntimeError):
         return "見つかりません"
-    if resolved.name != "adb" or not resolved.is_file():
-        return "adbという名前の通常のファイルではありません"
+    if resolved.name != name or not resolved.is_file():
+        return f"{name}という名前の通常のファイルではありません"
     if not os.access(resolved, os.X_OK):
         return "実行できません"
     if status.st_uid not in (os.getuid(), 0) or stat.S_IMODE(status.st_mode) & 0o022:
@@ -165,20 +212,47 @@ def trusted(path):
     return None
 
 
+def sdk_folders(environ=None, home=None):
+    """The SDK folders to look in, in this order: ANDROID_HOME, ANDROID_SDK_ROOT, `~/Library/Android/sdk`."""
+    environ = os.environ if environ is None else environ
+    default = (Path(home) if home is not None else Path.home()) / "Library" / "Android" / "sdk"
+    return [Path(environ[name]) for name in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if environ.get(name)] + [default]
+
+
 def find_adb(environ=None, home=None):
     """The adb of the SDK, from ANDROID_HOME, ANDROID_SDK_ROOT and `~/Library/Android/sdk`, the first that has one. PATH is
     not searched: another adb there could be a different version, which would replace the running server."""
-    environ = os.environ if environ is None else environ
-    default = (Path(home) if home is not None else Path.home()) / "Library" / "Android" / "sdk"
-    folders = [Path(environ[name]) for name in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if environ.get(name)] + [default]
     problems = []
-    for folder in folders:
+    for folder in sdk_folders(environ, home):
         candidate = folder / "platform-tools" / "adb"
         why = trusted(candidate)
         if why is None:
             return candidate.resolve()
         problems.append(f"{candidate}: {why}")
     raise ValueError(NO_ADB + " 探した場所: " + " ／ ".join(problems))
+
+
+def build_tools_order(name):
+    """Sort key of a build-tools folder name: `36.0.0` after `36.0.0-rc1`, after `35.0.0`."""
+    match = BUILD_TOOLS.fullmatch(name)
+    numbers = tuple(int(part) for part in match.groups()[:3])
+    return numbers + ((0, int(match.group(4))) if match.group(4) else (1, 0))
+
+
+def find_aapt2(environ=None, home=None):
+    """The aapt2 of the newest `build-tools/<version>` in the first SDK folder that has one (the folders `find_adb` looks in,
+    in its order), with the version, or None. PATH is not searched. None is no error: the app's languages are then not read,
+    and the result says so."""
+    for folder in sdk_folders(environ, home):
+        try:
+            names = [entry.name for entry in (folder / "build-tools").iterdir() if BUILD_TOOLS.fullmatch(entry.name)]
+        except OSError:
+            continue
+        for name in sorted(names, key=build_tools_order, reverse=True):
+            candidate = folder / "build-tools" / name / "aapt2"
+            if trusted(candidate, "aapt2") is None:
+                return {"path": candidate.resolve(), "build_tools": name}
+    return None
 
 
 def clean_text(text, limit=200):
@@ -348,7 +422,7 @@ def refuse_ios_options(relaunch, locale, require_system_language=False, open_url
     if "--locale" in given:
         hint += " 地域は、--language に en-GB のように地域まで含めた言語タグで渡します。"
     raise ValueError("、".join(given) + " は、Androidでは使えません。Androidで使えるのは、--language（"
-                     f"{LANGUAGES_MAX}個まで）・--recreate・--wait・--clean-status-bar です。" + hint)
+                     f"{LANGUAGES_MAX}個まで）・--recreate・--wait・--clean-status-bar・--drop-alpha です。" + hint)
 
 
 def check_language_options(language, recreate, wait, app):
@@ -411,6 +485,184 @@ def write_app_locales(adb_path, serial, package, tags):
 
 def same_locales(left, right):
     return [item.lower() for item in left] == [item.lower() for item in right]
+
+
+class NotRead(Exception):
+    """The app's languages could not be read, for the reason named (a key of NOT_READ)."""
+
+
+def apk_paths(adb_path, serial, package):
+    """The app's APK files on the device, the base and every split, from `pm path`."""
+    code, out, _ = adb(adb_path, ["-s", serial, "shell", "pm", "path", package], 15)
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    paths = [line[len("package:"):] for line in lines if line.startswith("package:")]
+    if code or not paths or len(paths) != len(lines) or not all(valid_apk_path(path) for path in paths):
+        raise NotRead("apk_path")
+    if len(paths) > APK_FILES_MAX:
+        raise NotRead("too_many_files")
+    return paths
+
+
+def apk_size(adb_path, serial, path):
+    code, out, _ = adb(adb_path, ["-s", serial, "shell", "stat", "-c", "%s", path], 15)
+    text = out.strip()
+    if code or not text.isdigit() or len(text) > 15:
+        raise NotRead("apk_size")
+    return int(text)
+
+
+def copy_apk(adb_path, serial, path, size, target):
+    """Copy one APK file from the device into `target`, a new file. Only its bytes are read; nothing on the device changes."""
+    with open(target, "xb") as handle:  # Never `w`: the folder is new and private, and nothing in it is followed.
+        code, _, _ = adb(adb_path, ["-s", serial, "exec-out", "cat", path], min(60 + size // (2 << 20), 600), stdout_file=handle)
+    if code or target.stat().st_size != size:
+        raise NotRead("copy")
+
+
+def badging_locales(aapt2_path, apk, size):
+    """The entries of the `locales:` line that `aapt2 dump badging` prints for one APK file, in its order."""
+    try:
+        done = subprocess.run([str(aapt2_path), "dump", "badging", str(apk)], timeout=min(60 + size // (4 << 20), 600),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, check=False,
+                              env={"HOME": os.environ.get("HOME") or str(Path.home()), "PATH": "/usr/bin:/bin"})
+    except (OSError, subprocess.TimeoutExpired):
+        raise NotRead("aapt2") from None
+    lines = LOCALES_LINE.findall((done.stdout or b"").decode("utf-8", errors="replace"))
+    if done.returncode or len(lines) != 1:
+        raise NotRead("aapt2")
+    return re.findall(r"'([^'\n]*)'", lines[0])
+
+
+def remove_folder(folder):
+    """Remove the temporary folder and what is in it. Whether it is gone."""
+    shutil.rmtree(folder, ignore_errors=True)
+    return not folder.exists()
+
+
+def read_app_languages(adb_path, serial, package):
+    """The languages the app's resources have, read before anything on the device is changed (stage A5). `pm path` names the
+    app's APK files, the base and every split; each is copied into a new private folder in this Mac's temporary folder
+    with `exec-out cat` and read with the SDK's `aapt2 dump badging`, and the folder is removed before this returns, on Ctrl+C
+    and on a terminate or hang-up signal too. Nothing on the device is changed, and nothing is left in the output folder.
+
+    The answer is a check, never an error: `{"state": "read", "locales": [...], "default_resources": ..., "apk_files": [...],
+    ...}` or `{"state": "unchecked", "reason": ..., "message": ...}` when aapt2 is missing or a step fails. The list is what
+    the resources hold, libraries' included, and a split that is not on the device is not in it."""
+    tool = find_aapt2()
+    if tool is None:
+        return {"state": "unchecked", "reason": "no_aapt2", "message": NOT_READ["no_aapt2"]}
+    folder, saved, answer = None, catch_signals(), None
+    try:
+        paths = apk_paths(adb_path, serial, package)
+        sizes = [apk_size(adb_path, serial, path) for path in paths]
+        if sum(sizes) > APK_BYTES_MAX:
+            raise NotRead("too_large")
+        folder = Path(tempfile.mkdtemp(prefix="storegate-apk-"))
+        if shutil.disk_usage(folder).free < sum(sizes) + SPACE_MARGIN:
+            raise NotRead("no_space")
+        found, default, skipped = {}, False, 0
+        for number, (path, size) in enumerate(zip(paths, sizes)):
+            target = folder / f"{number:02d}.apk"
+            copy_apk(adb_path, serial, path, size, target)
+            for entry in badging_locales(tool["path"], target, size):
+                if entry == DEFAULT_RESOURCES:
+                    default = True
+                elif re.fullmatch(LOCALE_TAG, entry):
+                    found.setdefault(entry.lower(), entry)
+                else:
+                    skipped += 1
+            target.unlink()
+        answer = {"state": "read", "locales": sorted(found.values(), key=str.lower), "default_resources": default,
+                  "apk_files": [path.rsplit("/", 1)[1] for path in paths], "aapt2": str(tool["path"]), "build_tools": tool["build_tools"]}
+        if skipped:
+            answer["unread_entries"] = skipped
+    except NotRead as error:
+        answer = {"state": "unchecked", "reason": error.args[0], "message": NOT_READ[error.args[0]]}
+    except ValueError:
+        answer = {"state": "unchecked", "reason": "adb", "message": NOT_READ["adb"]}
+    except OSError:
+        answer = {"state": "unchecked", "reason": "temporary", "message": NOT_READ["temporary"]}
+    finally:
+        try:
+            if folder is not None and not remove_folder(folder):
+                if answer is not None:
+                    answer["left_behind"] = str(folder)
+                else:
+                    print(f"[device-capture] APKを取り出した一時フォルダを消せませんでした。中身はアプリのAPKだけです。自分で消してください: {folder}",
+                          file=sys.stderr, flush=True)
+        finally:
+            release_signals(saved)
+    return answer
+
+
+def language_key(tag):
+    """A tag in lowercase with Android's old language codes read as the new ones (`iw-IL` is `he-il`)."""
+    parts = tag.lower().split("-")
+    return "-".join([OLD_CODES.get(parts[0], parts[0]), *parts[1:]])
+
+
+def match_app_language(language, locales):
+    """How the app's language list covers `language`: `listed` with the entry when the list has the tag itself (case and the
+    old codes aside), `other_variant` with the entries of the same language when it has that language only with another
+    region or script, or with none, and `not_listed` when it has nothing of the language. Which entry Android then uses is
+    not decided here: on the emulator `es` and `es-MX` used `es-419` and `zh-HK` used `zh-TW`, while `zh-CN` did not use
+    `zh-TW` and the Settings app's `en-US` used its default resources although it has `en-GB` (docs/DEVICE-CAPTURE.md)."""
+    key = language_key(language)
+    for entry in locales:
+        if language_key(entry) == key:
+            return {"app_language": "listed", "matched_locale": entry}
+    same = [entry for entry in locales if language_key(entry).split("-")[0] == key.split("-")[0]]
+    if same:
+        return {"app_language": "other_variant", "matched_locale": None, "same_language": same}
+    return {"app_language": "not_listed", "matched_locale": None}
+
+
+def app_language_fields(shipped, language):
+    """What the result says about one requested language against the app's list."""
+    if shipped["state"] != "read":
+        return {"app_language": "unchecked", "matched_locale": None}
+    return match_app_language(language, shipped["locales"])
+
+
+def shown_list(tags):
+    return "、".join(tags[:LANGUAGE_LIST_LIMIT]) + ("…" if len(tags) > LANGUAGE_LIST_LIMIT else "") if tags else "なし"
+
+
+def app_language_notes(plan, shipped):
+    """What the person has to know about the app's own languages: whether they were read, and the requested languages the
+    list does not have. A language the list does not have is shot all the same, with a note (docs/DEVICE-CAPTURE.md says why)."""
+    left = ([f"APKを取り出した一時フォルダを消せませんでした。中身はアプリのAPKだけです。自分で消してください: {shipped['left_behind']}"]
+            if shipped.get("left_behind") else [])
+    if shipped["state"] != "read":
+        return [f"アプリが持つ言語は確認できませんでした（{shipped['message']}）。持っていない言語を指定しても端末は何も言わず、"
+                "アプリの既定の言語のまま表示されます。撮った画像で確かめてください。", *left]
+    fields = {item["language"]: app_language_fields(shipped, item["language"]) for item in plan["items"]}
+    missing = [language for language, field in fields.items() if field["app_language"] == "not_listed"]
+    variants = {language: field["same_language"] for language, field in fields.items() if field["app_language"] == "other_variant"}
+    notes = []
+    if not shipped["locales"]:
+        notes.append("このアプリの資源には言語の指定のない既定の資源しかなく（一覧: なし）、"
+                     f"{'、'.join(f'「{language}」' for language in missing)} も既定の資源で表示されます。撮るのは止めていません。"
+                     "撮った画像で確かめてください。")
+    elif missing:
+        notes.append(f"{'、'.join(f'「{language}」' for language in missing)} は、アプリが持つ言語の一覧（APKの資源にある言語）にありません。"
+                     "端末は何も言わず、アプリの既定の資源（言語の指定のない資源）で表示します。既定の資源が何語かは一覧から分からないため"
+                     "（たとえばAndroidの設定アプリは、既定の資源が英語で、一覧に en がありません）、撮るのは止めていません。撮った画像で確かめてください。"
+                     f"一覧: {shown_list(shipped['locales'])}")
+    if variants:
+        notes.append("、".join(f"「{language}」（一覧にあるのは {shown_list(same)}）" for language, same in variants.items())
+                     + " は、アプリが持つ言語の一覧に、同じ言語の別の地域や字体の分だけがあります。エミュレータでは、地域だけが違うときはそれが使われ"
+                     "（es と es-MX に es-419、zh-HK に zh-TW）、字体が違うとき（zh-CN に zh-TW はなし）や米国の英語（en-US）では既定の資源で表示されました。"
+                     "撮った画像で確かめてください。")
+    if not missing and not variants:
+        notes.append("指定した言語は、どれもアプリが持つ言語の一覧（APKの資源にある言語）にありました。")
+    notes.append("この一覧は、アプリのAPKの資源にある言語です。ライブラリの資源も入るため、アプリ自身の文字が翻訳されている証明ではありません。")
+    if len(shipped["apk_files"]) > 1:
+        notes.append(f"このアプリは、{len(shipped['apk_files'])}個のAPK（ベースと分割APK）で入っているため、すべてを読みました。"
+                     "端末に入っていない分割APKの言語は一覧に出ず、アプリがその言語を持っていても既定の言語で表示されます。")
+    if shipped.get("unread_entries"):
+        notes.append(f"aapt2の一覧に、言語の形として読めない項目が{shipped['unread_entries']}個あり、数えていません。")
+    return notes + left
 
 
 def show_locales(tags):
@@ -689,7 +941,7 @@ def bar_notes(bar):
     return notes
 
 
-def language_notes(plan, original, state, tidy=False):
+def language_notes(plan, original, state, shipped, tidy=False):
     """What the person has to know about a language shot: what was changed on the device, what was put back, what was not checked."""
     languages = [item["language"] for item in plan["items"]]
     names = "、".join(f"「{language}」" for language in languages)
@@ -715,8 +967,7 @@ def language_notes(plan, original, state, tidy=False):
             notes.append("、".join(f"「{language}」" for language in already) + " は、撮る前からその言語に設定されていました。")
     if not state["restored"]:
         notes.append("アプリの言語を元に戻せませんでした。次を実行して戻してください: " + state["restore_command"])
-    notes.append("アプリがその言語を持っているかは確認していません。持っていない言語を指定しても端末は何も言わず、アプリの既定の言語のまま表示されます。"
-                 "撮った画像で確かめてください。")
+    notes.extend(app_language_notes(plan, shipped))
     notes.append("端末全体の言語は変えていません。キーボードや権限のダイアログなど、アプリの外の表示は端末の言語のままです。"
                  + ("" if tidy else "ステータスバー（時刻・電波・電池）や通知も、変えていないので写ったままです。"))
     return notes
@@ -744,6 +995,33 @@ def form_notes(files, sizes):
             found.setdefault(problem, []).append(file.get("language"))
     return [("「" + "」「".join(languages) + "」の画像: " if len(files) > 1 and len(languages) < len(files) else "") + problem
             for problem, languages in found.items()]
+
+
+def no_alpha_notes(files, asked):
+    """What the person has to know about the copies without the alpha channel (--drop-alpha), or how to ask for them when a
+    picture has an alpha channel and they were not asked for."""
+    many = len(files) > 1
+    if not asked:
+        if any(file["alpha"] for file in files):
+            return ["--drop-alpha を付けると、全画素が不透明な画像に限って、Google Playが受け付ける24ビットPNGの別ファイル（01-no-alpha.png の形の名前）を"
+                    "同じフォルダに作ります。元の画像は変えません。"]
+        return []
+    made = [file for file in files if file["no_alpha"]["state"] == "made"]
+    others = [file for file in files if file["no_alpha"]["state"] != "made"]
+    notes = []
+    if made:
+        paths = "、".join((f"「{file['language']}」{file['no_alpha']['path']}" if many else file["no_alpha"]["path"]) for file in made)
+        notes.append(f"アルファチャンネルを外した別ファイルを作りました: {paths}。全画素が不透明だったので、背景の色は足していません。"
+                     "作った後に読み戻して、寸法が同じこと・アルファなしの24ビットPNGであること・全画素の赤・緑・青が元の画像と同じことを確かめました。"
+                     "元の画像は、そのまま残してあります。Google Playには、この別ファイルを使えます。")
+    for file in others:
+        label = f"「{file['language']}」の画像: " if many else ""
+        if file["no_alpha"]["state"] == "not_needed":
+            notes.append(label + file["no_alpha"]["reason"])
+        else:
+            notes.append(f"{label}アルファチャンネルを外した別ファイルは作りませんでした。{file['no_alpha']['reason']}"
+                         "元の画像は、そのまま残してあります。")
+    return notes
 
 
 def content_notes(files, plan):
@@ -778,9 +1056,12 @@ def content_notes(files, plan):
     return notes
 
 
-def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None, clean_status_bar=False):
+def shot(serial, out, app, workspace, root, allow_physical=False, language=None, recreate=False, wait=None, clean_status_bar=False,
+         drop_alpha=False):
     """The whole command for one shot, or for one shot per language. Nothing is changed on the device unless a language or a
-    clean status bar was asked for and every check before it passed, and nothing is written unless the checks pass."""
+    clean status bar was asked for and every check before it passed, and nothing is written unless the checks pass. With
+    `drop_alpha`, a copy without the alpha channel is written beside each picture once the device is done with (its language and
+    its status bar put back): a file of its own, and only when every pixel is opaque."""
     if not valid_serial(serial):
         raise ValueError("--device は、`device-capture list --platform android` に出た端末のシリアルを指定してください。")
     if app is not None and not valid_package(app):
@@ -822,10 +1103,16 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
                              "自分で起動し、撮る画面まで進めてから実行してください。")
     else:
         notes.append("--app がないため、アプリが起動しているかは確認していません。")
+    shipped = read_app_languages(adb_path, serial, app) if plan is not None else None
     original = read_app_locales(adb_path, serial, app) if plan is not None else None
     files, state, bar = take(adb_path, serial, folder, plan, original, clean_status_bar)
     for file in files:
         file["content_check"] = check_content(file["path"])
+        if drop_alpha:
+            file["no_alpha"] = no_alpha.copy_without_alpha(file["path"], file["sha256"])
+            if file["no_alpha"]["state"] == "made":
+                copy = file["no_alpha"]
+                copy["form"] = play_sizes.describe_play_size(copy["width"], copy["height"], copy["color_type"], copy["alpha"], copy["bytes"])["form"]
     sizes = [play_sizes.describe_play_size(file["width"], file["height"], file["color_type"], file["alpha"], file["bytes"]) for file in files]
     size = sizes[0]
     if bar is not None:
@@ -833,12 +1120,13 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     if plan is None and bar is None:
         notes.append("端末の設定や表示は変えていません。ステータスバー（時刻・電波・電池）や通知は、写ったままです。")
     elif plan is not None:
-        notes.extend(language_notes(plan, original, state, tidy=bar is not None))
+        notes.extend(language_notes(plan, original, state, shipped, tidy=bar is not None))
     identical, same_notes = identical_notes(files)
     notes.extend(same_notes)
     if len({(file["width"], file["height"]) for file in files}) > 1:
         notes.append("画像の寸法が言語ごとに違います。撮影の途中で端末の向きや画面を変えていないか確認してください。寸法の判定は、最初の画像のものです。")
     notes.extend(form_notes(files, sizes))
+    notes.extend(no_alpha_notes(files, drop_alpha))
     notes.extend(content_notes(files, plan))
     if device["kind"] == "physical":
         notes.append("実機の画面を撮りました。通知やアカウント名など、個人情報が写っていないか、画像を開いて確かめてください。")
@@ -849,11 +1137,15 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     if bar is not None:
         result["status_bar"] = {**bar, "fixed": dict(DEMO_FIXED, hidden_status_icons=list(DEMO_HIDDEN_ICONS))}
     if plan is not None:
-        summary = {"original": original, "wait_seconds": plan["wait"], "restored": state["restored"]}
+        summary = {"original": original, "wait_seconds": plan["wait"], "restored": state["restored"],
+                   "app_languages": shipped["locales"] if shipped["state"] == "read" else None,
+                   "app_languages_check": {key: value for key, value in shipped.items() if key != "locales"}}
         if single:
-            result["language"] = {"requested": languages[0], "applied": state["applied"][languages[0]], **summary}
+            result["language"] = {"requested": languages[0], "applied": state["applied"][languages[0]],
+                                  **app_language_fields(shipped, languages[0]), **summary}
         else:
-            result["languages"] = {"items": [{"requested": language, "applied": state["applied"][language]} for language in languages], **summary}
+            result["languages"] = {"items": [{"requested": language, "applied": state["applied"][language],
+                                              **app_language_fields(shipped, language)} for language in languages], **summary}
             if identical:
                 result["languages"]["identical"] = identical
             blank = [file["language"] for file in files if file["content_check"]["state"] == "nearly_one_color"]
