@@ -71,6 +71,101 @@ class SourceDigestTests(FolderTestCase):
         self.assertEqual(len({first, second, builds.tree_digest(self.folder)}), 3)
 
 
+PBXPROJ = """// !$*UTF8*$!
+{
+	objects = {
+		A1 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2 /* App.swift */; };
+		A2 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		A3 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		A4 = {
+			isa = PBXGroup;
+			children = (
+				A2 /* App.swift */,
+				A3 /* App.entitlements */,
+			);
+		};
+		A5 /* Release */ = {
+			buildSettings = {
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan receipts";
+			};
+		};
+	};
+}
+"""
+
+
+class DeclarationSourceTests(FolderTestCase):
+    """Only the files a store declaration can depend on bind what a person declared."""
+    git = SourceDigestTests.git
+
+    def test_declaration_files_are_the_ones_that_can_change_a_declaration(self):
+        for name in ("ios/Runner/Info.plist", "ios/Runner/Runner.entitlements", "ios/Runner/PrivacyInfo.xcprivacy",
+                     "ios/Runner/ja.lproj/InfoPlist.strings", "App/InfoPlist.xcstrings", "ios/Podfile.lock",
+                     "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+                     "App.xcodeproj/project.pbxproj", "Config/Release.xcconfig",
+                     "android/app/src/main/AndroidManifest.xml", "android/app/build.gradle.kts", "android/build.gradle",
+                     "gradle/libs.versions.toml", "android/app/google-services.json",
+                     "android/app/src/main/res/xml/network_security_config.xml", "pubspec.yaml", "pubspec.lock",
+                     "package.json", "yarn.lock", "app.json", "capacitor.config.ts", "config.xml",
+                     "Vendor/FooSDK.xcframework/ios-arm64/FooSDK.framework/PrivacyInfo.xcprivacy"):
+            with self.subTest(name=name):
+                self.assertTrue(builds.declaration_file(name))
+        for name in ("README.md", "docs/notes.txt", "lib/main.dart", "Sources/App.swift",
+                     "android/app/src/main/res/values/strings.xml", "ios/Pods/Foo/Info.plist",
+                     "build/ios/Runner.app/Info.plist", "node_modules/foo/package.json", ".dart_tool/package_config.json"):
+            with self.subTest(name=name):
+                self.assertFalse(builds.declaration_file(name))
+
+    def test_readme_code_and_notes_leave_the_digest_but_declarations_move_it(self):
+        self.git("init", "-q")
+        (self.folder / "README.md").write_text("one")
+        (self.folder / "App.swift").write_text("struct App {}")
+        (self.folder / "Info.plist").write_text("<plist/>")
+        project = self.folder / "App.xcodeproj/project.pbxproj"
+        project.parent.mkdir()
+        project.write_text(PBXPROJ)
+        self.git("add", ".")
+        self.git("commit", "-qm", "first")
+        first, whole = builds.declaration_source(self.folder), builds.git_source(self.folder)
+        # README、コード、未追跡のメモ、Xcodeへのコードファイルの追加は申告に関係しない。
+        (self.folder / "README.md").write_text("two")
+        (self.folder / "App.swift").write_text("struct App { let x = 1 }")
+        (self.folder / "notes.txt").write_text("todo")
+        project.write_text(PBXPROJ.replace(
+            "\t\tA3 /* App.entitlements */ = {",
+            "\t\tB1 /* View.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2 /* View.swift */; };\n"
+            "\t\tB2 /* View.swift */ = {isa = PBXFileReference; path = View.swift; sourceTree = \"<group>\"; };\n"
+            "\t\tA3 /* App.entitlements */ = {").replace(
+            "\t\t\t\tA2 /* App.swift */,\n", "\t\t\t\tA2 /* App.swift */,\n\t\t\t\tB2 /* View.swift */,\n"))
+        self.assertEqual(builds.declaration_source(self.folder), first)
+        self.assertNotEqual(builds.git_source(self.folder), whole)
+        seen = [first]
+        for change in (lambda: project.write_text(PBXPROJ.replace("Scan receipts", "Scan receipts and IDs")),
+                       lambda: (self.folder / "Info.plist").write_text("<plist><dict/></plist>"),
+                       lambda: (self.folder / "PrivacyInfo.xcprivacy").write_text("<plist/>"),
+                       lambda: (self.folder / "Podfile.lock").write_text("PODS:\n  - Analytics (1.0)\n"),
+                       (self.folder / "Info.plist").unlink):
+            change()
+            seen.append(builds.declaration_source(self.folder))
+        self.assertEqual(len(set(seen)), len(seen))
+
+    def test_ignored_files_are_left_out_as_in_the_source_digest(self):
+        self.git("init", "-q")
+        (self.folder / ".gitignore").write_text("build/\nlocal.plist\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "first")
+        first = builds.declaration_source(self.folder)
+        (self.folder / "build").mkdir()
+        (self.folder / "build/Info.plist").write_text("<plist/>")
+        (self.folder / "local.plist").write_text("<plist/>")
+        self.assertEqual(builds.declaration_source(self.folder), first)
+
+    def test_folder_outside_git_is_refused(self):
+        with patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.folder.parent)}):
+            with self.assertRaisesRegex(ValueError, "Git管理下"):
+                builds.declaration_source(self.folder)
+
+
 class BuildHostTests(FolderTestCase):
     def host(self, processes=b"", pressure=b"1\n", ps_code=0):
         def run(argv, *args, **kwargs):

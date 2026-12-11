@@ -90,6 +90,66 @@ def git_source(repo):
     return result.hexdigest()
 
 
+# 申告（App Privacy、Data safety、年齢、輸出コンプライアンスなど）が変わりうるファイル：権限、用途説明、
+# エンタイトルメント、Privacy Manifest、依存ライブラリの宣言とロックファイル、SDKの設定。人が確定した申告は、
+# これらが変わったときだけ失効させる。README、コード、未追跡のメモが変わっても失効させない。
+DECLARATION_NAMES = frozenset({
+    "project.pbxproj", "Package.swift", "Package.resolved", "Podfile", "Podfile.lock", "Cartfile", "Cartfile.resolved",
+    "InfoPlist.strings", "InfoPlist.xcstrings", "AndroidManifest.xml", "libs.versions.toml", "google-services.json",
+    "pubspec.yaml", "pubspec.lock",
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+    "app.json", "app.config.js", "app.config.ts", "config.xml",
+})
+DECLARATION_SUFFIXES = (".plist", ".entitlements", ".xcprivacy", ".xcconfig", ".gradle", ".gradle.kts", ".lockfile")
+# ビルドで作られるフォルダと、依存の中身。依存の版はロックファイルで見る。
+DECLARATION_SKIPPED = frozenset({"Pods", "build", ".build", "node_modules", ".dart_tool", ".symlinks", "DerivedData",
+                                 "Carthage", ".gradle", "ephemeral"})
+# project.pbxproj のうち、コードや画像のファイルを足し引きしただけの行。ビルド設定（INFOPLIST_KEY_*）、
+# エンタイトルメント、パッケージ、フレームワーク、Privacy Manifestの行は残す。
+PBXPROJ_FILE_LINE = re.compile(
+    r"\s*\w+ /\* [^/*\n]+\.(?:swift|m|mm|h|hpp|c|cc|cpp|metal|storyboard|xib|xcassets|strings|stringsdict|xcstrings"
+    r"|png|jpg|jpeg|heic|gif|svg|pdf|ttf|otf|mp3|m4a|wav|caf|mp4|mov|md|txt)(?: in \w+)? \*/"
+    r"(?:,| = \{isa = PBX(?:BuildFile|FileReference); [^\n]*\};)\s*")
+
+
+def declaration_file(name):
+    parts = Path(name).parts
+    if not parts or DECLARATION_SKIPPED & set(parts[:-1]):
+        return False
+    base = parts[-1]
+    return (base in DECLARATION_NAMES or base.endswith(DECLARATION_SUFFIXES) or base.startswith("capacitor.config.")
+            # Androidの res/xml（network_security_config など）。
+            or len(parts) >= 3 and parts[-3] == "res" and re.fullmatch(r"xml(?:-[\w-]+)?", parts[-2]) is not None
+            and base.endswith(".xml"))
+
+
+def declaration_source(repo):
+    """A digest of the files a store declaration can depend on (declaration_file), committed or not, untracked included.
+    Ignored files are left out, as git_source leaves them out."""
+    listed = run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo)
+    if listed.returncode:
+        raise ValueError("Git管理下のソースを確認してください。")
+    result = hashlib.sha256()
+    for name in sorted({os.fsdecode(entry) for entry in listed.stdout.split(b"\0") if entry}):
+        if not declaration_file(name):
+            continue
+        path = Path(repo) / name
+        if path.is_symlink():
+            value = os.readlink(path)
+        elif path.is_file() and path.name == "project.pbxproj":
+            text = path.read_text(encoding="utf-8", errors="replace")
+            kept = "\n".join(line for line in text.splitlines() if not PBXPROJ_FILE_LINE.fullmatch(line))
+            value = hashlib.sha256(kept.encode()).hexdigest()
+        elif path.is_file():
+            value = digest(path)
+        elif path.exists():
+            continue
+        else:
+            value = "missing"
+        result.update(repr((name, value)).encode())
+    return result.hexdigest()
+
+
 @contextmanager
 def lock(path):
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)

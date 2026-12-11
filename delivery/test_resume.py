@@ -1,14 +1,16 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from builds import declaration_source, git_source
 from readback import android_app, device_readback
-from storegate import (ROOT, audit_metadata, database, execute, record, save_config, save_operation, snapshot,
-                       submit_with_saved_approval)
+from storegate import (GUARD_RULES, ROOT, audit_metadata, context_keys, database, execute, observe, record, rule_digests,
+                       save_config, save_operation, snapshot, submit_with_saved_approval)
 from stores import Apple
 
 
@@ -512,3 +514,198 @@ class ResumeTests(unittest.TestCase):
         apple.client.elements.return_value = [territory("JPN", True), territory("JPN", False)]
         with self.assertRaises(ValueError):
             apple.configured_territories()
+
+
+PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleName</key><string>Fixture</string></dict></plist>
+"""
+CAMERA = PLIST.replace("</dict>", "<key>NSCameraUsageDescription</key><string>Scan receipts</string></dict>")
+
+
+def git(folder, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                    "-c", "core.hooksPath=/dev/null", *args], cwd=folder, check=True, capture_output=True)
+
+
+class EvidenceScopeTests(unittest.TestCase):
+    """What a person confirmed follows what the confirmation is about. A README edit, an untracked note or an update of
+    StoreGate's own rules does not take it back; a change a declaration can depend on still does."""
+
+    PERSON = ("declarations", "checklist", "declaration_plan", "device", "storefront")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name).resolve()
+        self.app = self.folder / "app"
+        (self.app / "Runner").mkdir(parents=True)
+        (self.app / "README.md").write_text("Fixture\n")
+        (self.app / "Runner/App.swift").write_text("struct App {}\n")
+        (self.app / "Runner/Info.plist").write_text(PLIST)
+        git(self.app, "init", "-q")
+        git(self.app, "add", ".")
+        git(self.app, "commit", "-qm", "first")
+        context = database(self.folder)
+        self.db = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        self.profile = {"id": "fixture", "name": "Fixture", "repo": str(self.app), "targets": {"ios": {
+            "platform": "ios", "bundle": "org.example.fixture", "locales": ["ja"], "build_method": "ci", "store_id": "42"}}}
+        save_config(self.db, "profiles", self.profile)
+        self.release = {"id": "fixture/ios/1.0.12/108/production", "app": "fixture", "platform": "ios",
+                        "version": "1.0.12", "build": "108", "track": "production", "regions": ["JP"]}
+        save_config(self.db, "releases", self.release)
+        self.artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
+        artifact = patch("storegate.artifact_status", side_effect=lambda target, release: dict(self.artifact))
+        artifact.start()
+        self.addCleanup(artifact.stop)
+
+    def call(self, command, **kwargs):
+        return execute(self.folder, self.db, argparse.Namespace(command=command, id=self.release["id"], **kwargs))
+
+    def confirm(self, *checks):
+        for check in checks or self.PERSON:
+            self.call("attest", check=check, outcome="pass", note="Confirmed in the store console.", region=None)
+
+    def audited(self):
+        """Record a passing source audit for the current tree, as `resume --prepare` would."""
+        _, keys = snapshot(self.db, self.profile, self.release)
+        record(self.db, self.release, "source", keys["source"], "pass", {"message": "fixture audit"})
+
+    def states(self):
+        state, keys = snapshot(self.db, self.profile, self.release)
+        checks = {item["name"]: item for item in state["checks"]}
+        checks["declaration_plan"] = observe(self.db, self.release, "declaration_plan", keys["declaration_plan"], "")
+        return {name: checks[name]["state"] for name in ("source", *self.PERSON)}, checks, state
+
+    def test_readme_edit_and_untracked_note_keep_what_the_person_confirmed(self):
+        self.confirm()
+        self.audited()
+        self.assertEqual(set(self.states()[0].values()), {"pass"})
+        (self.app / "README.md").write_text("Fixture, now with a longer description.\n")
+        (self.app / "notes.txt").write_text("call the reviewer back\n")
+        (self.app / "Runner/App.swift").write_text("struct App { let title = \"Fixture\" }\n")
+        states, _, state = self.states()
+        # ソース監査は自動でやり直す対象なので古い扱いになる。人の確認はそのまま。
+        self.assertEqual(states.pop("source"), "stale")
+        self.assertEqual(set(states.values()), {"pass"})
+        self.assertIn("source", state["workflow"]["automatic_audits"])
+        git(self.app, "add", ".")
+        git(self.app, "commit", "-qm", "docs and code")
+        self.assertEqual(set(self.states()[0].values()) - {"stale"}, {"pass"})
+
+    def test_rules_update_reruns_the_audit_and_only_recommends_looking_at_the_checklist_again(self):
+        self.confirm()
+        self.audited()
+        updated = {**rule_digests(), "data/regulatory-deadlines.json": "0" * 64}
+        with patch("storegate.rule_digests", return_value=updated):
+            states, checks, state = self.states()
+            self.assertEqual(states.pop("source"), "stale")
+            self.assertEqual(set(states.values()), {"pass"})
+            advice = checks["checklist"]["rules_updated"]
+            self.assertEqual(advice["rules"], ["規制の期限データ"])
+            self.assertIn("記録は有効なまま", advice["message"])
+            self.assertNotIn("rules", checks["checklist"])
+            steps = state["workflow"]["phases"]["production"]
+            followup = next(item for item in steps if item["code"] == "checklist_rules")
+            self.assertEqual((followup["check_category"], followup["state"]), ("decision", "waiting"))
+            self.assertNotEqual(steps[0]["code"], "checklist_rules")
+            # 確認し直せば、おすすめは消える。
+            self.confirm("checklist")
+            self.assertNotIn("rules_updated", self.states()[1]["checklist"])
+        self.assertIn("rules_updated", self.states()[1]["checklist"])
+
+    def test_every_script_the_guard_calls_is_followed_by_the_audit(self):
+        guard = (ROOT / "agent-os/hooks/storegate-guard.sh").read_text()
+        helpers = set(re.findall(r"resolve_helper ([\w-]+\.py)", guard))
+        self.assertIn("guard-context.py", helpers)
+        self.assertLessEqual({f"scripts/{name}" for name in helpers}, set(GUARD_RULES))
+
+    def test_changes_a_declaration_can_depend_on_still_take_it_back(self):
+        changes = {
+            "purpose string": lambda: (self.app / "Runner/Info.plist").write_text(CAMERA),
+            "untracked privacy manifest": lambda: (self.app / "Runner/PrivacyInfo.xcprivacy").write_text(PLIST),
+            "dependency": lambda: (self.app / "Podfile.lock").write_text("PODS:\n  - Analytics (1.0)\n"),
+            "entitlement": lambda: (self.app / "Runner/Runner.entitlements").write_text(PLIST),
+        }
+        for label, change in changes.items():
+            with self.subTest(change=label):
+                self.confirm()
+                change()
+                states, _, _ = self.states()
+                self.assertEqual({name: states[name] for name in ("declarations", "checklist", "declaration_plan")},
+                                 dict.fromkeys(("declarations", "checklist", "declaration_plan"), "stale"))
+                self.assertEqual((states["device"], states["storefront"]), ("pass", "pass"))
+
+    def test_a_new_artifact_takes_back_what_was_checked_on_the_old_one(self):
+        self.confirm()
+        self.artifact["sha256"] = "b" * 64
+        states = self.states()[0]
+        self.assertEqual({name: states[name] for name in ("checklist", "device", "storefront")},
+                         dict.fromkeys(("checklist", "device", "storefront"), "stale"))
+        # 申告は同梱のPrivacy Manifestが変わったときに失効する。ビルドし直しただけでは失効しない。
+        self.assertEqual(states["declarations"], "pass")
+        self.artifact["privacy_manifests"] = {"Frameworks/Analytics.framework/PrivacyInfo.xcprivacy": "c" * 64}
+        self.assertEqual(self.states()[0]["declarations"], "stale")
+
+    def test_confirmations_under_the_inputs_used_before_are_carried_while_still_true(self):
+        target = self.profile["targets"]["ios"]
+
+        def legacy_keys():
+            state, _ = snapshot(self.db, self.profile, self.release)
+            return context_keys(self.profile, target, self.release, git_source(self.app), state["images"],
+                                dict(self.artifact), declared=declaration_source(self.app))[1]
+
+        legacy = legacy_keys()
+        for name in ("declaration_plan", "declarations", "checklist"):
+            record(self.db, self.release, name, legacy[name], "pass", {"message": "Recorded before the change."})
+        with patch("preflight.Apple"):
+            plan = next(row for row in self.call("preflight", store=False)["preflight"]["checks"]
+                        if row["name"] == "declaration_plan")
+        self.assertEqual(plan["state"], "pass")
+        states, checks, _ = self.states()
+        self.assertEqual((states["declarations"], states["checklist"]), ("pass", "pass"))
+        self.assertEqual(checks["checklist"]["message"], "Recorded before the change.")
+        self.assertNotIn("rules_updated", checks["checklist"])
+        # 引き継いだ記録は、その後の関係ない変更でも残る。
+        (self.app / "README.md").write_text("Edited after the upgrade.\n")
+        states = self.states()[0]
+        self.assertEqual({name: states[name] for name in ("declarations", "checklist", "declaration_plan")},
+                         dict.fromkeys(("declarations", "checklist", "declaration_plan"), "pass"))
+
+    def test_a_confirmation_already_stale_before_the_upgrade_is_not_carried(self):
+        state, _ = snapshot(self.db, self.profile, self.release)
+        legacy = context_keys(self.profile, self.profile["targets"]["ios"], self.release, git_source(self.app),
+                              state["images"], dict(self.artifact), declared=declaration_source(self.app))[1]
+        record(self.db, self.release, "declarations", legacy["declarations"], "pass", {"message": "Before the edit."})
+        # 何が変わったか分からないので、引き継がない。
+        (self.app / "README.md").write_text("Edited before the upgrade.\n")
+        self.assertEqual(self.states()[0]["declarations"], "stale")
+
+    def test_a_reviewed_finding_survives_an_unrelated_edit_and_a_rules_update(self):
+        finding = {"id": "FIXTURE-AUDIT", "severity": "high", "title": "Dormant capability", "file": "Runner/App.swift",
+                   "fix": "Verify"}
+        report = {"message": "fixture", "findings": [finding], "audit_complete": True}
+        _, keys = snapshot(self.db, self.profile, self.release)
+        record(self.db, self.release, "source", keys["source"], "blocked", report)
+        source = next(item for item in self.call("status")["checks"] if item["name"] == "source")
+        result = self.call("review-finding", finding=source["findings"][0]["finding_key"], outcome="not_applicable",
+                           note="The capability is never reached.", evidence="Signed IPA inspection")
+        self.assertEqual(next(item for item in result["checks"] if item["name"] == "source")["state"], "pass")
+        (self.app / "README.md").write_text("Edited.\n")
+        updated = {**rule_digests(), "agent-os/hooks/storegate-guard.sh": "0" * 64}
+        with patch("storegate.rule_digests", return_value=updated):
+            # 監査をやり直して同じ指摘が出れば、判定はそのまま使える。
+            _, keys = snapshot(self.db, self.profile, self.release)
+            record(self.db, self.release, "source", keys["source"], "blocked", report)
+            source = self.states()[1]["source"]
+        self.assertEqual(source["state"], "pass")
+        self.assertIn("resolution", source["findings"][0])
+        self.assertNotIn("review_stale", source["findings"][0])
+        # 成果物が変われば判定し直す。
+        self.artifact["sha256"] = "b" * 64
+        _, keys = snapshot(self.db, self.profile, self.release)
+        record(self.db, self.release, "source", keys["source"], "blocked", report)
+        source = self.states()[1]["source"]
+        self.assertEqual(source["state"], "blocked")
+        self.assertTrue(source["findings"][0]["review_stale"])
+

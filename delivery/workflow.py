@@ -297,6 +297,13 @@ def production_steps(release, state, receipt):
         review_wait = False
     for check in state["checks"]:
         name = check["name"]
+        if check["state"] == "pass" and check.get("rules_updated"):
+            # 記録は有効なまま。進行は止めず、見直しのおすすめとして後ろに並べる。
+            advice = step(name + "_rules", f"{CHECK_LABELS.get(name, name)}の見直し（ルール更新）", "operator", "waiting",
+                          check["rules_updated"]["message"],
+                          "更新されたルールがこの版に関係するか確かめ、必要なら記録し直す。")
+            advice.update(check_category="decision", impact="記録は有効なままです。提出までの進行は止めません。")
+            followups.append(advice)
         if check["state"] == "pass" or name == "publication":
             continue
         args = None

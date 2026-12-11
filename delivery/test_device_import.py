@@ -959,7 +959,7 @@ class CommandTests(unittest.TestCase):
             release = fetch(db, "releases", self.release)
             profile = fetch(db, "profiles", release["app"])
             from unittest.mock import patch as inner
-            with inner("storegate.git_source", return_value="src"):
+            with inner("storegate.git_source", return_value="src"), inner("storegate.declaration_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
         self.assertNotIn("shot-01.png", check["message"])
         self.assertEqual(1, len(check["size_classes"]))
@@ -1303,7 +1303,7 @@ class AndroidCommandTests(unittest.TestCase):
         with database(self.folder) as db:
             release = fetch(db, "releases", self.release)
             profile = fetch(db, "profiles", release["app"])
-            with patch("storegate.git_source", return_value="src"):
+            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
         self.assertIn("phone の掲載順または枚数", check["message"])
         self.assertNotIn("shot-01.png", check["message"])
