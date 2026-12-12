@@ -2493,33 +2493,39 @@ class CommandTests(Folders):
                 execute(self.workspace, db, argparse.Namespace(**options))
 
 
+# The `--out` of a command-line case: a folder that does not exist yet, in that run's own temporary folder. A shared path
+# such as /tmp/x can be a file on a developer's machine, and the command would then stop at the output check, not at adb.
+OUT = "<out>"
+
+
 class CliTests(unittest.TestCase):
     """The real command line, with adb left alone: every case here stops before adb is called."""
     def run_cli(self, *args):
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(Path(directory) / "ws"), "ANDROID_HOME": str(Path(directory) / "none"),
                    "ANDROID_SDK_ROOT": "", "HOME": directory}
+            args = [str(Path(directory) / "out") if arg == OUT else arg for arg in args]
             done = subprocess.run([sys.executable, str(Path(android_capture.__file__).with_name("storegate.py")), "device-capture", *args],
                                   capture_output=True, encoding="utf-8", env=env, timeout=60, stdin=subprocess.DEVNULL)
         return done.returncode, done.stdout + done.stderr
 
     def test_the_platform_and_the_physical_flag_exist_and_a_wrong_platform_is_refused_by_the_parser(self):
-        code, text = self.run_cli("shot", "--platform", "windows", "--device", EMULATOR, "--out", "/tmp/x")
+        code, text = self.run_cli("shot", "--platform", "windows", "--device", EMULATOR, "--out", OUT)
         self.assertEqual(2, code)
         self.assertIn("--platform", text)
-        code, text = self.run_cli("shot", "--platform", "android", "--allow-physical", "--device", "a b", "--out", "/tmp/x")
+        code, text = self.run_cli("shot", "--platform", "android", "--allow-physical", "--device", "a b", "--out", OUT)
         self.assertNotEqual(2, code)
         self.assertNotIn("unrecognized", text)
         self.assertIn("--device", text)
 
     def test_the_simulator_options_are_refused_for_android_by_the_real_command(self):
-        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x", "--language", "ja", "--relaunch")
+        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", OUT, "--language", "ja", "--relaunch")
         self.assertNotEqual(0, code)
         self.assertIn("Androidでは使えません", text)
         self.assertIn("--recreate を使います", text)
 
     def test_the_language_options_are_checked_by_the_real_command_before_adb(self):
-        base = ("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x")
+        base = ("shot", "--platform", "android", "--device", EMULATOR, "--out", OUT)
         for extra, word in ((("--language", "ja"), "--app"), (("--language", "ja", "--app", APP), "--recreate"), (("--recreate",), "--language と一緒"),
                             (("--language", "ja", "--language", "JA", "--app", APP, "--recreate"), "重複"),
                             (("--language", "ja", "--language", "en=en_GB", "--app", APP, "--recreate"), "言語=地域"),
@@ -2533,7 +2539,7 @@ class CliTests(unittest.TestCase):
                 self.assertNotIn("adbが見つかりません", text)
 
     def test_recreate_is_a_flag_of_the_command_and_is_refused_for_ios(self):
-        code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", "/tmp/x", "--recreate")
+        code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", OUT, "--recreate")
         self.assertNotEqual(0, code)
         self.assertIn("--platform android", text)
         self.assertNotIn("unrecognized", text)
@@ -2541,19 +2547,19 @@ class CliTests(unittest.TestCase):
     def test_the_link_options_are_refused_for_android_by_the_real_command(self):
         for extra in (("--open-url", "myapp://screen"), ("--open-wait", "0")):
             with self.subTest(extra):
-                code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x", *extra)
+                code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", OUT, *extra)
                 self.assertNotEqual(0, code)
                 self.assertIn("Androidでは使えません", text)
                 self.assertIn(extra[0], text)
 
     def test_the_clean_status_bar_is_taken_for_android_by_the_real_command(self):
-        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x", "--clean-status-bar")
+        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", OUT, "--clean-status-bar")
         self.assertNotEqual(0, code)
         self.assertNotIn("Androidでは使えません", text)
         self.assertIn("adbが見つかりません", text)
 
     def test_allow_physical_is_refused_for_ios_by_the_real_command(self):
-        code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", "/tmp/x", "--allow-physical")
+        code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", OUT, "--allow-physical")
         self.assertNotEqual(0, code)
         self.assertIn("--platform android", text)
 
