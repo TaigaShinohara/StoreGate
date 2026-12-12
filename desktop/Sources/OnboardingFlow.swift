@@ -24,9 +24,9 @@ enum OnboardingPage: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .welcome: "配信までの準備を、次にやることから"
-        case .stores: "3つのストアに対応します"
-        case .start: "あなたのアプリを追加しましょう"
+        case .welcome: "ようこそ、管制室へ"
+        case .stores: "3つの発射場に対応します"
+        case .start: "最初のロケットを、発射台へ"
         case .practice: "次の作業を、開いてみる"
         case .practiceResult: "最初の作業が見つかりました"
         }
@@ -34,11 +34,11 @@ enum OnboardingPage: String, Codable, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .welcome: "アプリを登録し、確認した結果をこのMacに残せます。"
-        case .stores: "どのストアに出すかは、アプリを追加するときに選びます。"
+        case .welcome: "乗組員は、あなたのアプリ。打ち上げまでの点検を、ここで次にやることから進めます。"
+        case .stores: "どのストアから打ち上げるかは、アプリを追加するときに選びます。"
         case .start: "質問に少しずつ答えます。「未定」でも進めます。"
         case .practice: ""
-        case .practiceResult: "この画面から、配信する版を設定していきます。"
+        case .practiceResult: "この画面から、配信するバージョンを設定していきます。"
         }
     }
 }

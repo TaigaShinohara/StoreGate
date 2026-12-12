@@ -24,7 +24,7 @@ struct DeliveryConsole: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text(project.name + "  ·  " + (project.scopeConfirmed ? "Mac App Store  /  " + project.scope.version : "配信案件"))
+                    Text(project.name + "  ·  " + (project.scopeConfirmed ? "Mac App Store  /  " + project.scope.version : "バージョン未設定"))
                         .font(.subheadline).foregroundStyle(Color.subtle)
                     Text(step.title)
                         .font(.largeTitle.weight(.semibold))
@@ -254,7 +254,7 @@ struct CheckCard: View {
     var body: some View {
         WorkCard(title: key.title) {
             if let saved = project.checks[key], key != .source || !project.phase.editable || project.sourceReady {
-                Label(saved.notApplicable ? "対象外として記録済み" : "本人が確認済み", systemImage: "checkmark.circle")
+                Label(saved.notApplicable ? "対象外として記録済み" : "あなたが確認済み", systemImage: "checkmark.circle")
                 WorkDetails(title: "確認記録") {
                     Text(saved.note).textSelection(.enabled)
                     Text(saved.date.formatted(date: .abbreviated, time: .shortened))
@@ -272,10 +272,10 @@ struct CheckCard: View {
                     Link(label, destination: url)
                 }
                 if canSkip {
-                    Toggle("この案件には当てはまらない", isOn: form.notApplicable)
+                    Toggle("このアプリには当てはまらない", isOn: form.notApplicable)
                 }
                 if key == .source && !project.sourceReady {
-                    Text("「ソース監査」で検査を実行し、指摘を解消してください。").foregroundStyle(Color.subtle)
+                    Text("「ソース点検」で点検を実行し、指摘を解消してください。").foregroundStyle(Color.subtle)
                 } else if needsArchive && !project.hasMatchingArchive && !form.wrappedValue.notApplicable {
                     Text("先に配布用ビルドの照合を済ませてください。").foregroundStyle(Color.subtle)
                 } else if project.phase.editable {

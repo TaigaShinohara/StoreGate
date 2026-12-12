@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="assets/apple.png" alt="Apple" height="64" />&nbsp;&nbsp;&nbsp;<img src="assets/android.png" alt="Android" height="64" />
-
 # Launch Tower
 
 Get your release ready like a rocket on the pad. The Mac app was formerly called StoreGate; the CLI, hooks, data folder and repository keep the `storegate` name.
@@ -12,8 +10,8 @@ Stop getting your iOS and Android apps rejected. The enterprise reference and au
 
 Read it as a website at [taigashinohara.github.io/StoreGate](https://taigashinohara.github.io/StoreGate/).
 
-[![Apple App Store](https://img.shields.io/badge/Apple_App_Store-000000?logo=apple&logoColor=white)](https://developer.apple.com/app-store/review/guidelines/)
-[![Google Play](https://img.shields.io/badge/Google_Play-414141?logo=googleplay&logoColor=white)](https://play.google/developer-content-policy/)
+[![Apple App Store](https://img.shields.io/badge/Apple_App_Store-000000)](https://developer.apple.com/app-store/review/guidelines/)
+[![Google Play](https://img.shields.io/badge/Google_Play-414141)](https://play.google/developer-content-policy/)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-ready-000000?logo=anthropic&logoColor=white)](#how-you-actually-use-this)
 [![OpenRoots ORA 2.3](https://openroots.org/badge/ora.svg)](https://openroots.org/licenses/ora/2.3)
 [![CI](https://img.shields.io/github/actions/workflow/status/TaigaShinohara/StoreGate/ci.yml?branch=main&label=CI)](https://github.com/TaigaShinohara/StoreGate/actions)
@@ -454,9 +452,9 @@ Treat the store reviewer as an adversarial integration test that runs once, on a
 
 Contributions are welcome and wanted. App store rules change constantly, and this playbook stays accurate only when many practitioners keep it current. Open an issue or a pull request, and look for issues labelled good first issue. See [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The roadmap, every open deadline milestone, and what is in progress live on the [project board](https://github.com/users/mjmirza/projects/3). The one standard. every factual claim traces to a live Apple or Google source, and no guideline number or statistic is ever invented.
 
-## Logo attribution
+## Trademarks
 
-Apple and Android logos in this README are by [Flaticon](https://www.flaticon.com/) under the Flaticon free license. The Apple logo and the Android robot are trademarks of their respective owners and are used here only to indicate the platforms this playbook covers.
+App Store is a service mark of Apple Inc. Google Play is a trademark of Google LLC. Store names are used in text only, to say which platforms this playbook covers. No official logos, badges or icons are used. This project is independent and is not affiliated with, sponsored by, or approved by Apple Inc. or Google LLC.
 
 ## Credits
 

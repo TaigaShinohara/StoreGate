@@ -24,7 +24,7 @@ struct HandoffStep: Decodable, Identifiable, Sendable {
     let command: [String]?
 
     var ownerLabel: String {
-        ["ai": "AI", "operator": "配信担当", "tester": "テスター", "owner": "本人", "store": "ストア"][owner] ?? ""
+        ["ai": "AI", "operator": "配信担当", "tester": "テスター", "owner": "あなた", "store": "ストア"][owner] ?? ""
     }
 
     var stateLabel: String {
