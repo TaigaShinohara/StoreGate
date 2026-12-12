@@ -1,0 +1,273 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-12",
+  "description": "Which dependency (Gradle, version catalog, pubspec, package.json, manifest permission) changes which store declaration. Each rule names the pattern StoreGate looks for, the declaration answers it points to, and the operator pages it was read from with the day. Only what a page states is written as a fact. The Play data category for a collected item is StoreGate's reading of Google's own list, because the SDK pages tell the developer to map items to categories with Android's data types guide. A hit is evidence that a declaration may be needed; finding nothing proves nothing.",
+  "rules": [
+    {
+      "id": "MLKIT-GENAI",
+      "label": "ML Kit GenAI (genai-prompt, genai-summarization, genai-rewriting, genai-proofreading, genai-image-description, genai-speech-recognition)",
+      "store": "android",
+      "pattern": "com\\.google\\.mlkit:genai-[a-z-]+|libs\\.(?:mlkit\\.)?genai[\\w.]*|mlkit[-_.]genai",
+      "files": [
+        "build.gradle",
+        "build.gradle.kts",
+        "libs.versions.toml"
+      ],
+      "answers": {
+        "ai": "yes",
+        "data": "transmitted",
+        "data_types": "identifiers,usage,diagnostics"
+      },
+      "data_disclosure": [
+        "ユーザー・端末・その他の識別子（診断と利用状況の分析用）と、インストールごとの識別子",
+        "端末情報（メーカー、機種、OSのバージョン）とアプリ情報（パッケージ名、バージョン）",
+        "性能の指標、入出力のサイズ、機能のバージョン、イベントの種類、エラーコード",
+        "設定した言語（診断と利用状況の分析用）"
+      ],
+      "needs": [
+        "生成AIの申告（ai）を「あり」にする。AIが文章を作る機能は Play の AI生成コンテンツのポリシーの対象",
+        "AIが作った不適切な内容を、アプリを出ずに報告・フラグ付けできる機能（アプリ内で報告する導線）を用意する",
+        "データセーフティで、識別子・診断・利用状況を Google へ送る回答にする（SDKの公式ページは、暗号化は転送時のHTTPS、第三者への転送なしと述べる。共有か収集かの区分は本人が決める）",
+        "生成する文章の内容に応じて、年齢制限の質問（sensitive_content、age）に答える。成人向けにするかは本人が決める"
+      ],
+      "play_screens": [
+        "content_rating",
+        "data_safety"
+      ],
+      "sources": [
+        {
+          "url": "https://developers.google.com/ml-kit/android-data-disclosure",
+          "verified_on": "2026-12-12",
+          "note": "ML Kit Android SDK のデータ開示ページ（最終更新 2026-07-15）。全機能で収集する項目と、GenAI の機能（genai-prompt ほか）で収集する項目を読んだ。ページは各項目の Play のデータ種類への対応を示さず、Android の「データの種類」のガイドで決めるよう述べる。StoreGate の data_types は、その対応を StoreGate が読んだ結果。"
+        },
+        {
+          "url": "https://support.google.com/googleplay/android-developer/answer/13985936",
+          "verified_on": "2026-12-12",
+          "note": "Play Console Help の AI-Generated Content。AIで内容を生成するアプリは、アプリを出ずに不適切な内容を報告・フラグ付けできる機能を含めなければならない、と読んだ。"
+        }
+      ]
+    },
+    {
+      "id": "MLKIT-ANY",
+      "label": "ML Kit (genai 以外の機能)",
+      "store": "android",
+      "pattern": "com\\.google\\.(?:mlkit|android\\.gms):(?!genai-)[a-z0-9-]*(?:mlkit|barcode|text-recognition|face|translate|language-id|smart-reply|entity-extraction|digital-ink|image-labeling|object-detection|pose|segmentation|document-scanner|code-scanner)[a-z0-9-]*",
+      "files": [
+        "build.gradle",
+        "build.gradle.kts",
+        "libs.versions.toml"
+      ],
+      "answers": {
+        "data": "transmitted",
+        "data_types": "identifiers,usage,diagnostics"
+      },
+      "data_disclosure": [
+        "端末情報、アプリ情報、インストールごとの識別子、性能の指標、イベントの種類、エラーコード（診断と利用状況の分析用）"
+      ],
+      "needs": [
+        "データセーフティで、識別子・診断・利用状況を Google へ送る回答にする（機能ごとの追加項目は公式ページで確認）"
+      ],
+      "play_screens": [
+        "data_safety"
+      ],
+      "sources": [
+        {
+          "url": "https://developers.google.com/ml-kit/android-data-disclosure",
+          "verified_on": "2026-12-12",
+          "note": "全機能で収集する項目の表を読んだ。機能ごとの追加項目（言語、モデル名など）は同じページにあり、一部は Firebase の remote config と installations のページを参照する。"
+        }
+      ]
+    },
+    {
+      "id": "ADMOB",
+      "label": "Google Mobile Ads / AdMob",
+      "store": "any",
+      "pattern": "com\\.google\\.android\\.gms:play-services-ads|com\\.google\\.android\\.libraries\\.ads\\.mobile\\.sdk|google_mobile_ads|react-native-google-mobile-ads|Google-Mobile-Ads-SDK|libs\\.(?:play\\.services\\.)?ads\\b",
+      "files": [
+        "build.gradle",
+        "build.gradle.kts",
+        "libs.versions.toml",
+        "pubspec.yaml",
+        "package.json",
+        "Podfile",
+        "Package.swift"
+      ],
+      "answers": {
+        "ads": "yes",
+        "data": "transmitted",
+        "data_types": "identifiers,usage,diagnostics",
+        "tracking": "yes"
+      },
+      "data_disclosure": [
+        "IPアドレス、ユーザーの操作（起動、タップ、動画の視聴）、診断情報（クラッシュログ、起動時間、ハング率、エネルギー使用）",
+        "Android広告ID、アプリセットID、端末のアカウントに関する識別子（広告・分析・不正防止のため自動で収集・共有）"
+      ],
+      "needs": [
+        "広告の申告（ads）を「あり」にする",
+        "広告IDを使うので、Play の広告IDの申告と、マニフェストの com.google.android.gms.permission.AD_ID を確認する（広告IDの収集はマニフェストで止められる）",
+        "トラッキングの申告（tracking）は、集めたデータを他社のデータと結びつけて広告に使うかで本人が決める"
+      ],
+      "play_screens": [
+        "ads",
+        "data_safety"
+      ],
+      "sources": [
+        {
+          "url": "https://developers.google.com/admob/android/privacy/play-data-disclosure",
+          "verified_on": "2026-12-12",
+          "note": "Google Mobile Ads SDK (Legacy) のデータ開示ページ（最終更新 2026-12-11、SDK 25.5.0）。自動で収集・共有する項目と、広告IDの収集はマニフェストで止められるという記述を読んだ。tracking は StoreGate の判断（ページは述べない）なので、判断材料として示すだけ。"
+        }
+      ]
+    },
+    {
+      "id": "FIREBASE-ANALYTICS",
+      "label": "Google Analytics for Firebase",
+      "store": "any",
+      "pattern": "com\\.google\\.firebase:firebase-analytics|firebase_analytics|@react-native-firebase/analytics|FirebaseAnalytics|libs\\.(?:firebase\\.)?analytics\\b",
+      "files": [
+        "build.gradle",
+        "build.gradle.kts",
+        "libs.versions.toml",
+        "pubspec.yaml",
+        "package.json",
+        "Podfile",
+        "Package.swift"
+      ],
+      "answers": {
+        "data": "transmitted",
+        "data_types": "identifiers,usage"
+      },
+      "data_disclosure": [
+        "アプリインスタンスID（利用者の指標の計算用）",
+        "Android広告ID（分析の設定で止められる）",
+        "マスクしたIPアドレスから得る大まかな位置",
+        "アプリ内課金・定期購入のイベント（商品ID、商品名、価格）",
+        "画面の表示とセッション"
+      ],
+      "needs": [
+        "データセーフティで、識別子・利用状況・大まかな位置（IPから）を送る回答にする。購入のイベントを使うなら購入履歴も含める",
+        "広告IDを集める設定のままなら、Play の広告IDの申告を確認する"
+      ],
+      "play_screens": [
+        "data_safety"
+      ],
+      "sources": [
+        {
+          "url": "https://support.google.com/analytics/answer/11582702",
+          "verified_on": "2026-12-12",
+          "note": "Analytics ヘルプ「Prepare for Google Play's data disclosure requirements」。自動で収集する項目（アプリインスタンスID、広告ID、マスクIPからの大まかな位置、購入イベント、画面とセッション）と、利用によって増える項目（User-ID、Google signals 有効時のアカウント識別子）を読んだ。"
+        },
+        {
+          "url": "https://firebase.google.com/docs/android/play-data-disclosure",
+          "verified_on": "2026-12-12",
+          "note": "Firebase の同種のページ（最終更新 2026-12-10）。Analytics の項は上の Analytics ヘルプへの参照のみ。"
+        }
+      ]
+    },
+    {
+      "id": "FIREBASE-CRASHLYTICS",
+      "label": "Firebase Crashlytics",
+      "store": "any",
+      "pattern": "com\\.google\\.firebase:firebase-crashlytics|firebase_crashlytics|@react-native-firebase/crashlytics|FirebaseCrashlytics|libs\\.(?:firebase\\.)?crashlytics\\b",
+      "files": [
+        "build.gradle",
+        "build.gradle.kts",
+        "libs.versions.toml",
+        "pubspec.yaml",
+        "package.json",
+        "Podfile",
+        "Package.swift"
+      ],
+      "answers": {
+        "data": "transmitted",
+        "data_types": "diagnostics,identifiers"
+      },
+      "data_disclosure": [
+        "クラッシュ時のスタックトレース、アプリの状態、端末のメタデータ",
+        "Crashlytics のインストールUUID（クラッシュの影響を受けた利用者数の計算用）",
+        "依存先の Firebase installations と sessions が収集するデータ"
+      ],
+      "needs": [
+        "データセーフティで、診断（クラッシュログ）と識別子を送る回答にする。Firebase installations と sessions の項目も確認する"
+      ],
+      "play_screens": [
+        "data_safety"
+      ],
+      "sources": [
+        {
+          "url": "https://firebase.google.com/docs/android/play-data-disclosure",
+          "verified_on": "2026-12-12",
+          "note": "Firebase のデータ開示ページ（最終更新 2026-12-10）の Crashlytics の項を読んだ。"
+        }
+      ]
+    },
+    {
+      "id": "FOREGROUND-SERVICE",
+      "label": "フォアグラウンドサービス（マニフェストの FOREGROUND_SERVICE_* 権限）",
+      "store": "android",
+      "pattern": "android\\.permission\\.FOREGROUND_SERVICE_[A-Z_]+",
+      "files": [
+        "AndroidManifest.xml"
+      ],
+      "answers": {
+        "regulated": "foreground_service"
+      },
+      "data_disclosure": [],
+      "needs": [
+        "App content のフォアグラウンドサービスの申告が要る（Android 14 以上を対象にするアプリ）。使う種類ごとに、機能の説明、タスクが後回しになった・中断されたときの利用者への影響、機能を操作する手順を見せる動画のリンクを入力する"
+      ],
+      "play_screens": [
+        "foreground_service"
+      ],
+      "sources": [
+        {
+          "url": "https://support.google.com/googleplay/android-developer/answer/13392821",
+          "verified_on": "2026-12-12",
+          "note": "Play Console Help「Understanding foreground service and full-screen intent requirements」。Android 14 以上を対象にすると、使う種類ごとに説明、影響、動画リンクの入力が要ること、種類の一覧（TYPE_CAMERA ほか、TYPE_SPECIAL_USE）を読んだ。権限名と種類の対応は Android の公式一覧に従う。"
+        }
+      ]
+    },
+    {
+      "id": "INTERNET-ACCESS",
+      "label": "インターネット通信（マニフェストの INTERNET 権限）",
+      "store": "android",
+      "pattern": "android\\.permission\\.INTERNET",
+      "files": [
+        "AndroidManifest.xml"
+      ],
+      "answers": {},
+      "data_disclosure": [],
+      "needs": [
+        "コンテンツのレーティングの質問票で、オンラインのコンテンツやユーザー間のやり取りに関わる項目（任意のURLを開く・通信する機能を含む）に、アプリの実際の動作で答える。質問の文言は画面で読んで本人と確認する"
+      ],
+      "play_screens": [
+        "content_rating"
+      ],
+      "sources": [
+        {
+          "url": "https://support.google.com/googleplay/android-developer/answer/9859655",
+          "verified_on": "2026-12-12",
+          "note": "Play Console Help のコンテンツレーティングのページ。回答はすべての質問に完全かつ正確に行い、内容を偽ると削除や停止になりうる、と読んだ。個々の質問の名前はページに無いため、権限は『確認が要る』という根拠にとどめる。"
+        }
+      ]
+    }
+  ],
+  "foreground_service_types": {
+    "FOREGROUND_SERVICE_CAMERA": "TYPE_CAMERA",
+    "FOREGROUND_SERVICE_CONNECTED_DEVICE": "TYPE_CONNECTED_DEVICE",
+    "FOREGROUND_SERVICE_DATA_SYNC": "TYPE_DATA_SYNC",
+    "FOREGROUND_SERVICE_HEALTH": "TYPE_HEALTH",
+    "FOREGROUND_SERVICE_LOCATION": "TYPE_LOCATION",
+    "FOREGROUND_SERVICE_MEDIA_PLAYBACK": "TYPE_MEDIA_PLAYBACK",
+    "FOREGROUND_SERVICE_MEDIA_PROJECTION": "TYPE_MEDIA_PROJECTION",
+    "FOREGROUND_SERVICE_MICROPHONE": "TYPE_MICROPHONE",
+    "FOREGROUND_SERVICE_PHONE_CALL": "TYPE_PHONE_CALL",
+    "FOREGROUND_SERVICE_REMOTE_MESSAGING": "TYPE_REMOTE_MESSAGING",
+    "FOREGROUND_SERVICE_SPECIAL_USE": "TYPE_SPECIAL_USE"
+  },
+  "content_rating_conditions": {
+    "status": "unverified",
+    "note": "Play Console Help「Content rating requirements for apps, games, and the ads served on both」(answer 9859655) は 2026-12-12 に読んだ。質問票の手順（連絡先メール、カテゴリ、質問への回答、Summary の確認と Submit）は載るが、「オンラインコンテンツ」「ユーザー間のやり取り」に関する個々の質問の名前と文言は載っていない。IARC側の質問文は読めていない。そのため StoreGate は項目名を断定せず、依存から分かる事実（任意のURLと通信する、AIが文章を作る）を本人に示し、画面の質問文を読んで答えさせる。",
+    "source_url": "https://support.google.com/googleplay/android-developer/answer/9859655"
+  }
+}

@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `data/dependency-declarations.json` and `delivery/dependencies.py`: dependencies (ML Kit GenAI and other ML Kit features, Google Mobile Ads, Firebase Analytics and Crashlytics, `FOREGROUND_SERVICE_*` and `INTERNET` permissions) point to the declarations they change, with the provider's own data disclosure page and the day it was read. `suggest-answers`, `start` and `resume` show them; nothing is saved as an answer. `play-script` adds the foreground service screen (type, description, user impact, demonstration video link) and dependency-based items on the content rating and Data safety screens. `scripts/validate.py` checks the file.
+
 ### Changed
 
 - Launch Tower speaks one vocabulary, recorded in `docs/GLOSSARY.md`. Headlines, stages and states use launch words with a plain gloss (the stages run 打ち上げ計画, 発射前点検, 積み込み, 機体の組み立て, 試験飛行, 発射判定, 打ち上げ; the pad shows 発射許可待ち, カウントダウン, ホールド, NO-GO, 追跡中), buttons use plain verbs ("アプリを追加" replaces "ローンチを始める" and "新規案件を作成"), and store actions keep the store's own words. 案件 is now アプリ, 版 バージョン, 監査 点検, サンプル 訓練モード. CLI commands and saved keys are unchanged.
