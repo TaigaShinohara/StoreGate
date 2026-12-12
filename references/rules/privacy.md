@@ -90,14 +90,14 @@ grep -q 'permission_handler\|image_picker\|geolocator\|firebase_' pubspec.yaml 2
 - Platform. google
 - Guideline or policy. User Data
 - Severity. critical
-- What triggers it. No privacy policy URL set in the Play Console store listing while the app collects user data.
-- How to fix it. Publish a privacy policy and set its URL in the Play Console store listing.
-- Detection signals. privacyPolicy, privacy-policy
+- What triggers it. No privacy policy URL set in the Play Console store listing, or no link or text for the policy inside the app (Play Console Help answer 10144311).
+- How to fix it. Publish a privacy policy, set its URL in the Play Console store listing, and add a link or the text inside the app (for example Settings or Help). The in-app part needs a rebuild and a new release.
+- Detection signals. privacyPolicy, privacy-policy, privacy_policy, https://.../privacy
 
 How to detect.
 
 ```bash
-grep -rn 'privacyPolicy\|privacy-policy' . || echo 'set a privacy policy URL in the Play listing'
+grep -rniE 'privacy[_ -]?policy|https?://[^"\x27 ]*privacy' . || echo 'add an in-app policy link (rebuild needed) and set the URL in the Play listing'
 ```
 
 ## RN-PRIVACY-MANIFEST-MISSING

@@ -14,6 +14,7 @@ from idrules import bundle_problem, id_rules
 from intake import APP_DECLARATIONS, CODE_LISTS, PENDING, code_list, declaration_questions, question
 from leadtimes import lead_times
 import contacts
+import play_account
 import listing_copy
 import regions
 import pages
@@ -138,7 +139,7 @@ ROUNDS = (
     ("accounts", "アカウントと端末", (
         only(question("apple_account", "Apple Developer Program", "加入済みか",
                       (("have", "加入済み"), ("none", "未加入"), ("na", "iOS/macOSは対象外"))), APPLE),
-        only(question("play_account", "Google Playの開発者アカウント", "個人か組織かで製品版までの待ち時間が変わる可能性があります",
+        only(question("play_account", "Google Playの開発者アカウント", "個人か組織かで製品版までの待ち時間が変わる可能性があります。金融・医療（ヘルスアプリ）・VPN・行政の申告は、組織アカウントでなければ否認されます",
                       (("personal", "個人"), ("organization", "組織"), ("none", "未作成"), ("na", "Androidは対象外"))), ANDROID),
         only(question("mac", "Macと Xcode", "iOS/macOSのビルドと署名に必要です",
                       (("yes", "使える"), ("no", "使えない"), ("na", "対象外"))), APPLE))),
@@ -706,6 +707,10 @@ def declaration_notes(values):
     if values.get("app_access") == "required":
         result.append("審査用のログイン情報は、ここにもファイルにも書きません。Appleは認証ランナーの環境変数から `review-signin` で、"
                       "Playはストア画面に入力する直前にあなたから受け取ってブラウザで反映します。")
+    if "android" in platforms_of(values) and values.get("regulated") not in (None, PENDING):
+        assessment = play_account.assess(values.get("play_account"), values["regulated"])
+        if assessment["state"] != "ok":
+            result.append(("【止める】" if assessment["state"] == "blocked" else "") + assessment["message"])
     if {"ios", "macos"} & set(platforms_of(values)) and (values.get("sensitive_content") == "some" or values.get("ugc") == "yes"
                                                            or values.get("age") == "children"):
         result.append("Appleの年齢制限の回答は自動では作れません。掲載原稿フォルダの apple_declarations.json に ageRating を書きます。")
@@ -796,6 +801,8 @@ def files(values):
             target["build_command"] = COMMANDS[platform][0]
         if platform == "android":
             target["store_id"] = target["bundle"]
+            if values.get("play_account") in play_account.KIND_KEYS:
+                target["play_account"] = values["play_account"]
         else:
             if values.get("sku", PENDING) != PENDING:
                 target["sku"] = values["sku"]

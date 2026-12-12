@@ -1066,8 +1066,11 @@ fi
 if grep_has 'iOS bug|apple bug|broken on iOS'; then
   finding medium "APPLE-2.3-NEGATIVE-APPLE-SENTIMENT" "Negative Apple or iOS bug reference in copy" "Remove negative references to Apple and iOS bugs (fastlane precheck negative_apple_sentiment)." src 'iOS bug|apple bug|broken on iOS'
 fi
-if grep_has 'loot ?box|gacha|mystery box|random reward'; then
-  finding high "BOTH-LOOTBOX-ODDS" "Random reward mechanic present" "Disclose the odds for every random reward before purchase (Apple 3.1.1, Google gambling)." src 'loot ?box|gacha|mystery box|random reward'
+# The rule is about random rewards that can be bought. A word in sample data or a fortune-style display, in an app with
+# no purchase mechanism, is not a loot box, so the finding needs a billing or purchase symbol as well.
+LOOTBOX_RE='loot ?box|gacha|mystery box|random reward'
+if grep_has "$LOOTBOX_RE" && grep_has "StoreKit|SKProduct|Product\.purchase|BillingClient|com\.android\.billingclient|$XPLAT_IAP|Stripe|PayPal|braintree|razorpay"; then
+  finding high "BOTH-LOOTBOX-ODDS" "Random reward mechanic present" "Disclose the odds for every random reward before purchase (Apple 3.1.1, Google gambling)." src "$LOOTBOX_RE"
 fi
 
 # ===== Flutter checks =====
@@ -1482,7 +1485,9 @@ if [ "$IS_AND" -eq 1 ]; then
     grep -qE '(isMinifyEnabled|minifyEnabled)[[:space:]=]+true' "$g" 2>/dev/null && { R8_ON=1; break; }
   done < <(find_tree -type f \( -name '*.gradle' -o -name '*.kts' \) -print)
   if [ "$R8_ON" -eq 0 ] && [ "$IS_UNITY" -eq 0 ] && [ "$IS_MAUI" -eq 0 ]; then
-    finding high "ANDROID-R8-OPTIMIZATION-MISSING" "No release build type with minifyEnabled true" "Enable R8 (isMinifyEnabled = true, isShrinkResources = true) in the release build type before February 2027."
+    # Google applies it from 15 February 2027, and only to apps with more than 10 MB of DEX code (Play Console Help
+    # 18852573, read 2026-12-12). The guard cannot see the DEX size, so this is medium and a reminder, not a blocker.
+    finding medium "ANDROID-R8-OPTIMIZATION-MISSING" "No release build type with minifyEnabled true" "Check the DEX size in Play Console's app bundle explorer. If it is over 10 MB, enable R8 (isMinifyEnabled = true, isShrinkResources = true) in the release build type before 15 February 2027."
   fi
   # From April 2027 sign-in apps must restore sign-in state on a new device (Restore Credentials API).
   if grep_has 'signInWith|CredentialManager|FirebaseAuth|LoginActivity' && ! grep_has 'RestoreCredential'; then
@@ -1491,8 +1496,11 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'firebase-analytics|com\.google\.android\.gms\.ads|appsflyer|com\.adjust|com\.facebook'; then
     finding high "GOOGLE-DATASAFETY-MISMATCH" "Analytics or ad SDK present. Verify the Data Safety form" "Declare every collection and sharing accurately. Data Safety mismatch is the top Google rejection." src 'firebase-analytics|com\.google\.android\.gms\.ads|appsflyer|com\.adjust|com\.facebook'
   fi
-  if ! grep_has 'privacyPolicy|privacy-policy'; then
-    finding high "GOOGLE-MISSING-PRIVACY-POLICY" "No privacy policy reference found" "Publish a privacy policy and set its URL in the Play Console store listing."
+  # An in-app policy is a link (a URL string, a WebView or an Intent opening it) or the text itself. Google asks for it
+  # inside the app as well as on the listing (Play Console Help answer/10144311), so a listing URL alone does not clear this.
+  POLICY_RE='[Pp]rivacy[_ -]?[Pp]olicy|PRIVACY_POLICY|https?://[^"'"'"' )<>]*privacy|プライバシー(ポリシー|policy)'
+  if ! grep_has "$POLICY_RE"; then
+    finding high "GOOGLE-MISSING-PRIVACY-POLICY" "No privacy policy inside the app" "Google requires the policy link or text inside the app as well as on the Play Console listing (Play Console Help answer 10144311). Add a screen, such as Settings or Help, that opens the policy URL or shows its text, then rebuild and upload a new release. Setting the URL on the listing alone does not fix this."
   fi
   # Application module/variant SDKs are checked individually. Comments, library
   # targets and a newer sibling can never conceal an old release target.
@@ -1814,9 +1822,14 @@ ABIPY
       finding high "ANDROID-ADVERTISING-ID" "Google Play Advertising ID usage without disclosure or opt-out" "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy." src "$AD_ID_RE"
     fi
   fi
-  if grep_has 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'; then
-    if ! grep_has 'permission explanation|showPermissionRationale|explainPermission'; then
-      finding high "ANDROID-RUNTIME-PERMISSIONS" "Sensitive runtime permissions requested without validation" "Check permissions dynamically at runtime, show a clear rationale if denied, and handle denials gracefully." src 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'
+  # Only a request counts. checkSelfPermission and shouldShowRequestPermissionRationale are the validation and the
+  # rationale this rule asks for, so they never raise it. A request for POST_NOTIFICATIONS alone is not a sensitive
+  # permission request either.
+  RUNTIME_REQUEST_RE='requestPermissions[[:space:]]*\(|ActivityResultContracts\.RequestMultiplePermissions|ActivityResultContracts\.RequestPermission'
+  SENSITIVE_RUNTIME_RE='permission\.(CAMERA|RECORD_AUDIO|ACCESS_(FINE|COARSE|BACKGROUND)_LOCATION|(READ|WRITE)_(CONTACTS|CALENDAR)|READ_SMS|SEND_SMS|READ_PHONE_STATE|READ_CALL_LOG|BODY_SENSORS|READ_EXTERNAL_STORAGE|READ_MEDIA_[A-Z_]+|ACTIVITY_RECOGNITION|BLUETOOTH_[A-Z]+|NEARBY_WIFI_DEVICES)'
+  if grep_has "$RUNTIME_REQUEST_RE" && { ! grep_has 'POST_NOTIFICATIONS' || grep_has "$SENSITIVE_RUNTIME_RE"; }; then
+    if ! grep_has 'permission explanation|showPermissionRationale|explainPermission|shouldShowRequestPermissionRationale|shouldShowRationale'; then
+      finding high "ANDROID-RUNTIME-PERMISSIONS" "Sensitive runtime permissions requested without a rationale" "Show a clear rationale before requesting the permission (shouldShowRequestPermissionRationale), and handle denials gracefully." src "$RUNTIME_REQUEST_RE"
     fi
   fi
   if grep_has 'HealthConnectClient|com\.google\.android\.gms\.permission\.HealthConnect|READ_STEPS|READ_HEART_RATE'; then

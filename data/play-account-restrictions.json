@@ -1,0 +1,78 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-12",
+  "description": "Which Play Console declarations only an organization developer account may make. Each entry names the operator's own page and the day it was read. An entry with status unverified states no requirement: StoreGate shows it as unconfirmed with the page to check. 'level' is required when the page names the category as organization-only, and check when the page does not settle whether the declaration alone puts the app in that category.",
+  "restrictions": [
+    {
+      "code": "finance",
+      "declaration_screen": "financial_features",
+      "level": "required",
+      "status": "verified",
+      "title": "Financial products and services",
+      "fact": "A developer providing financial products and services, including banking, loans, stock trading, investment funds, cryptocurrency software wallets and cryptocurrency exchanges, must register as an organization.",
+      "scope_note": "The page lists products and services, not every app that touches money. An app that is not one of them (for example a plain household ledger) is declared as having no financial features, not as finance.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/10788890",
+      "verified_on": "2026-12-12",
+      "source_note": "Read directly from Play Console Help (Play Console Requirements, section 1.1) and from 'Choose a developer account type' (answer 13634885), the operator's own pages. The Financial Services policy page (answer 9876821) was not read here."
+    },
+    {
+      "code": "medical",
+      "declaration_screen": "health",
+      "level": "required",
+      "status": "verified",
+      "title": "Health apps: Medical apps and Human Subjects Research apps",
+      "fact": "Health apps, such as Medical apps and Human Subjects Research apps, must register as an organization. In the Health apps declaration, the Medical group (diseases and conditions management, clinical decision support, disease prevention and public health, emergency and first aid, healthcare services and management, mental and behavioral health, medical reference and education, medication and treatment management, physical therapy and rehabilitation, reproductive and sexual health), Medical Device Apps and Human Subjects Research are the categories those two names point to.",
+      "scope_note": "Reading the declaration form's Medical group, Medical Device Apps and Human Subjects Research as the 'Medical apps and Human Subjects Research apps' of the requirements page is StoreGate's reading of two pages; neither page lists the declaration choices next to the account rule. Health and fitness choices (activity and fitness, nutrition and weight management, period tracking, sleep management, stress management) are not named as organization-only.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/10788890",
+      "verified_on": "2026-12-12",
+      "source_note": "Requirements read from answer 10788890 (section 1.2) and 13634885; the category groups read from answer 14738291 (Health apps declaration form) and 13996367 (health app categories). All are Play Console Help, the operator's own pages."
+    },
+    {
+      "code": "health",
+      "declaration_screen": "health",
+      "level": "check",
+      "status": "verified",
+      "title": "Health apps: health and fitness features",
+      "fact": "The Health apps declaration lists health and fitness features (activity and fitness, nutrition and weight management, period tracking, sleep management, stress management) apart from the Medical group. The requirements page names Medical apps and Human Subjects Research apps, not health and fitness apps, as organization-only.",
+      "scope_note": "A saved answer of just 'health' does not say which group the app is in. Look at the Health apps declaration: any Medical group choice, Medical Device Apps or Human Subjects Research choice needs an organization account.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/14738291",
+      "verified_on": "2026-12-12",
+      "source_note": "Read directly from Play Console Help, the operator's own pages (answers 14738291, 13996367 and 10788890)."
+    },
+    {
+      "code": "vpn",
+      "declaration_screen": "vpn_service",
+      "level": "required",
+      "status": "verified",
+      "title": "Apps approved to use VpnService",
+      "fact": "Apps approved to use the VpnService class must be published from an organization account.",
+      "scope_note": "The VPN Service policy page itself (answer 16558241) was not read; this rests on the requirements page's own line.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/10788890",
+      "verified_on": "2026-12-12",
+      "source_note": "Read directly from Play Console Help (Play Console Requirements, section 1.3) and 'Choose a developer account type' (answer 13634885), the operator's own pages."
+    },
+    {
+      "code": "government",
+      "declaration_screen": "government",
+      "level": "required",
+      "status": "verified",
+      "title": "Government apps",
+      "fact": "Government apps, including apps developed by or on behalf of a government agency, must register as an organization.",
+      "scope_note": "A government agency without a D-U-N-S number is told to contact support during registration (answer 13634885).",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/10788890",
+      "verified_on": "2026-12-12",
+      "source_note": "Read directly from Play Console Help (Play Console Requirements, section 1.4) and 'Choose a developer account type' (answer 13634885), the operator's own pages. The government-information page (answer 9514050) was not read here."
+    }
+  ],
+  "account_facts": [
+    {
+      "id": "GOOGLE-PLAY-ORG-D-U-N-S",
+      "status": "verified",
+      "title": "An organization account needs a D-U-N-S number",
+      "fact": "To create a developer account for an organization, a D-U-N-S number is mandatory. The account information must match the Dun & Bradstreet profile. Moving an app to an organization account is done with the official transfer workflow.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/13634885",
+      "verified_on": "2026-12-12",
+      "source_note": "Read directly from Play Console Help (answers 13634885 and 10788890), the operator's own pages. The transfer workflow page (answer 16909862) is linked from 10788890 and was not read here."
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 
+import play_account
 from dependencies import foreground_service_types
 
 PENDING = "pending"
@@ -66,7 +67,8 @@ DATA_TYPES = {
     "diagnostics": ("Diagnostics", "App info and performance"), "surroundings": ("Surroundings", "画面の分類で確認"),
     "body": ("Body", "画面の分類で確認"), "other": ("Other Data", "画面の分類で確認"),
 }
-REGULATED = {"finance": "金融", "health": "健康・医療", "government": "行政", "news": "ニュース・雑誌",
+REGULATED = {"finance": "金融", "health": "健康・フィットネス", "medical": "医療・医療機器・人を対象とする研究",
+             "vpn": "VPN（VpnService）", "government": "行政", "news": "ニュース・雑誌",
              "background_location": "バックグラウンドの位置情報", "foreground_service": "フォアグラウンドサービス", "none": "どれもない"}
 # Questions answered with a comma-separated list of the codes above.
 CODE_LISTS = {"data_types": DATA_TYPES, "regulated": REGULATED}
@@ -92,7 +94,8 @@ def declaration_questions():
     return {
         "ads": question("ads", "広告", "例　第三者広告の表示なし。自社の他アプリの宣伝も広告に含みます", YES_NO, "declarations"),
         "data": question("data", "データの扱い", "例　端末内に保存し、問い合わせ・SDKの通信も含めて確認",
-                         (("local", "端末内のみ"), ("transmitted", "端末外へ送るデータあり")), "declarations"),
+                         (("local", "端末内のみ（外部との通信もしない）"), ("user_directed", "個人データは集めないが、利用者の操作で外部と通信する"),
+                          ("transmitted", "端末外へ送るデータあり")), "declarations"),
         "data_types": question("data_types", "端末の外に送るデータの種類", "SDKが送る分も含め、次の語をカンマ区切りで: "
                                + ", ".join(f"{code}（{names[0]}）" for code, names in DATA_TYPES.items()),
                                group="declarations"),
@@ -174,6 +177,7 @@ def play_console_script(values, release, privacy_urls, deletion_url, findings=()
                 "enter": [{"field": field, "value": value} for field, value in enter], "decide": list(decide),
                 "readback": readback}
 
+    restricted = play_account.screen_notes(play_account.assess(values.get("play_account"), known("regulated")))
     screens = [screen("privacy_policy", "プライバシーポリシー", APP_CONTENT + " > Privacy Policy", "9859455",
                       [("Privacy policy URL", url) for url in privacy_urls],
                       [] if privacy_urls else ["公開したプライバシーポリシーのURL（原稿の privacy_url.txt）"])]
@@ -214,7 +218,7 @@ def play_console_script(values, release, privacy_urls, deletion_url, findings=()
         "Summary の判定を本人に見せてから Submit する"))
     data = known("data")
     account = known("account_creation")
-    safety = [("Data collection", {"local": "端末の外に送るデータはない", "transmitted": "端末の外に送るデータがある"}[data])] if data else []
+    safety = [("Data collection", {"local": "端末の外に送るデータはない", "user_directed": "アプリ自身は個人データを集めない。利用者の操作で外部と通信する（Data safetyの答えは本人が確認）", "transmitted": "端末の外に送るデータがある"}[data])] if data else []
     if account == "yes":
         safety.append(("Account deletion URL", deletion_url) if deletion_url else ("Account creation", "アプリ内でアカウントを作れる"))
     elif account == "no":
@@ -244,11 +248,16 @@ def play_console_script(values, release, privacy_urls, deletion_url, findings=()
             ("health", "健康アプリの申告", "Health apps", "14738291", "健康の機能があるか（なくても「なし」を申告する）"),
             ("government", "行政アプリの申告", "Government apps", "9514050", "政府・行政機関のアプリか")):
         topic = "finance" if key == "financial_features" else key
-        enter = ([("申告の回答", "該当する" if topic in known("regulated").split(",") else "該当しない")]
+        chosen = (known("regulated") or "").split(",")
+        enter = ([("申告の回答", "該当する" if topic in chosen or topic == "health" and "medical" in chosen else "該当しない")]
                  if known("regulated") else ())
-        screens.append(screen(key, title, APP_CONTENT + " > " + path, page, enter,
-                              [decide, "ニュース・雑誌のアプリなら News and magazine apps も申告する"] if key == "government" else [decide],
-                              "申告の状態が完了になることを確認する"))
+        item = screen(key, title, APP_CONTENT + " > " + path, page, enter,
+                      [decide, "ニュース・雑誌のアプリなら News and magazine apps も申告する"] if key == "government" else [decide],
+                      "申告の状態が完了になることを確認する")
+        if (note := restricted.get(key)) and note["state"] != "ok":
+            item["account_restriction"] = note
+            item["decide"].insert(0, ("【停止】" if note["state"] == "blocked" else "【要確認】") + note["message"])
+        screens.append(item)
     screens.append(screen(
         "category", "カテゴリとタグ", "Grow users > Store presence > Store settings > App category", "9859673", (),
         ["アプリかゲームか、カテゴリ（Appleのカテゴリとは別の一覧）", "タグ（任意、最大5つ）"]))
@@ -354,7 +363,7 @@ def checklist(release, target):
     primary = BASE if release["track"] == "production" else TEST_PRIMARY
     for item in questions(release):
         key = item["key"]
-        if key in ("data_types", "tracking") and values.get("data") == "local":
+        if key in ("data_types", "tracking") and values.get("data") in ("local", "user_directed"):
             continue
         value = values.get(key, "")
         if saved and value != saved["submitted"].get(key, ""):

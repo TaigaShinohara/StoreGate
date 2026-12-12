@@ -64,7 +64,7 @@ def meets(condition, values):
             return False
         return None
     if condition == "location":
-        if known(values, "data") == "local":
+        if known(values, "data") in ("local", "user_directed"):
             return False
         types = known(values, "data_types")
         return None if types is None else "location" in types.split(",")
