@@ -4,6 +4,17 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `start --app <ID> --missing` lists the `start` questions a registered app has not answered, and with `--answers-json` adds only those answers to the profile. A value already saved is never changed (it is listed in `kept_unchanged`). It covers the questions whose answers a profile target keeps (language, price type, testers, contacts, listing copy, distribution, declarations, pages place, Apple category and copyright holder).
+- `archive <ID>` takes a release out of `list` and the all-apps `resume` and `prepare` (`--app` takes every release of an app; `--restore` brings it back). `--delete` only shows the plan; the ledger rows of a release are removed only when `--confirm-delete` repeats the same ID. The profile and the files are never removed.
+- A registered version that differs from the source's version (Gradle `versionName`, `Info.plist` `CFBundleShortVersionString` or `MARKETING_VERSION`, `pubspec.yaml` `version`) is reported as `version_warnings` by `release` and `record-readback`. It warns only; nothing is blocked or changed.
+- `resume` reports `locale_warnings` when the language folders under `listing/<platform>/` and the profile's `locales` differ, using the codes in `data/store-locales.json` (a folder written in the other store's code is named).
+
+### Changed
+
+- `record-store-conditions` names the missing profile field (`store_id`, `provider`) and what to give for it.
+
 ### Changed
 
 - Guard false positives on a Flutter app with vendored plugins. The iOS checks no longer read Android files and the Android checks no longer read Apple files (an Android rule fired on a macOS plugin's Swift, an Apple rule on an Android plugin's Java). `AD_ID` is matched as a whole token, so `THREAD_IDENTIFIER` is no longer the advertising ID. Objective-C and C code inside an `#if` that the plugin's `Package.swift` or the Podfile rules out is not read as an API use; an undecided condition stays live. `docs/CROSS-PLATFORM-FRAMEWORKS.md` describes the three rules.

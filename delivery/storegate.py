@@ -44,6 +44,8 @@ import products as catalog
 import start as guide
 from suggest import suggestions
 import contacts
+import source_version
+import locale_check
 import listing_copy
 import regions as distribution
 import testers
@@ -644,8 +646,12 @@ def save_conditions(db, target, release, args):
     values = validate_requirements(json.loads(args.values_json), release["platform"])
     source = console_source(args.source, target, app_required=bool(values.keys() - {"account", "agreements"}))
     app_scope = readback_scope(target)
-    if not target.get("store_id") or not target.get("provider"):
-        raise ValueError("管理画面で照合したストアIDとアカウントをアプリ設定に登録してください。")
+    missing = [name for name in ("store_id", "provider") if not target.get(name)]
+    if missing:
+        raise ValueError(f"アプリ設定に {' と '.join(missing)} が未登録です。"
+                         "store_id はストアのアプリID、provider はストアアカウントを表す半角の識別子"
+                         "（英数字・ハイフン・ピリオド・アンダースコア。例: my-play-account）です。"
+                         "管理画面で照合したうえで `store-ids <ID> --values-json` などで登録してください。")
     release_scope = fingerprint([app_scope, release["id"]])
     timestamp = now()
     with db:
@@ -793,6 +799,109 @@ def read_apple_results(db, profile, release, phase=None, wait=0, *, sleep=None, 
     return {"state": results["state"], "message": results["summary"], "phase": phase, "readings": readings,
             "observed_at": found["observed_at"], "processing": results["processing"],
             **({"review": results["review"]} if "review" in results else {}), "steps": steps}
+
+
+def replace_profile(db, app, profile, updated):
+    """プロファイルを差し替え、確認の対象が変わらない版には保存済みの確認を引き継ぐ。引き継いだ版のIDを返す。"""
+    before = {platform: intake_identity(target) for platform, target in profile["targets"].items()}
+    after = {platform: intake_identity(target) for platform, target in updated["targets"].items()}
+    save_config(db, "profiles", updated)
+    carried = []
+    for row in list(db.execute("SELECT data FROM releases")):
+        release = json.loads(row["data"])
+        platform = release["platform"]
+        if release["app"] != app or before.get(platform) == after.get(platform):
+            continue
+        # Filling an ID that was unknown is not a different store target, so saved answers stay valid.
+        if release.get("registration_identity", before[platform]) == before[platform]:
+            release["registration_identity"] = after[platform]
+            if release.get("intake", {}).get("identity") == before[platform]:
+                release["intake"]["identity"] = after[platform]
+            save_config(db, "releases", release)
+            carried.append(release["id"])
+    return carried
+
+
+def start_missing(folder, db, args):
+    if not (args.app and args.missing):
+        raise ValueError("登録済みのアプリに足りない質問を出すには、--app <アプリID> と --missing を一緒に指定してください。")
+    if args.finish or args.register:
+        raise ValueError("--missing は --finish・--register とは一緒に使えません。")
+    with lock(folder / (args.app + ".lock")):
+        profile = fetch(db, "profiles", args.app)
+        row = db.execute("SELECT data FROM releases WHERE json_extract(data,'$.app')=? ORDER BY id", (args.app,)).fetchone()
+        if not row:
+            raise ValueError("このアプリには登録済みの版がありません。")
+        release = json.loads(row["data"])
+        if args.answers_json is None:
+            return {"start_missing": guide.missing_report(profile, release)}
+        try:
+            answers = json.loads(args.answers_json)
+        except ValueError:
+            raise ValueError("回答をJSONオブジェクトで指定してください。") from None
+        updated, added, kept = guide.apply_missing(profile, release, answers)
+        carried = []
+        if added:
+            check = folder / f".start-missing-{args.app}.json"
+            check.write_text(json.dumps({**updated, "targets": {
+                platform: {key: value for key, value in target.items() if key != "platform"}
+                for platform, target in updated["targets"].items()}}))
+            try:
+                updated = profile_from(check)
+            finally:
+                check.unlink(missing_ok=True)
+            carried = replace_profile(db, args.app, profile, updated)
+        return {"start_missing": {**guide.missing_report(updated, release), "added": added,
+                                  "kept_unchanged": kept, "releases_updated": carried}}
+
+
+def archive_releases(folder, db, args):
+    """版を一覧から外す（既定）、戻す、または確認つきで台帳から消す。台帳は書き換えるが、ストアには何も送らない。"""
+    if args.app:
+        rows = [json.loads(row["data"]) for row in db.execute("SELECT data FROM releases WHERE json_extract(data,'$.app')=? ORDER BY id", (args.id,))]
+    else:
+        rows = [fetch(db, "releases", args.id)]
+    if not rows:
+        raise ValueError("対象の版が見つかりません。`list` でIDを確認してください。")
+    ids = [row["id"] for row in rows]
+    if args.delete or args.confirm_delete:
+        if args.restore:
+            raise ValueError("--restore と --delete は同時に指定できません。")
+        if not args.confirm_delete:
+            return {"archive": {"state": "confirm_required", "releases": ids,
+                                "message": "完全な削除です。版の記録・証跡・読み戻し・テスト結果を台帳から消し、元に戻せません（プロファイルとファイルは残ります）。"
+                                           "一覧から外すだけなら `archive` だけで足ります。消すなら同じIDを --confirm-delete に渡してください。"}}
+        if args.confirm_delete != args.id:
+            raise ValueError("--confirm-delete には、対象と同じIDを渡してください。")
+        with lock(folder / (rows[0]["app"] + ".lock")), db:
+            for identifier in ids:
+                for table in ("evidence", "operations", "test_observations", "readbacks"):
+                    db.execute(f"DELETE FROM {table} WHERE release=?", (identifier,))
+                db.execute("DELETE FROM releases WHERE id=?", (identifier,))
+        return {"archive": {"state": "deleted", "releases": ids}}
+    changed = []
+    with lock(folder / (rows[0]["app"] + ".lock")):
+        for release in rows:
+            if bool(release.get("archived")) == (not args.restore):
+                continue
+            if args.restore:
+                release.pop("archived", None)
+            else:
+                release["archived"] = now()
+            save_config(db, "releases", release)
+            changed.append(release["id"])
+    return {"archive": {"state": "restored" if args.restore else "archived", "releases": changed, "unchanged": [i for i in ids if i not in changed]}}
+
+
+def version_warnings(profile, release, *seen):
+    """登録した版（と読み戻した版）が、ソースの版名と食い違うときの警告。保存や判定は変えない。"""
+    platform = "android" if release["platform"] == "android" else "apple"
+    warnings = []
+    for version in dict.fromkeys([release["version"], *seen]):
+        for text in source_version.mismatch(profile.get("repo"), platform, version):
+            if text not in warnings:
+                warnings.append(text)
+    return {"version_warnings": warnings} if warnings else {}
 
 
 def record_identity(db, target, release, args):
@@ -1284,7 +1393,7 @@ def build(db, profile, release):
 
 def list_releases(db, folder=None):
     registered = []
-    for row in db.execute("SELECT data FROM releases ORDER BY id"):
+    for row in db.execute("SELECT data FROM releases WHERE COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id"):
         release = json.loads(row["data"])
         profile = None
         try:
@@ -2035,7 +2144,9 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
             "resume_when": "ローカルの監査を実行し、対象版に結果を記録する。"}]))
     if any(item["check"] in ("source", "metadata", "build_preflight") and item["outcome"] == "unconfirmed" for item in progress):
         runnable = [item for item in runnable if "--prepare" not in item.get("command", ())]
+    locale_problems = locale_check.check(release.get("metadata"), target["locales"], platform)
     return {"resume": {"id": release["id"], "phase": phase, "state": steps[0]["state"], "steps": steps,
+                       **({"locale_warnings": locale_problems} if locale_problems else {}),
                        "progress": progress, "workflow": workflow, "readbacks": state["readbacks"],
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
@@ -2193,6 +2304,8 @@ def parse():
     first = commands.add_parser("start", help="初回ガイド。登録前の質問を少しずつ聞き、案件の登録まで案内する")
     first.add_argument("--answers-json", help="質問のキーと回答をJSONで保存する")
     first.add_argument("--accept-defaults", action="store_true", help="この回で既定が決まっている質問（ポリシーの置き場所＝GitHub Pages）を、既定のまま保存する。--answers-json があればそちらを優先")
+    first.add_argument("--app", help="登録済みのアプリID。--missing と一緒に使う")
+    first.add_argument("--missing", action="store_true", help="登録済みのアプリに、まだ答えていない質問だけを表示する。--answers-json を付けると、その答えだけを足す（答え済みの値は上書きしない）")
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
@@ -2287,6 +2400,12 @@ def parse():
     plan_upload.add_argument("--file", action="append", help="点検するファイル（複数可）。省略すると登録済みの成果物")
     plan_upload.add_argument("--readable-root", action="append", help="ブラウザ操作が読める作業フォルダ（複数可）。省略すると未確認として扱う")
     plan_upload.add_argument("--stage-dir", help="鍵以外のファイルを読めるフォルダへコピーする（10MB以上の問題は解決しない）")
+    shelve = commands.add_parser("archive", help="版や案件を一覧（list・resume）から外す。--restore で戻せる。--delete は計画の表示だけで、--confirm-delete に同じIDを渡したときだけ台帳から消す")
+    shelve.add_argument("id", help="版のID。--app を付けるとアプリIDとして、そのアプリの全版を対象にする")
+    shelve.add_argument("--app", action="store_true", help="idをアプリIDとして扱い、そのアプリの全版を対象にする")
+    shelve.add_argument("--restore", action="store_true", help="アーカイブを解除して一覧へ戻す")
+    shelve.add_argument("--delete", action="store_true", help="台帳から完全に削除する計画を表示する（確認なしでは何も消さない）")
+    shelve.add_argument("--confirm-delete", help="--delete と同じIDを渡したときだけ、版の記録と証跡を台帳から消す（元に戻せない）")
     resume = commands.add_parser("resume", help="進捗を照合して、続けられる作業と待機条件を表示する")
     resume.add_argument("id", nargs="?")
     resume.add_argument("--phase", choices=("test", "production"))
@@ -2405,6 +2524,8 @@ def import_qa(db, profile, release, path):
 
 def execute(folder, db, args, *, already_locked=False):
     command = args.command
+    if command == "start" and (getattr(args, "app", None) or getattr(args, "missing", False)):
+        return start_missing(folder, db, args)
     if command == "start":
         row = db.execute("SELECT data FROM settings WHERE id = ?", (guide.DRAFT_ID,)).fetchone()
         draft = json.loads(row["data"]) if row else {"id": guide.DRAFT_ID, "answers": {}}
@@ -2525,22 +2646,7 @@ def execute(folder, db, args, *, already_locked=False):
                 updated = profile_from(check)
             finally:
                 check.unlink(missing_ok=True)
-            before = {platform: intake_identity(target) for platform, target in profile["targets"].items()}
-            after = {platform: intake_identity(target) for platform, target in updated["targets"].items()}
-            save_config(db, "profiles", updated)
-            carried = []
-            for row in list(db.execute("SELECT data FROM releases")):
-                release = json.loads(row["data"])
-                platform = release["platform"]
-                if release["app"] != args.app or before.get(platform) == after.get(platform):
-                    continue
-                # Filling an ID that was unknown is not a different store target, so saved answers stay valid.
-                if release.get("registration_identity", before[platform]) == before[platform]:
-                    release["registration_identity"] = after[platform]
-                    if release.get("intake", {}).get("identity") == before[platform]:
-                        release["intake"]["identity"] = after[platform]
-                    save_config(db, "releases", release)
-                    carried.append(release["id"])
+            carried = replace_profile(db, args.app, profile, updated)
             return {"store_ids": {"app": args.app, "platforms": guide.id_guide(updated), "releases_updated": carried,
                                   "next": "`preflight <ID>` で、残りの不足項目を確認してください。"}}
     if command == "fix-plan":
@@ -2593,7 +2699,7 @@ def execute(folder, db, args, *, already_locked=False):
             raise ValueError("端末を照合する場合は、対象版、端末名と端末IDを指定してください。")
         if not args.id:
             batch = []
-            for row in list(db.execute("SELECT id FROM releases ORDER BY id")):
+            for row in list(db.execute("SELECT id FROM releases WHERE COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id")):
                 try:
                     batch.append(execute(folder, db, argparse.Namespace(**{**vars(args), "id": row["id"]}))["resume"])
                 except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired) as exc:
@@ -2603,6 +2709,8 @@ def execute(folder, db, args, *, already_locked=False):
             draft = json.loads(pending["data"]) if pending else {}
             return {"releases": batch, **({"start": "初回ガイドが途中です。`start` で続きから答えられます。"}
                                           if draft and not draft.get("registered") else {})}
+    if command == "archive":
+        return archive_releases(folder, db, args)
     if command == "migrate":
         return {"imported": migrate(db, folder / "delivery-workspace.json")}
     if command == "list":
@@ -2640,7 +2748,7 @@ def execute(folder, db, args, *, already_locked=False):
                 preserve = {"price", "first", "purchases", "publication", "test_plan"} - supplied
                 if not supplied & {"regions", "region_scope", "region_excludes"}:
                     preserve.update(("regions", "region_scope", "region_excludes"))
-                preserve.update({"intake", "qa_gaps"} | ({"update"} - supplied))
+                preserve.update({"intake", "qa_gaps", "archived"} | ({"update"} - supplied))
                 release.update({key: previous[key] for key in preserve if key in previous})
             elif not supplied & {"regions", "region_scope"} and release["track"] == "production" and release_defaults(db) == WORLDWIDE:
                 release["region_scope"] = WORLDWIDE
@@ -2648,10 +2756,11 @@ def execute(folder, db, args, *, already_locked=False):
             save_config(db, "releases", release)
         target = profile["targets"][release["platform"]]
         return {"id": release["id"], "intake": checklist(release, target),
-                "environment": environment_checks(folder, profile, target, release)}
+                "environment": environment_checks(folder, profile, target, release),
+                **version_warnings(profile, release)}
     if command == "prepare" and not args.id:
         batch = []
-        for row in list(db.execute("SELECT id FROM releases ORDER BY id")):
+        for row in list(db.execute("SELECT id FROM releases WHERE COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id")):
             try:
                 batch.append({"id": row["id"], "result": execute(folder, db, argparse.Namespace(command="prepare", id=row["id"]))})
             except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
@@ -2691,7 +2800,8 @@ def execute(folder, db, args, *, already_locked=False):
         if command == "approval-packet":
             return approval_packet(db, profile, release, args.action, args.baseline)
         if command == "record-readback":
-            return {"readbacks": record_identity(db, target, release, args)}
+            return {"readbacks": record_identity(db, target, release, args),
+                    **version_warnings(profile, release, args.version)}
         if command == "review-finding":
             return review_finding(db, profile, release, args)
         if command == "record-store-conditions":
