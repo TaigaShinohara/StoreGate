@@ -751,16 +751,18 @@
     {
       "id": "GOOGLE-TECH-QUALITY-FEB-2027",
       "jurisdiction": "Google Play (Global)",
-      "law": "Play Console technical quality requirements. memory, bitmap, and DEX optimization thresholds (Play Console Help answer 17492799)",
-      "requirement": "Google states From February 2027 (exact day not published) apps must meet minimum optimization of at least 25 percent coverage across optimization, shrinking, and obfuscation with a tool such as R8, must not hold bitmaps in memory in non-visible states, and must stay within memory bad-behavior thresholds. Failure affects visibility and publishing capabilities.",
+      "law": "Play Console technical quality requirements. memory, bitmap, and DEX optimization thresholds (Play Console Help answer 18852573, formerly 17492799)",
+      "requirement": "Google states that from 15 February 2027 apps with more than 10 MB of DEX code (games, more than 50 MB) must reach at least 25 percent coverage in each of optimization, shrinking and obfuscation with a tool such as R8 or another, must not hold bitmaps in memory in non-visible states, and must stay within memory bad-behavior thresholds. Failure affects visibility and publishing capabilities.",
       "effective_date": "2026-08-26",
-      "grace_period": "until February 2027",
-      "mandatory_date": "2027-02-01",
-      "enforcement_date": "2027-02-01",
+      "grace_period": "until 15 February 2027",
+      "mandatory_date": "2027-02-15",
+      "enforcement_date": "2027-02-15",
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/performance.md",
       "priority": "high",
-      "source_url": "https://support.google.com/googleplay/android-developer/answer/17492799?hl=en",
-      "verified_on": "2026-11-14"
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/18852573?hl=en",
+      "verified_on": "2026-12-12",
+      "source_note": "Play Console Help (the store operator's own page, primary for Google Play's rules only). The older page 17492799 says it is being replaced by 18852573, which names 15 February 2027, the 10 MB DEX threshold for apps and 25 percent per metric. The earlier 1 February 2027 date had no source. History: 2027-02-01 -> 2027-02-15 on 2026-12-12.",
+      "history": "mandatory_date and enforcement_date were 2027-02-01 (exact day not published); corrected to 2027-02-15 on 2026-12-12 from answer 18852573."
     },
     {
       "id": "GOOGLE-RESTORE-CREDENTIALS-APR-2027",

@@ -308,5 +308,21 @@ OUT="$($AUDIT "$RN" --platform google --require-review-notes 2>&1)"
 echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && bad "review notes are an Apple only rule" || ok "review notes are an Apple only rule"
 rm -rf "$RN"
 
+# Counts in a listing or a screenshot manuscript are listed as claims to check against the source (never a verdict)
+CL="$(mktemp -d)"; mkdir -p "$CL/en-US"
+printf 'Lumina Studio' > "$CL/en-US/name.txt"
+printf 'photo,editor' > "$CL/en-US/keywords.txt"
+printf 'Over 100+ templates, 5 languages, 100%% on device. Year 2026.' > "$CL/en-US/description.txt"
+printf '{"privacy_policy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$CL/m.json"
+printf 'サンプル１０２本入り\n全角の数字も読む\n' > "$CL/screens.txt"
+OUT="$($AUDIT "$CL" --claims-from "$CL/screens.txt" 2>&1)"; RC=$?
+echo "$OUT" | grep -q 'LISTING-COUNT-CLAIM  (description' && echo "$OUT" | grep -q '100+ templates' && echo "$OUT" | grep -q '5 languages' && ok "listing counts are listed as claims to check" || bad "listing counts are listed as claims to check"
+echo "$OUT" | grep -q '102本' && echo "$OUT" | grep -q 'LISTING-COUNT-CLAIM  (screens.txt' && ok "a screenshot manuscript's counts are listed, full-width digits included" || bad "a screenshot manuscript's counts are listed, full-width digits included"
+echo "$OUT" | grep -qE '(100%|2026)[^0-9]*(;|$)' && bad "percentages and years are not counted as claims" || ok "percentages and years are not counted as claims"
+[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'low=' && ok "count claims never change the exit code" || bad "count claims never change the exit code (rc=$RC)"
+OUT="$($AUDIT "$CL" 2>&1)"
+echo "$OUT" | grep -q 'screens.txt' && bad "a manuscript is read only when named" || ok "a manuscript is read only when named"
+rm -rf "$CL"
+
 echo "metadata-audit-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

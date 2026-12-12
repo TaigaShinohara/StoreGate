@@ -3651,6 +3651,44 @@ OUT="$(run_waived)"; RC=$?
 has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^Waiver unused. critical APPLE-5.1.1-NO-ACCOUNT-DELETION at app level was not reported in this run' && [ "$RC" -eq 2 ] && ok "R05 a waiver that matches nothing is named for retirement" || bad "R05 a waiver that matches nothing is named for retirement (rc=$RC)"
 rm -rf "$D" "$WAIVER_DIR"
 
+# False positives found on a free, display-only Kotlin app (the Scriptlet release)
+mk_kt_app() {  # a minimal Android app that minifies, so only the rule under test can speak
+  local d; d="$(mktemp -d)"; mkdir -p "$d/app/src/main/java/t" "$d/app/scripts"
+  printf '<manifest package="t"/>' > "$d/app/src/main/AndroidManifest.xml"
+  printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$d/app/build.gradle"
+  echo "$d"
+}
+D="$(mk_kt_app)"
+printf '[{"id":"gacha","title":"デイリーガチャ","tag":"お遊び"}]\n' > "$D/app/scripts/seeded-samples.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" BOTH-LOOTBOX-ODDS && bad "FP1 a gacha word in sample data of an app with no purchase is not a loot box" || ok "FP1 a gacha word in sample data of an app with no purchase is not a loot box"
+printf 'import com.android.billingclient.api.BillingClient\nclass B { val c: BillingClient? = null }\n' > "$D/app/src/main/java/t/B.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" BOTH-LOOTBOX-ODDS && ok "FP1 the same word with Play Billing still raises the loot box rule" || bad "FP1 the same word with Play Billing still raises the loot box rule"
+rm -rf "$D"
+
+D="$(mk_kt_app)"
+printf 'import android.Manifest\nfun Context.needs() = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == 0\n' > "$D/app/src/main/java/t/N.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-RUNTIME-PERMISSIONS && bad "FP2 checkSelfPermission alone is the validation, not a request" || ok "FP2 checkSelfPermission alone is the validation, not a request"
+printf 'val l = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }\nfun go() { l.launch(Manifest.permission.POST_NOTIFICATIONS) }\n' > "$D/app/src/main/java/t/N.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-RUNTIME-PERMISSIONS && bad "FP2 a POST_NOTIFICATIONS-only request is not a sensitive permission" || ok "FP2 a POST_NOTIFICATIONS-only request is not a sensitive permission"
+printf 'val l = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }\nfun go() { l.launch(Manifest.permission.CAMERA) }\n' > "$D/app/src/main/java/t/N.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-RUNTIME-PERMISSIONS && ok "FP2 a CAMERA request without a rationale still raises the rule" || bad "FP2 a CAMERA request without a rationale still raises the rule"
+printf 'val l = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }\nfun go(a: Activity) { if (a.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) explain(); l.launch(Manifest.permission.CAMERA) }\n' > "$D/app/src/main/java/t/N.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+has_finding "$OUT" ANDROID-RUNTIME-PERMISSIONS && bad "FP2 a request that shows a rationale passes" || ok "FP2 a request that shows a rationale passes"
+rm -rf "$D"
+
+# R8: the deadline is 15 February 2027 and only for apps over 10 MB of DEX (Play Console Help 18852573), so it is a medium reminder
+D="$(mk_kt_app)"; printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled false } } }\n' > "$D/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+printf '%s\n' "$OUT" | grep -qE '^[[:space:]]+\[MEDIUM\][[:space:]]+ANDROID-R8-OPTIMIZATION-MISSING' && ! printf '%s\n' "$OUT" | grep -qE '^[[:space:]]+\[(HIGH|CRITICAL)\][[:space:]]+ANDROID-R8-OPTIMIZATION-MISSING' && echo "$OUT" | grep -q '15 February 2027' && ok "FP3 the R8 finding is medium and names 15 February 2027 and the 10 MB DEX condition" || bad "FP3 the R8 finding is medium and names 15 February 2027 and the 10 MB DEX condition"
+echo "$OUT" | grep -q 'before February 2027' && bad "FP3 the unsourced February 2027 wording is gone" || ok "FP3 the unsourced February 2027 wording is gone"
+rm -rf "$D"
+
 echo ""
 rm -rf "$GUARD_TEST_WORKSPACE"
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

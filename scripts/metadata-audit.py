@@ -21,6 +21,11 @@ Usage:
     metadata-audit.py <dir> --check-urls        also HEAD-check URLs (needs network)
     metadata-audit.py <dir> --release-check     fail for high findings or unverified URL checks
     metadata-audit.py <dir> --platform google   use the Google Play limits and rules (default apple)
+    metadata-audit.py <dir> --claims-from copy.txt   also list the counts a screenshot manuscript states (repeatable)
+
+Counts such as "102 samples" or "5 languages" in a listing field or in a --claims-from file are listed as low
+BOTH-LISTING-COUNT-CLAIM findings. They are claims to check against the source by hand, never a verdict, and
+they never change the exit code.
 
 Every locale folder is audited on its own and each finding names its locale.
 A folder named android in the path is audited with the Google rules unless
@@ -38,6 +43,7 @@ import sys
 import re
 import json
 import glob
+import unicodedata
 from urllib.parse import urlparse
 
 FIELD_LIMITS = {
@@ -134,6 +140,44 @@ def missing_review_sections(notes):
     return [name for name, words in REVIEW_SECTIONS if not any(word in text for word in words)]
 
 
+# A count written in the listing or on a screenshot ("102 samples") is a claim about the source that nobody checks
+# once the source changes. The audit cannot count the source, so it lists each claim to check, never a verdict.
+CLAIM_FIELDS = ("name", "subtitle", "promotional_text", "short_description", "description", "release_notes")
+_COUNT_JA = ("本", "個", "種類", "種", "件", "語", "言語", "曲", "人", "枚", "冊", "問", "か国", "カ国", "ヶ国", "通り",
+             "パターン", "ステップ", "機能", "テンプレート", "サンプル", "スクリプト", "テーマ", "ウィジェット", "プリセット")
+_COUNT_EN = ("samples?", "scripts?", "templates?", "languages?", "themes?", "widgets?", "items?", "features?",
+             "presets?", "examples?", "apps?", "songs?", "tracks?", "levels?", "sounds?", "recipes?", "exercises?",
+             "questions?", "words?", "games?", "countries", "tools?", "styles?", "filters?", "fonts?", "colors?")
+CLAIM_RE = re.compile(
+    r"(?<![\d.,])(\d[\d,]*)\s*(\+|以上|超)?\s*(?:(" + "|".join(map(re.escape, _COUNT_JA)) + r")"
+    r"|((?:[A-Za-z-]+\s+){0,2}(?:" + "|".join(_COUNT_EN) + r")\b))",
+    re.IGNORECASE,
+)
+
+
+def numeric_claims(text):
+    """Counts the text states, as 'N unit' strings in the order they appear, without duplicates."""
+    found = []
+    for m in CLAIM_RE.finditer(unicodedata.normalize("NFKC", text or "")):
+        unit = (m.group(3) or m.group(4) or "").strip()
+        claim = f"{m.group(1)}{m.group(2) or ''} {unit}" if m.group(4) else f"{m.group(1)}{m.group(2) or ''}{unit}"
+        if claim not in found:
+            found.append(claim)
+    return found
+
+
+def add_claim_finding(findings, field, claims, where):
+    add(
+        findings,
+        "low",
+        "BOTH-LISTING-COUNT-CLAIM",
+        field,
+        f"{where} states counts to check against the source: " + "; ".join(claims),
+        "Count the real number in the app or its data and make the text match. A count that drifted from the source "
+        "(a '102 samples' image over 96 real ones) is a false claim the store can reject. Re-check after each release",
+    )
+
+
 def add(findings, sev, rule, field, msg, fix):
     findings.append(
         {"severity": sev, "rule": rule, "field": field, "message": msg, "fix": fix}
@@ -203,6 +247,10 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                 "Fill all six sections of templates/REVIEW-NOTES-TEMPLATE.md in the App Review notes. "
                 "The check looks for each section's heading or a close synonym, so use the template headings",
             )
+    for field in CLAIM_FIELDS:
+        claims = numeric_claims(fields.get(field, ""))
+        if claims:
+            add_claim_finding(findings, field, claims, f"The {field}")
     name = fields.get("name", "")
     subtitle = fields.get("subtitle", "")
     keywords = fields.get("keywords", "")
@@ -668,6 +716,12 @@ def main():
     release_check = "--release-check" in args
     require_review_notes = "--require-review-notes" in args
     args = [a for a in args if a not in ("--check-urls", "--propose", "--release-check", "--require-review-notes")]
+    claim_files = []
+    while "--claims-from" in args:
+        i = args.index("--claims-from")
+        if i + 1 < len(args):
+            claim_files.append(args[i + 1])
+        del args[i : i + 2]
 
     platform = None
     if "--platform" in args:
@@ -776,6 +830,17 @@ def main():
                 + ("" if total <= 4096 else f" (the first 4096 of {total} value combinations)"),
                 f"Keep one file for {canon} so the store gets the value you audited",
             )
+        if position == 0:
+            for path in claim_files:
+                text = _read_text(path)
+                if text is None:
+                    add(unit, "low", "BOTH-LISTING-COUNT-CLAIM", "claims-from",
+                        f"{os.path.basename(path)} could not be read, so its counts were not listed",
+                        "Pass a readable text file holding the screenshot copy")
+                    continue
+                claims = numeric_claims(text)
+                if claims:
+                    add_claim_finding(unit, os.path.basename(path), claims, os.path.basename(path))
         for f in unit:
             f["locale"] = label
             findings.append(f)
