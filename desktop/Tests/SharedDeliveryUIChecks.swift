@@ -91,7 +91,7 @@ struct SharedDeliveryUIChecks {
         }
 
         let current = try journey("current")
-        guard current.spoken(current.stages[2]) == "監査・素材準備、今ここ、AIの番" else {
+        guard current.spoken(current.stages[2]) == "積み込み（点検と素材）、今ここ、AIの番" else {
             throw Failure(description: "段階の読み上げが違います \(current.spoken(current.stages[2]))")
         }
         // 後の段階の要対応は、現在地を動かさずに件数だけ添える。
@@ -99,7 +99,7 @@ struct SharedDeliveryUIChecks {
               current.place(review) == "これから・要対応 1件" else {
             throw Failure(description: "後の段階の要対応が出ていません")
         }
-        guard JourneyActivity.name(["prepare", "x"]) == "監査・準備",
+        guard JourneyActivity.name(["prepare", "x"]) == "点検・準備",
               JourneyActivity.name(["resume", "x", "--phase", "test", "--store"]) == "ストアの読み取り照会",
               JourneyActivity.name(["submit", "x"]) == "審査送信の内容確認" else {
             throw Failure(description: "操作名の対応が違います")

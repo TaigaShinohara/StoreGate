@@ -35,7 +35,7 @@ class FlightTest(unittest.TestCase):
     def test_empty_system_is_not_counted_as_complete(self):
         result = flight("production", [step("account")], [check("source"), check("account", "pending")], NON_GATING)
         self.assertEqual(statuses(result), {"airframe": "complete", "payload": "none", "control": "pending", "trial": "none"})
-        self.assertIn("2系統中1系統", result["headline"])
+        self.assertIn("2系統のうち1系統", result["headline"])
 
     def test_observed_problem_holds(self):
         result = flight("production", [step("metadata", "blocked")], [check("metadata", "blocked")], NON_GATING)
@@ -48,7 +48,7 @@ class FlightTest(unittest.TestCase):
             result = flight(phase, [{**step(code, "blocked"), "title": "固有の作業名"}], [check("metadata", "blocked")], NON_GATING)
             self.assertEqual(result["state"], "hold", (phase, code))
             self.assertNotIn("固有の作業名", result["headline"], (phase, code))
-            self.assertIn("要対応", result["headline"], (phase, code))
+            self.assertIn("対応が必要", result["headline"], (phase, code))
 
     def test_store_wait_approval_and_publication_stay_distinct(self):
         checks = [check(name) for name in ("source", "metadata", "account", "device")]
@@ -72,18 +72,18 @@ class TruthTest(unittest.TestCase):
     def test_review_with_unverified_systems_is_not_a_countdown(self):
         result = flight("production", [step("review")], [check("source", "pending")], NON_GATING)
         self.assertEqual(result["state"], "reviewing")
-        self.assertIn("1系統中0系統", result["headline"])
+        self.assertIn("1系統のうち0系統", result["headline"])
 
     def test_review_without_any_checked_system_is_not_a_countdown(self):
-        # 確認対象が0件なら「全系統が確認済み」とは言えない。
+        # 確認対象が0件なら「全系統が点検済み」とは言えない。
         for checks in ([], [check("qa", "pass", category="additional_qa")], [check("publication")]):
             result = flight("production", [step("review")], checks, NON_GATING)
             self.assertEqual(result["state"], "reviewing", checks)
-            self.assertNotIn("点火待ち", result["headline"], checks)
+            self.assertNotIn("カウントダウン", result["headline"], checks)
 
     def test_review_with_every_system_checked_is_a_countdown(self):
         result = flight("production", [step("review")], [check("source"), check("account")], NON_GATING)
-        self.assertEqual((result["state"], result["label"]), ("countdown", "点火待ち"))
+        self.assertEqual((result["state"], result["label"]), ("countdown", "カウントダウン"))
 
     def test_held_or_never_installed_test_does_not_fly(self):
         result = flight("test", [step("test_complete", "complete")], [], NON_GATING)
@@ -97,7 +97,7 @@ class TruthTest(unittest.TestCase):
 
     def test_later_problem_is_named_while_preparing(self):
         result = flight("production", [step("source")], [check("source", "pending"), check("metadata", "blocked")], NON_GATING)
-        self.assertEqual(result["label"], "準備中・要対応")
+        self.assertEqual(result["label"], "打ち上げ準備中・要対応")
 
     def test_only_a_manual_correction_withdraws_a_publication_record(self):
         db = sqlite3.connect(":memory:")
@@ -153,7 +153,7 @@ class JourneyAgreementTest(unittest.TestCase):
         # 現在地パネルが「先にアカウントを確認する」と示している間は、発射台もホールドと言わない。
         checks = {**dict.fromkeys(("account_setup", "source", "build_preflight", "artifact"), "pass"), "account": "pending"}
         tower = self.assert_agree("ios", checks, {"distribution": [{"outcome": "blocked", "note": "n"}]})
-        self.assertEqual(tower["label"], "準備中・要対応")
+        self.assertEqual(tower["label"], "打ち上げ準備中・要対応")
 
 
 class FreshReleaseTest(unittest.TestCase):

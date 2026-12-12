@@ -30,13 +30,13 @@ struct WorkspaceShell: View {
             } else if let project = selectedProject {
                 VStack(spacing: 0) {
                     HStack {
-                        Button("案件一覧", systemImage: "chevron.left") { store.select(nil) }
+                        Button("アプリ一覧", systemImage: "chevron.left") { store.select(nil) }
                             .buttonStyle(.borderless)
                             .tint(.primary)
-                            .accessibilityLabel("配信案件の一覧に戻る")
+                            .accessibilityLabel("アプリ一覧に戻る")
                         Spacer()
                         Button("基本情報…", systemImage: "pencil") { editingProject = project }
-                            .accessibilityLabel("案件の基本情報を編集")
+                            .accessibilityLabel("アプリの基本情報を編集")
                             .disabled(!project.phase.editable || store.saveProblem != nil)
                     }
                     .padding(.horizontal, 22)
@@ -64,7 +64,7 @@ struct WorkspaceShell: View {
             Button("キャンセル", role: .cancel) {}
             Button("バックアップから復元") { store.restoreBackup() }
         } message: {
-            Text("読み取れない保存ファイルは別名で保管し、バックアップを作成した時点の案件と進捗を開きます。")
+            Text("読み取れない保存ファイルは別名で保管し、バックアップを作成した時点のアプリと進み具合を開きます。")
         }
         .onChange(of: store.workspace.lastProject) { _, _ in focusProjectList() }
         .onChange(of: store.loadProblem, initial: true) { _, problem in
@@ -119,12 +119,12 @@ struct WorkspaceShell: View {
             if let problem = store.saveProblem { saveRecovery(problem) }
 
             HStack(alignment: .firstTextBaseline, spacing: 20) {
-                Text("配信案件")
+                Text("アプリ一覧")
                     .font(.largeTitle.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($accessibilityFocus, equals: .projects)
                 Spacer(minLength: 0)
-                Button("新規案件を作成…", systemImage: "plus") { showingNewProject = true }
+                Button("アプリを追加…", systemImage: "plus") { showingNewProject = true }
                     .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     .controlSize(.large)
                     .disabled(store.saveProblem != nil)
@@ -132,9 +132,9 @@ struct WorkspaceShell: View {
 
             if store.workspace.projects.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(onboardingFocus == .starting ? "アプリを登録して、最初の作業へ進みましょう。"
-                         : onboardingFocus == .checks ? "確認したいアプリを登録しましょう。"
-                         : "Mac App Storeへ配信するアプリを登録します。")
+                    Text(onboardingFocus == .starting ? "アプリを追加して、最初の作業へ進みましょう。"
+                         : onboardingFocus == .checks ? "確認したいアプリを追加しましょう。"
+                         : "Mac App Storeへ配信するアプリを追加します。")
                         .foregroundStyle(Color.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -237,14 +237,14 @@ struct WorkspaceShell: View {
     }
 
     private var sampleEntry: some View {
-        Button("サンプルで試す", systemImage: "play.rectangle", action: openSample)
+        Button("訓練モード", systemImage: "play.rectangle", action: openSample)
             .buttonStyle(.link)
-            .help("架空の案件で配信手順を試せます。")
+            .help("架空のアプリで配信の流れを試せます。ストアには何も送りません。")
     }
 
     private func loadRecovery(_ problem: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("配信案件を読み込めません", systemImage: "exclamationmark.triangle")
+            Label("アプリ一覧を読み込めません", systemImage: "exclamationmark.triangle")
                 .font(.largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($accessibilityFocus, equals: .loadProblem)
@@ -323,7 +323,7 @@ private struct DeliveryProjectEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(editing == nil ? "配信案件を作成" : "案件の基本情報を編集")
+            Text(editing == nil ? "アプリを追加" : "アプリの基本情報を編集")
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
 
@@ -380,7 +380,7 @@ private struct DeliveryProjectEditor: View {
                     Button("保存先をFinderで開く") { store.revealStorage() }
                         .buttonStyle(.link)
                 } else if creating {
-                    ProgressView("案件を保存中")
+                    ProgressView("保存中")
                         .controlSize(.small)
                 }
                 Spacer()
@@ -395,7 +395,7 @@ private struct DeliveryProjectEditor: View {
                         .buttonStyle(.borderedProminent).tint(.storeGateFill)
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button(editing == nil ? "案件を作成" : "変更を保存") { createProject() }
+                    Button(editing == nil ? "追加する" : "変更を保存") { createProject() }
                         .buttonStyle(.borderedProminent).tint(.storeGateFill)
                         .keyboardShortcut(.defaultAction)
                         .disabled(creating)
@@ -439,7 +439,7 @@ private struct DeliveryProjectEditor: View {
         projectIDsBeforeCreation = Set(store.workspace.projects.map(\.id))
         if !store.add(name: name, folder: folder.path(percentEncoded: false), bundleID: bundleID) {
             projectIDsBeforeCreation = nil
-            showProblem("案件を作成できませんでした。XcodeでBundle IDを確認し、半角英数字、ピリオド、ハイフンで入力してください。", at: .bundleID)
+            showProblem("アプリを追加できませんでした。XcodeでBundle IDを確認し、半角英数字、ピリオド、ハイフンで入力してください。", at: .bundleID)
         }
     }
 
