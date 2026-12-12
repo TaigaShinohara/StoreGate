@@ -90,9 +90,15 @@ struct LaunchTowerView: View {
                             .frame(width: 18)
                         Text(system.title)
                         Spacer(minLength: 8)
-                        Text(system.statusLabel).foregroundStyle(Color.subtle)
+                        Text(localNote(system) ? "ローカルでは" + system.statusLabel : system.statusLabel)
+                            .foregroundStyle(Color.subtle)
                     }
                     .font(.callout)
+                }
+                if flight.systems.contains(where: localNote) {
+                    Text("テスト配信の確認は記録済みです。「ローカルでは」と付く行は、この Mac 上の確認がまだ揃っていないことを示します。")
+                        .font(.caption).foregroundStyle(Color.subtle)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 let skipped = flight.systems.filter { $0.statusLabel == "対象外" }.map(\.title)
                 if flight.state != "launched" && !skipped.isEmpty {
@@ -115,6 +121,12 @@ struct LaunchTowerView: View {
                   FlightLog(url: workspace.appendingPathComponent("flight-seen.json")).claim(key) else { return }
             await liftOff()
         }
+    }
+
+    /// テスト配信の確認を記録した後に残る、手元の未確認。現在地は記録を優先して完了にするので、食い違いの理由をここで伝える。
+    private func localNote(_ system: Flight.System) -> Bool {
+        ["hopped", "recorded"].contains(flight.state) && system.id != "trial"
+            && ["pending", "partial", "blocked"].contains(system.status)
     }
 
     private func liftOff() async {

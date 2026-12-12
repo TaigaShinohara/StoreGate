@@ -945,8 +945,13 @@ struct SharedDeliveryView: View {
 
     /// The one thing to do now. Everything else lives under 詳細と操作.
     @ViewBuilder private func nextAction(_ release: SharedRelease, phase: String?, step: HandoffStep?, askIntake: Bool) -> some View {
-        WorkCard(title: "次にすること") {
-            if askIntake, let intake = release.intake {
+        // 残りの作業がないときは、完了済みの項目を「次にすること」として出さない。
+        let finished = !askIntake && (step.map { $0.state == "complete" } ?? false)
+        WorkCard(title: finished ? "完了" : "次にすること") {
+            if finished {
+                Text(phase == "production" ? "本番配信は完了しています" : "テスト配信は完了しています").font(.title3.bold())
+                    .storeGateCheckID("next-finished")
+            } else if askIntake, let intake = release.intake {
                 Text("最初の質問に答える").font(.title3.bold())
                 Button("質問に答える…") { openIntake(intake, release: release) }
                     .buttonStyle(.borderedProminent).tint(.storeGateFill).controlSize(.large)
@@ -960,10 +965,8 @@ struct SharedDeliveryView: View {
                     Button(showFullReason ? "短く表示" : "全文を表示") { showFullReason.toggle() }
                         .buttonStyle(.link)
                 }
-                if step.state != "complete" {
-                    Text("やること: \(step.resume_when)").textSelection(.enabled)
-                    primaryButton(release, phase: phase, step: step)
-                }
+                Text("やること: \(step.resume_when)").textSelection(.enabled)
+                primaryButton(release, phase: phase, step: step)
             } else {
                 Text(release.next ?? "").font(.title3.bold())
             }
