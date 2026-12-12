@@ -51,11 +51,46 @@ def remote_slug(repo):
     return f"{found.group(1)}/{found.group(2)}" if found else None
 
 
+SUPPORT_NAME = re.compile(r"support|サポート|contact|お問い合わせ", re.IGNORECASE)
+PAGE_SUFFIX = (".html", ".htm", ".md")
+
+
+def published_pages(repo):
+    """Policy and support pages already committed on a gh-pages branch, read from git objects only (no network).
+    Returns {"ref", "policy", "support"} for the first ref that has any, or None. A page on the branch looks published
+    but is not proof that the URL opens: that is `pages-check --url`."""
+    path = Path(repo)
+    if not path.is_dir():
+        return None
+    try:
+        _, refs = git(path, "for-each-ref", "--format=%(refname:short)", "refs/heads/gh-pages", "refs/remotes/*/gh-pages")
+        for ref in [line.strip() for line in refs.splitlines() if line.strip()]:
+            code, listing = git(path, "ls-tree", "-r", "--name-only", ref)
+            if code:
+                continue
+            names = [name for name in listing.splitlines() if name.lower().endswith(PAGE_SUFFIX)]
+            policy = [name for name in names if POLICY_NAME.search(Path(name).name)][:5]
+            support = [name for name in names if SUPPORT_NAME.search(Path(name).name) and name not in policy][:5]
+            if policy or support:
+                return {"ref": ref, "policy": policy, "support": support}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def published_message(found):
+    if not found:
+        return ""
+    names = "、".join(found["policy"] + found["support"])
+    return (f"{found['ref']} ブランチに公開済みらしいページがあります（{names}）。ネットワークは使っていないため、実際にURLが開くかは未確認です。"
+            "開くかどうかは `pages-check --url <URL>` で確認できます。")
+
+
 def inspect(repo):
     """Signals found locally, without the network: a GitHub remote, files that look like a published site or a policy,
     a gh-pages branch. They change which place is recommended. Whether the repository is public is not knowable here."""
     path = Path(repo)
-    signals = {"github_remote": False, "site_files": [], "policy_files": [], "gh_pages_branch": False}
+    signals = {"github_remote": False, "site_files": [], "policy_files": [], "gh_pages_branch": False, "published_pages": None}
     if not path.is_dir():
         return signals
     signals["github_remote"] = remote_slug(path) is not None
@@ -71,6 +106,7 @@ def inspect(repo):
     try:
         _, branches = git(path, "branch", "--all", "--list", "*gh-pages*")
         signals["gh_pages_branch"] = bool(branches)
+        signals["published_pages"] = published_pages(path)
     except (OSError, subprocess.SubprocessError):
         pass
     return signals
@@ -99,13 +135,16 @@ def plan_fact(facts=None):
 def recommend(repo):
     """What to suggest and why, from the local signals only. The default is always GitHub Pages: Enter alone takes it.
     A site that already looks published is marked as the recommendation instead, because there is nothing left to publish."""
-    signals = inspect(repo) if repo else {"github_remote": False, "site_files": [], "policy_files": [], "gh_pages_branch": False}
+    signals = inspect(repo) if repo else {"github_remote": False, "site_files": [], "policy_files": [], "gh_pages_branch": False,
+                                          "published_pages": None}
     fact = plan_fact()
     reasons = []
     place = DEFAULT_PLACE
     if signals["gh_pages_branch"] or "CNAME" in signals["site_files"]:
         reasons.append("このフォルダに、公開ページの設定らしきもの（gh-pagesブランチまたはCNAME）があります。すでに公開済みなら、そのURLを使うのが最短です。")
         place = "existing"
+        if signals["published_pages"]:
+            reasons.append(published_message(signals["published_pages"]))
     elif signals["policy_files"]:
         reasons.append("ポリシーの原稿らしきファイルがあります。公開済みでなければ、そのままGitHub Pagesで公開できます。")
     if signals["github_remote"]:
@@ -314,6 +353,9 @@ def check(repo, urls, fetch=probe):
     """Explicit network check. Reports whether the app repository looks public on GitHub and whether each URL opens.
     Contact addresses and credentials are never read. Nothing is saved."""
     result = {"repository": None, "urls": []}
+    found = published_pages(repo) if repo else None
+    if found:
+        result["local_published_pages"] = {**found, "note": published_message(found)}
     slug = remote_slug(repo) if repo else None
     if slug:
         code = fetch("https://github.com/" + slug)

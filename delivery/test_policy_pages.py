@@ -131,6 +131,21 @@ class SelectionTests(unittest.TestCase):
                           "features.purchases.no", "children.general", "contact.privacy", "support.lead", "support.contact"},
                          ids(values()))
 
+    def test_user_directed_traffic_is_not_called_device_only(self):
+        found = ids(values(data="user_directed"))
+        self.assertIn("collected.user_directed", found)
+        self.assertIn("collected.none", found)
+        self.assertNotIn("collected.local", found)
+        self.assertNotIn("collected.lead", found)
+
+    def test_an_unanswered_data_choice_is_never_read_as_device_only(self):
+        with self.assertRaises(ValueError):
+            state_from(values(data=None), {}, EMAIL, DATA["data_type_labels"])
+
+    def test_user_directed_with_ads_contradicts(self):
+        with self.assertRaises(ValueError):
+            state_from(values(data="user_directed", ads="yes"), {}, EMAIL, DATA["data_type_labels"])
+
     def test_analytics_with_named_purposes_and_services(self):
         found = ids(sent(), answers={"purposes": ["analytics"], "services": ["Example Analytics"]})
         self.assertLessEqual({"collected.lead", "collected.type.usage", "purposes.lead", "purposes.item.analytics",

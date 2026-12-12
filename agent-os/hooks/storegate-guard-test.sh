@@ -3640,6 +3640,14 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fleet", sys.argv[1]); fleet = importlib.util.module_from_spec(spec); spec.loader.exec_module(fleet)
 findings, summaries, coverages = fleet.parse_report(sys.stdin.read())
 sys.exit(1 if fleet.integrity_problem(int(sys.argv[2]), findings, summaries, coverages) else 0)' "$HERE/../../scripts/fleet-sweep.py" "$RC" && ok "R05 a report with a held finding passes Fleet Sweep's integrity check" || bad "R05 a report with a held finding passes Fleet Sweep's integrity check"
+# In-app privacy policy: a missing one asks for a rebuild, and a URL string, WebView or Intent target clears it.
+PD="$(mk_android_bad_privacy)"; OUT="$(bash "$GUARD" "$PD" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-MISSING-PRIVACY-POLICY' && echo "$OUT" | grep -q 'inside the app' && echo "$OUT" | grep -q 'rebuild' && ok "P01 no in-app policy says it needs a rebuild" || bad "P01 no in-app policy says it needs a rebuild"
+printf 'class Help { void open() { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/scriptlet/privacy.html"))); } }\n' > "$PD/app/src/main/Help.java"
+OUT="$(bash "$GUARD" "$PD" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-MISSING-PRIVACY-POLICY' && bad "P02 a policy URL string in the app clears the finding" || ok "P02 a policy URL string in the app clears the finding"
+rm -rf "$PD"
+
 waiver_ledger 2026-12-01 APPLE-MANIFEST-API-TYPES-EMPTY fixture
 OUT="$(run_waived)"; RC=$?
 has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^Waiver not applied. APPLE-MANIFEST-API-TYPES-EMPTY. expired on 2026-12-01' && [ "$RC" -eq 2 ] && ok "R05 an expired waiver holds nothing and says why" || bad "R05 an expired waiver holds nothing and says why (rc=$RC)"
