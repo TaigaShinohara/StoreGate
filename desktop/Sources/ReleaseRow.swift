@@ -15,7 +15,7 @@ extension ReleaseTone {
     }
 }
 
-/// 配信案件の一覧の1行。アイコン、名前（別名があれば別名）、対象、状況。
+/// アプリ一覧の1行。アイコン、名前（別名があれば別名）、対象、状況。
 struct ReleaseRow: View {
     let name: String
     let detail: String
@@ -67,8 +67,8 @@ struct LaunchStartButton: View {
             HStack(spacing: 12) {
                 Image(systemName: "paperplane.fill").font(.title).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("ローンチを始める").font(.title3.bold())
-                    Text("アプリを追加して打ち上げ準備へ").font(.caption)
+                    Text("アプリを追加").font(.title3.bold())
+                    Text("新しいロケットを発射台へ").font(.caption)
                 }
                 Spacer(minLength: 0)
             }

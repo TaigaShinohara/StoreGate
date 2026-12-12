@@ -43,9 +43,12 @@ import pages
 import products as catalog
 import start as guide
 from suggest import suggestions
+import dependencies
 import contacts
 import source_version
 import locale_check
+import health_terms
+import play_account
 import listing_copy
 import regions as distribution
 import testers
@@ -157,7 +160,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone distribution distribution_countries declarations sku categories copyright_holder base_territory products")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone distribution distribution_countries declarations sku categories copyright_holder base_territory products play_account")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -170,6 +173,8 @@ def profile_from(source):
                               ("price_type", {"free", "paid"})):
             if name in target and (target[name] not in allowed or name == "app_type" and platform != "android"):
                 raise ValueError(f"{name} の値を確認してください。")
+        if "play_account" in target and (target["play_account"] not in play_account.KIND_KEYS or platform != "android"):
+            raise ValueError("play_account には personal・organization・none のどれかを、Androidの対象に指定してください。")
         if "base_territory" in target and not re.fullmatch(r"[A-Z]{3}", str(target["base_territory"])):
             raise ValueError("base_territory には JPN のような3文字の地域IDを指定してください。")
         if "products" in target:
@@ -409,6 +414,20 @@ def record(db, release, name, digest, state, data):
         elif published:
             db.execute("INSERT OR IGNORE INTO evidence VALUES (?, 'published_record', '', 'pass', '{}', ?)",
                        (release["id"], now()))
+
+
+def account_restriction(release, target):
+    """The Play account kind against the saved `regulated` answer, for Android releases only."""
+    if release["platform"] != "android":
+        return None
+    values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
+    regulated = values.get("regulated") or (target.get("declarations") or {}).get("regulated")
+    return play_account.assess(target.get("play_account"), regulated)
+
+
+def account_field(release, target):
+    restriction = account_restriction(release, target)
+    return {"play_account_restriction": restriction} if restriction and restriction["state"] != "ok" else {}
 
 
 def finding(name, state, message, **extra):
@@ -995,6 +1014,11 @@ def attach_workflow(db, target, release, state, keys=None):
                 "testers", "blocked" if plan == "pending" else "pending",
                 "テスターが未定です（方針: " + {"self": "A 自分のアカウントだけ", "others": "B 知人・協力者も加える"}.get(plan, "未定") + "）。"
                 if plan == "pending" else "テスターのメールアドレスがまだ集まっていません。ストア画面に入力する直前に本人から受け取ります（保存しません）。"))
+    restriction = account_restriction(release, target)
+    if restriction and restriction["state"] != "ok":
+        state["checks"].append(finding("play_account", restriction["state"] if restriction["state"] == "blocked" else "pending",
+                                       restriction["message"], restricted=[row["code"] for row in restriction["restricted"]],
+                                       source_url=restriction.get("source_url", "")))
     if release["track"] == "production" and "contact_public" in target:
         chosen = contacts.decision(target)
         if chosen["public"] == "pending" or chosen["private"] == "pending":
@@ -1014,10 +1038,12 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding("listing_copy", message[0], message[1]))
     if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
         undecided = target.get("public_pages", "later") == "later"
+        published = pages.published_pages(profile_repo(db, release["id"]))
         state["checks"].append(finding(
             "public_pages", "blocked" if undecided else "pending",
             ("プライバシーポリシーとサポートページの置き場所が未定です。" if undecided else
-             "プライバシーポリシーとサポートページがまだ公開されていません。") + "決める・公開する期限は " + pages.WHEN))
+             "プライバシーポリシーとサポートページがまだ公開されていません。") + "決める・公開する期限は " + pages.WHEN
+            + (" " + pages.published_message(published) if published else "")))
     if release["platform"] == "android" and release["track"] == "production":
         access = conditions.get("production_access", {"value": "unknown"})
         if production_access_blocked(conditions):
@@ -2151,6 +2177,8 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
                        "operations": operation_statuses(db, release),
+                       **({"declaration_dependencies": dependencies.summary(dependencies.scan(profile["repo"], platform))}
+                          if platform == "android" and phase == "production" else {}),
                        **({"apple_results": state["apple_results"]} if state.get("apple_results") else {}),
                        **({"upload_plan": upload_plan(release)} if release.get("artifact") and platform == "android" else {}),
                        **({"testing": state["testing"]} if "testing" in state else {})}}
@@ -2386,6 +2414,9 @@ def parse():
     ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
     ids.add_argument("app", help="アプリID（プロファイルのid）")
     ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
+    kind = commands.add_parser("play-account", help="Google Playの開発者アカウントの種類（個人・組織）を登録済みアプリに足し、組織限定の申告との突き合わせを表示する")
+    kind.add_argument("app", help="アプリID（プロファイルのid）")
+    kind.add_argument("--set", choices=sorted(play_account.KIND_KEYS), help="種類を保存する。省略すると現在の登録と判定だけ表示")
     kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
     kickoff.add_argument("ids", nargs="+", metavar="ID")
     kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")
@@ -2649,6 +2680,20 @@ def execute(folder, db, args, *, already_locked=False):
             carried = replace_profile(db, args.app, profile, updated)
             return {"store_ids": {"app": args.app, "platforms": guide.id_guide(updated), "releases_updated": carried,
                                   "next": "`preflight <ID>` で、残りの不足項目を確認してください。"}}
+    if command == "play-account":
+        with lock(folder / (args.app + ".lock")):
+            profile = fetch(db, "profiles", args.app)
+            target = profile["targets"].get("android")
+            if not target:
+                raise ValueError("このアプリにはAndroidの対象がありません。")
+            if args.set:
+                target["play_account"] = args.set
+                save_config(db, "profiles", profile)
+            declared = (target.get("declarations") or {}).get("regulated")
+            return {"play_account": {"app": args.app, "account": target.get("play_account", "unknown"),
+                                     "regulated": declared, "assessment": play_account.assess(target.get("play_account"), declared),
+                                     "note": "申告の回答はプロファイルの初期回答です。版ごとの回答は `resume <ID>` と `play-script <ID>` が照合します。",
+                                     "source": play_account.PAGE}}
     if command == "fix-plan":
         if bool(args.id) == bool(args.repo):
             raise ValueError("対象版のIDか --repo のどちらか一つを指定してください。")
@@ -2816,7 +2861,8 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("引継ぎ元と引き継ぐ項目を両方指定してください。")
             if args.answers_json is None and not reuse:
                 conditions = saved_conditions(db, target, release)
-                return {"intake": observed_intake(release, target, conditions), "store_conditions": conditions_report(release, conditions)}
+                return {"intake": observed_intake(release, target, conditions), "store_conditions": conditions_report(release, conditions),
+                        **account_field(release, target)}
             if args.revision is not None and args.revision != report["revision"]:
                 raise ValueError("確認リストが更新されました。対象版を開き直し、差分を確認してください。")
             try:
@@ -2839,7 +2885,7 @@ def execute(folder, db, args, *, already_locked=False):
             save_config(db, "releases", release)
             request = argparse.Namespace(phase=None, prepare=True, store=False, device=None)
             result = resume_release(db, profile, release, request, folder, inspect_devices=False)
-            return {"intake": checklist(release, target), **result}
+            return {"intake": checklist(release, target), **account_field(release, target), **result}
         if command == "review-contact":
             from stores import Apple, review_contact_from_env
             if release["platform"] not in ("ios", "macos") or release["track"] != "production":
@@ -2872,7 +2918,12 @@ def execute(folder, db, args, *, already_locked=False):
             return {**Google(target).send_safety_labels(labels), **report,
                     "next": "Play Console の App content > Data safety で内容と提出状態を確認してください。"}
         if command == "suggest-answers":
-            return {"suggestions": suggestions(profile["repo"]),
+            health = health_terms.report(profile["repo"])
+            account = (play_account.assess(target.get("play_account"), "medical" if any(item["org_only"] for item in health["candidates"]) else None)
+                       if release["platform"] == "android" else {"state": "ok"})
+            return {"suggestions": suggestions(profile["repo"]), "health_candidates": health,
+                    "dependencies": dependencies.scan(profile["repo"], release["platform"]),
+                    **({"play_account_restriction": {**account, "message": "（候補に基づく参考）" + account["message"]}} if account["state"] != "ok" else {}),
                     "rule": "根拠を本人と確認してから `intake` で保存する。見つからないことは「なし」の根拠にしない。"}
         if command in ("play-script", "record-screen"):
             if release["platform"] != "android":
@@ -2880,7 +2931,10 @@ def execute(folder, db, args, *, already_locked=False):
             values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
             for key, value in (target.get("declarations") or {}).items():
                 values.setdefault(key, value)
-            screens = play_console_script(values, release, *play_listing_urls(release, target))
+            values["play_account"] = target.get("play_account")
+            screens = play_console_script(values, release, *play_listing_urls(release, target),
+                                          findings=dependencies.scan(profile["repo"]))
+            restriction = account_restriction(release, target)
             marks = {item["screen"]: fingerprint([readback_scope(target), item["enter"]]) for item in screens}
             if command == "record-screen":
                 note = args.note.strip()
@@ -2895,7 +2949,8 @@ def execute(folder, db, args, *, already_locked=False):
                 # 操作者の記録であって、ストアからの読み戻しではない。入力する値が変われば古くなる。
                 item["recorded"] = {"state": "recorded" if saved["mark"] == marks[item["screen"]] else "stale",
                                     "note": saved["note"], "time": row["time"]} if saved else None
-            return {"screens": screens,
+            return {"screens": screens, **account_field(release, target),
+                    **({"stop": restriction["message"]} if restriction and restriction["state"] == "blocked" else {}),
                     "rule": "画面を公式ページと照合し、違う場合は止めて報告する。保存後に readback を確認するまで完了にしない。"
                             "申告の同意と審査への送信は本人が行う。"}
         if command == "product-script":

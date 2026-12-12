@@ -7,7 +7,7 @@ import re
 import subprocess
 
 MINIFY = re.compile(r"(isMinifyEnabled|minifyEnabled)[\s=]+true")
-POLICY = re.compile(r"privacyPolicy|privacy-policy")
+POLICY = re.compile(r"[Pp]rivacy[_ -]?[Pp]olicy|PRIVACY_POLICY|https?://[^\"' )<>]*privacy|プライバシーポリシー")
 IGNORED = ("key.properties", "*.jks", "*.keystore")
 SECRET_FILES = re.compile(r"(^|/)(key\.properties|[^/]+\.(jks|keystore|p8|p12))$")
 
@@ -76,7 +76,7 @@ def proposals(repo):
     else:
         result.append(proposal(
             "GOOGLE-MISSING-PRIVACY-POLICY", "needed", "lib/",
-            "アプリ内にプライバシーポリシーへの導線が見つかりません。ストアの掲載とアプリ内の両方に必要です。",
+            "アプリ内にプライバシーポリシーへの導線が見つかりません。Googleはアプリの中にもリンクか本文を求めるため、掲載欄のURLだけでは直りません。追加したらビルドを作り直して、新しいリリースを上げる必要があります。",
             "設定または情報画面に「プライバシーポリシー」の行を置き、公開済みのポリシーURLを url_launcher で開く。"
             "URLは公開後に本人が確定し、定数名は privacyPolicyUrl にする。", owner=True))
     secrets = tracked_secrets(repo)

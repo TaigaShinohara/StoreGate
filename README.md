@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="assets/apple.png" alt="Apple" height="64" />&nbsp;&nbsp;&nbsp;<img src="assets/android.png" alt="Android" height="64" />
-
 # Launch Tower
 
 Get your release ready like a rocket on the pad. The Mac app was formerly called StoreGate; the CLI, hooks, data folder and repository keep the `storegate` name.
@@ -12,8 +10,8 @@ Stop getting your iOS and Android apps rejected. The enterprise reference and au
 
 Read it as a website at [taigashinohara.github.io/StoreGate](https://taigashinohara.github.io/StoreGate/).
 
-[![Apple App Store](https://img.shields.io/badge/Apple_App_Store-000000?logo=apple&logoColor=white)](https://developer.apple.com/app-store/review/guidelines/)
-[![Google Play](https://img.shields.io/badge/Google_Play-414141?logo=googleplay&logoColor=white)](https://play.google/developer-content-policy/)
+[![Apple App Store](https://img.shields.io/badge/Apple_App_Store-000000)](https://developer.apple.com/app-store/review/guidelines/)
+[![Google Play](https://img.shields.io/badge/Google_Play-414141)](https://play.google/developer-content-policy/)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-ready-000000?logo=anthropic&logoColor=white)](#how-you-actually-use-this)
 [![OpenRoots ORA 2.3](https://openroots.org/badge/ora.svg)](https://openroots.org/licenses/ora/2.3)
 [![CI](https://img.shields.io/github/actions/workflow/status/TaigaShinohara/StoreGate/ci.yml?branch=main&label=CI)](https://github.com/TaigaShinohara/StoreGate/actions)
@@ -437,7 +435,7 @@ Start with `python3 delivery/storegate.py update` before building or editing the
 | `scripts/accessibility-audit.py` | Continuous accessibility compliance audit (VoiceOver, Dynamic Type, Reduce Motion, contrast, TalkBack, touch targets). Runnable standalone, deliberately not wired into the guard hook |
 | `scripts/validate.py` | Validates that `data/rejection-patterns.json`, `data/detection-recipes.json`, and `data/regulatory-deadlines.json` stay internally consistent. Runs in CI |
 | `scripts/generate-references.py` | Regenerates `references/` from the pattern and recipe data, so the reference tree never drifts from the taxonomy |
-| `scripts/metadata-audit.py` | Audits the live store listing (name, subtitle, keywords, description, URLs) against the metadata rejection rules, with a propose and re validate loop. Every locale folder is audited on its own, filled from a fastlane `default/` folder and parent folders like fastlane does, and each finding names its locale. `--platform google` applies the Google Play limits and rules, and a fastlane `android` folder gets them automatically. It checks that every URL is a real http or https address, that an Apple listing has a support URL, and that a Google listing has a contact email. A large share of rejections live in the listing, not the code |
+| `scripts/metadata-audit.py` | Audits the live store listing (name, subtitle, keywords, description, URLs) against the metadata rejection rules, with a propose and re validate loop. Every locale folder is audited on its own, filled from a fastlane `default/` folder and parent folders like fastlane does, and each finding names its locale. `--platform google` applies the Google Play limits and rules, and a fastlane `android` folder gets them automatically. It checks that every URL is a real http or https address, that an Apple listing has a support URL, and that a Google listing has a contact email. A large share of rejections live in the listing, not the code. It also lists the counts a listing or a screenshot manuscript (`--claims-from`) states, to check against the source |
 | `scripts/install.sh` | One command install for Claude Code, and with `--tool` for Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Factory Droid, Auggie and Windsurf. `doctor` proves the hook blocks a submit command, `uninstall` removes it, `--version` prints the version |
 | `scripts/install_harness.py` | The part of the install for the tools other than Claude Code. Merges each tool's own config file and writes the OpenCode plugin |
 | `scripts/pull-metadata.sh` | Pulls the live App Store Connect listing into a metadata directory via the asc CLI, with the Play API path documented |
@@ -454,9 +452,9 @@ Treat the store reviewer as an adversarial integration test that runs once, on a
 
 Contributions are welcome and wanted. App store rules change constantly, and this playbook stays accurate only when many practitioners keep it current. Open an issue or a pull request, and look for issues labelled good first issue. See [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). The roadmap, every open deadline milestone, and what is in progress live on the [project board](https://github.com/users/mjmirza/projects/3). The one standard. every factual claim traces to a live Apple or Google source, and no guideline number or statistic is ever invented.
 
-## Logo attribution
+## Trademarks
 
-Apple and Android logos in this README are by [Flaticon](https://www.flaticon.com/) under the Flaticon free license. The Apple logo and the Android robot are trademarks of their respective owners and are used here only to indicate the platforms this playbook covers.
+App Store is a service mark of Apple Inc. Google Play is a trademark of Google LLC. Store names are used in text only, to say which platforms this playbook covers. No official logos, badges or icons are used. This project is independent and is not affiliated with, sponsored by, or approved by Apple Inc. or Google LLC.
 
 ## Credits
 

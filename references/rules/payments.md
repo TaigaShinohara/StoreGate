@@ -106,14 +106,14 @@ grep -rn 'SKProduct\|Product.purchase\|StoreKit' --include='*.swift' . && ! grep
 - Platform. both
 - Guideline or policy. Apple 3.1.1, Google gambling
 - Severity. high
-- What triggers it. Loot box, gacha, or random reward purchase present without odds disclosed before purchase.
+- What triggers it. Loot box, gacha, or random reward purchase present in an app with a purchase mechanism, without odds disclosed before purchase. Words in free, display-only content (a fortune draw with no billing) are not reported.
 - How to fix it. Disclose the odds for every random reward before the user purchases.
 - Detection signals. lootbox, loot box, gacha, random reward, mystery box
 
 How to detect.
 
 ```bash
-grep -rni 'lootbox\|loot box\|gacha\|mystery box\|random reward' .
+grep -rni 'lootbox\|loot box\|gacha\|mystery box\|random reward' . && grep -rn 'BillingClient\|StoreKit\|SKProduct' .
 ```
 
 ## BOTH-SUBSCRIPTION-HARD-CANCEL

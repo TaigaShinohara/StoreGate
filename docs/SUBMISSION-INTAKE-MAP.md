@@ -139,7 +139,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 
 | 画面／項目 | 必須・条件 | 最初に聞く質問 | 保存先 | 反映 | 推定 | 現状 | 出典 |
 |---|---|---|---|---|---|---|---|
-| Apple: App Privacy（収集の有無、データの種類、用途、ユーザーに紐づくか、トラッキングか） | 必須（新規と更新の提出に必要）。組み込んだ第三者のコードによる収集も対象 | データを端末の外に送るか。送るなら種類と用途。使っている SDK | D | ブラウザ（API は目次に見当たらない。未確認） | 可（依存関係とプライバシーマニフェストから下書き） | 一部（`data` を「端末内のみ／送る」の 2 択で聞くだけ。反映しない） | A5, A6, AA |
+| Apple: App Privacy（収集の有無、データの種類、用途、ユーザーに紐づくか、トラッキングか） | 必須（新規と更新の提出に必要）。組み込んだ第三者のコードによる収集も対象 | データを端末の外に送るか。送るなら種類と用途。使っている SDK | D | ブラウザ（API は目次に見当たらない。未確認） | 可（依存関係とプライバシーマニフェストから下書き） | 一部（`data` を「端末内のみ／個人データは集めないが利用者の操作で外部と通信する／送る」の 3 択で聞くだけ。反映しない） | A5, A6, AA |
 | Play: Data safety（収集・共有の有無、転送中の暗号化、削除の依頼手段、データの種類、用途） | 必須（クローズド、オープン、製品版）。内部テストだけなら不要。収集がなくても提出とプライバシーポリシーが要る | 上と同じ回答を共用 | D | API（`applications.dataSafety` に CSV の中身を送る）かブラウザ（CSV の取り込み） | 可（同上） | 一部（`data-safety` が CSV の形を検査して送る。回答の作成は手作業） | G2, GA |
 | Apple: Age Rating の質問票 | 必須。未設定のアプリは公開できない | 質問のカテゴリごとに「なし」を既定で示し、当てはまるものだけ選ぶ | D | API（`AgeRatingDeclaration`、32 属性） | 一部可（UGC、広告、Web 表示、チャットの有無） | 一部（`age` を 3 択で聞き、別に `apple_declarations.json` を手で書く二重入力） | A7, A8, AA |
 | Play: Content rating の質問票（メール、カテゴリ、質問） | 必須。未評価のアプリは削除されることがある | 上と同じ回答を共用。足りない質問だけ追加 | D。メールは S | ブラウザ（API の目次に見当たらない） | 一部可 | 一部（メールの方針だけ） | G1, G5, GA |
@@ -325,6 +325,8 @@ F は `data/store-submission-facts.json` です。項目ごとに、読んだペ
 ### 追加対応（2026-12-08）
 
 - 端末の外に送るデータの種類（Apple と Play の大分類）、トラッキング、追加の申告が要る分野（金融、健康、行政、ニュース、背景の位置情報、FGS）を `start` と版の確認リストで聞きます。登録済みの版にも未回答として出ます。App Privacy への API 反映はなく、画面で入力します。分類は 2026-12-08 に[Apple](https://developer.apple.com/app-store/app-privacy-details/) と [Google](https://support.google.com/googleplay/android-developer/answer/10787469) のページで確認しました。
-- `suggest-answers <ID>` がソースから根拠つきの下書きを出します。保存はせず、見つからないことを「なし」の根拠にしません。
+- `suggest-answers <ID>` がソースから根拠つきの下書きを出します。保存はせず、見つからないことを「なし」の根拠にしません。ヘルスアプリ申告の区分に当たりそうな語は、ファイルと行つきの候補（`health_candidates`）として返し、判定ではないと明示します。
+- `play-account <アプリID>` が Play の開発者アカウントの種類（個人・組織）を保存し、金融・医療・VPN・行政の申告との突き合わせを出します（個人アカウントでは否認されるため、`intake`・`play-script`・`resume` が止めます）。
+- 依存ライブラリから申告を拾います（2026-12-12）。`suggest-answers` と `start` が `dependencies` を、`resume` が `declaration_dependencies` を返し、ML Kit GenAI、広告SDK、Firebase、フォアグラウンドサービス権限などが効く申告と、提供元の公式ページに載るデータを示します。`play-script` はフォアグラウンドサービスの画面を追加します。規則は `data/dependency-declarations.json`（出典と読んだ日つき）にあります。
 - `record-screen` が `play-script` の画面の入力済みを記録します。ストアからの読み戻しではありません。
 - 残り: データの小分類と用途、子ども向けや投稿ありの場合の Apple の年齢制限（`apple_declarations.json` に手書き）、`product-script` の画面の記録。Play の本番は `draft` で送りません。送っても commit しない編集はストアに反映されず、commit は公開操作にあたるためです。

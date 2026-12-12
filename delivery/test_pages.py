@@ -35,6 +35,38 @@ class PagesTests(unittest.TestCase):
         self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app", "price_type": "free", "purchases": "no"})
         return self.start({"bundle_confirm": "yes", "framework": "flutter", "repo": str(self.repo), "distribution": "easy", **extra})
 
+    def gh_pages_repo(self, *names):
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.email", "t@example.com")
+        git(self.repo, "config", "user.name", "t")
+        (self.repo / "README.md").write_text("app", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "app")
+        git(self.repo, "checkout", "-q", "--orphan", "gh-pages")
+        git(self.repo, "rm", "-rqf", ".")
+        for name in names:
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text("<html></html>", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "pages")
+        git(self.repo, "checkout", "-q", "main")
+
+    def test_a_policy_page_on_the_gh_pages_branch_is_noticed_without_the_network(self):
+        self.gh_pages_repo("privacy.html", "support.html")
+        found = pages.published_pages(self.repo)
+        self.assertEqual("gh-pages", found["ref"])
+        self.assertEqual(["privacy.html"], found["policy"])
+        self.assertEqual(["support.html"], found["support"])
+        recommended = pages.recommend(self.repo)
+        self.assertEqual("existing", recommended["place"])
+        self.assertTrue(any("privacy.html" in reason for reason in recommended["reasons"]))
+        self.assertIn("local_published_pages", pages.check(self.repo, [], fetch=lambda url: 200))
+
+    def test_a_gh_pages_branch_without_policy_pages_is_not_called_published(self):
+        self.gh_pages_repo("index.html")
+        self.assertIsNone(pages.published_pages(self.repo))
+        self.assertIsNone(pages.published_pages(self.root / "missing"))
+
     def test_the_place_is_asked_right_after_the_app_folder_and_before_the_version(self):
         report = self.early()
         self.assertEqual("pages", report["round"]["key"])
