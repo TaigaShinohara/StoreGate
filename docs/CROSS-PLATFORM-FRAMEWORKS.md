@@ -77,7 +77,7 @@ The same four guard findings and two environment gaps came up on a first Flutter
 
 - `APPLE-EXPORT-COMPLIANCE-MISSING`. `ITSAppUsesNonExemptEncryption` is absent from `ios/Runner/Info.plist`. Whether the app uses non-exempt encryption is the owner's declaration, so the plan shows the key but does not decide it.
 - `ANDROID-R8-OPTIMIZATION-MISSING`. The release build type does not enable R8. Check the release build on a device after enabling it.
-- `GOOGLE-MISSING-PRIVACY-POLICY`. The app has no in-app link to the privacy policy. The URL is set by the owner once the page is published.
+- `GOOGLE-MISSING-PRIVACY-POLICY`. The app has no in-app link to the privacy policy. Setting the URL on the Play listing does not clear it: add the link (a URL string opened from Settings or Help, a WebView or an Intent) or the text inside the app, then rebuild and upload a new release. The URL is set by the owner once the page is published.
 - Signing files. `key.properties`, `*.jks` and `*.keystore` belong in `.gitignore`, and a tracked one is reported by name only.
 - `GOOGLE-TARGET-API` stays `NOT CHECKED` in the guard because Flutter does not state `targetSdk` in the source. StoreGate reads it from the signed AAB at build time and refuses a value below 36.
 - Environment. `python3 delivery/storegate.py doctor --platform android --platform ios` reports whether Flutter, Xcode, a JDK and the Android SDK are present, and says when the machine is not a Mac.

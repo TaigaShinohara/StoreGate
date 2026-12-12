@@ -42,7 +42,7 @@
     "APPLE-5.1.1-VAGUE-PURPOSE-STRING": "for k in NSCameraUsageDescription NSLocationWhenInUseUsageDescription NSPhotoLibraryUsageDescription NSContactsUsageDescription; do v=$(plutil -extract \"$k\" raw */Info.plist 2>/dev/null); echo \"$k = $v\"; done   # flag empty or generic values like 'required'",
     "APPLE-4.2-WEB-WRAPPER": "grep -rn 'WKWebView\\|loadRequest\\|Capacitor\\|Cordova' --include='*.swift' . | wc -l   # a high count with little native code is a thin wrapper",
     "APPLE-5.1.2-AI-NO-CONSENT-MODAL": "grep -rni 'api.openai.com\\|anthropic\\|generativelanguage\\|chat/completions' . && ! grep -rni 'consent' .",
-    "GOOGLE-MISSING-PRIVACY-POLICY": "grep -rn 'privacyPolicy\\|privacy-policy' . || echo 'set a privacy policy URL in the Play listing'",
+    "GOOGLE-MISSING-PRIVACY-POLICY": "grep -rniE 'privacy[_ -]?policy|https?://[^\"\\x27 ]*privacy' . || echo 'add an in-app policy link (rebuild needed) and set the URL in the Play listing'",
     "APPLE-ACCOUNT-DELETION-WEAK": "grep -rn 'deleteAccount\\|delete account' --include='*.swift' . && grep -rn 'mailto:\\|deactivate' --include='*.swift' .   # deletion must truly delete, not mailto or deactivate",
     "ANDROID-ACCOUNT-DELETION-URL": "grep -rn 'createAccount\\|signUp\\|register' --include='*.kt' --include='*.java' . && ! grep -rn 'deleteAccount\\|delete_account' .   # also set a data deletion URL in the Play listing",
     "APPLE-1.2-UGC-24H-ACTION": "grep -rni 'post\\|comment\\|upload\\|feed\\|community' --include='*.swift' . && ! grep -rni 'report\\|block user\\|EULA\\|moderation' --include='*.swift' .",

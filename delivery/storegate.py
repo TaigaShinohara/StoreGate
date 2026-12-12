@@ -929,10 +929,12 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding("listing_copy", message[0], message[1]))
     if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
         undecided = target.get("public_pages", "later") == "later"
+        published = pages.published_pages(profile_repo(db, release["id"]))
         state["checks"].append(finding(
             "public_pages", "blocked" if undecided else "pending",
             ("プライバシーポリシーとサポートページの置き場所が未定です。" if undecided else
-             "プライバシーポリシーとサポートページがまだ公開されていません。") + "決める・公開する期限は " + pages.WHEN))
+             "プライバシーポリシーとサポートページがまだ公開されていません。") + "決める・公開する期限は " + pages.WHEN
+            + (" " + pages.published_message(published) if published else "")))
     if release["platform"] == "android" and release["track"] == "production":
         access = conditions.get("production_access", {"value": "unknown"})
         if production_access_blocked(conditions):

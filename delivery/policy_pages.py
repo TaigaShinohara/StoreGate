@@ -25,7 +25,7 @@ UNREADABLE = "ポリシー文の資料を読み込めません。文面は未確
 LANGS = ("ja", "en")
 REQUIRED = (("ads", "広告"), ("data", "データの扱い"), ("account_creation", "アプリ内でのアカウント作成"),
             ("age", "対象年齢"), ("purchases", "アプリ内課金・支援購入"))
-CHOICES = {"ads": {"yes", "no"}, "data": {"local", "transmitted"}, "tracking": {"yes", "no"},
+CHOICES = {"ads": {"yes", "no"}, "data": {"local", "user_directed", "transmitted"}, "tracking": {"yes", "no"},
            "account_creation": {"yes", "no"}, "age": {"children", "general", "adults"},
            "purchases": {"yes", "no"}, "ai": {"yes", "no"}, "ugc": {"yes", "no"}}
 ANSWER_KEYS = {"developer", "services", "purposes", "accepts_requests", "deletion_days"}
@@ -160,15 +160,15 @@ def state_from(values, answers, email, type_labels):
         if code not in types:
             types.append(code)
     answered = {key: values[key] for key in CHOICES if values.get(key) in CHOICES[key]}
-    if data == "local" and "yes" in (answered.get("ads"), answered.get("tracking"), answered.get("account_creation")):
-        raise ValueError("「端末内のみ」と回答しているのに、広告・トラッキング・アカウント作成のどれかが「あり」です。"
+    if data in ("local", "user_directed") and "yes" in (answered.get("ads"), answered.get("tracking"), answered.get("account_creation")):
+        raise ValueError("端末外へ個人データを送らないと回答しているのに、広告・トラッキング・アカウント作成のどれかが「あり」です。"
                          "回答が食い違っているため、下書きを作れません。見直してください。")
     # `intake` leaves tracking out when the data stays on the device, so there is nothing to answer there: a "yes" is a
     # contradiction (above), and anything else is taken as the device-only answer already says it.
     return {"answers": answered, "data_types": types, "purposes": answers.get("purposes", []),
             "services": answers.get("services", []), "developer": answers.get("developer", ""), "email": email,
             "accepts_requests": answers.get("accepts_requests") is True, "deletion_days": answers.get("deletion_days"),
-            "nothing_collected": data == "local" and answered.get("ads") == "no" and answered.get("account_creation") == "no"
+            "nothing_collected": data in ("local", "user_directed") and answered.get("ads") == "no" and answered.get("account_creation") == "no"
             and answered.get("purchases") == "no" and answered.get("tracking", "no") == "no"}
 
 

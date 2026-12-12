@@ -1138,12 +1138,14 @@
       "guideline": "User Data",
       "title": "Missing privacy policy",
       "severity": "critical",
-      "detection": "No privacy policy URL set in the Play Console store listing while the app collects user data.",
+      "detection": "No privacy policy URL set in the Play Console store listing, or no link or text for the policy inside the app (Play Console Help answer 10144311).",
       "signals": [
         "privacyPolicy",
-        "privacy-policy"
+        "privacy-policy",
+        "privacy_policy",
+        "https://.../privacy"
       ],
-      "fix": "Publish a privacy policy and set its URL in the Play Console store listing."
+      "fix": "Publish a privacy policy, set its URL in the Play Console store listing, and add a link or the text inside the app (for example Settings or Help). The in-app part needs a rebuild and a new release."
     },
     {
       "id": "GOOGLE-PERM-ACCESSIBILITY-MISUSE",

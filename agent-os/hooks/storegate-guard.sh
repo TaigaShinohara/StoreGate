@@ -1496,8 +1496,11 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'firebase-analytics|com\.google\.android\.gms\.ads|appsflyer|com\.adjust|com\.facebook'; then
     finding high "GOOGLE-DATASAFETY-MISMATCH" "Analytics or ad SDK present. Verify the Data Safety form" "Declare every collection and sharing accurately. Data Safety mismatch is the top Google rejection." src 'firebase-analytics|com\.google\.android\.gms\.ads|appsflyer|com\.adjust|com\.facebook'
   fi
-  if ! grep_has 'privacyPolicy|privacy-policy'; then
-    finding high "GOOGLE-MISSING-PRIVACY-POLICY" "No privacy policy reference found" "Publish a privacy policy and set its URL in the Play Console store listing."
+  # An in-app policy is a link (a URL string, a WebView or an Intent opening it) or the text itself. Google asks for it
+  # inside the app as well as on the listing (Play Console Help answer/10144311), so a listing URL alone does not clear this.
+  POLICY_RE='[Pp]rivacy[_ -]?[Pp]olicy|PRIVACY_POLICY|https?://[^"'"'"' )<>]*privacy|プライバシー(ポリシー|policy)'
+  if ! grep_has "$POLICY_RE"; then
+    finding high "GOOGLE-MISSING-PRIVACY-POLICY" "No privacy policy inside the app" "Google requires the policy link or text inside the app as well as on the Play Console listing (Play Console Help answer 10144311). Add a screen, such as Settings or Help, that opens the policy URL or shows its text, then rebuild and upload a new release. Setting the URL on the listing alone does not fix this."
   fi
   # Application module/variant SDKs are checked individually. Comments, library
   # targets and a newer sibling can never conceal an old release target.
