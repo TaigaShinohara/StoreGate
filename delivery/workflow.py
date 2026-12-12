@@ -413,7 +413,11 @@ def environment_steps(rows):
     tasks = []
     for row in rows:
         name = row["name"]
-        if row.get("scope") == "build" and row["state"] != "pass":
+        if row.get("scope") == "build_host" and row["state"] != "pass":
+            tasks.append(step(name, row["title"], row.get("owner", "operator"), "waiting", row["message"],
+                              row["resume_when"]))
+            tasks[-1]["impact"] = "対象のローカルビルドは解消するまで待機します。"
+        elif row.get("scope") == "build" and row["state"] != "pass":
             tasks.append(step(name, row["title"], "operator", "waiting", row["message"],
                               "出力先と空き容量を確認して preflight を再実行する。"))
             tasks[-1]["impact"] = "対象のローカルビルドは空き容量を確認できるまで待機します。"

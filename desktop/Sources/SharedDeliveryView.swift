@@ -124,14 +124,15 @@ private struct SharedOperation: Decodable, Identifiable, Sendable {
 
     var title: String {
         ["store-status": "ストアの状況取得", "submit": "審査送信", "publish": "本番公開",
-         "upload-build": "ビルドのアップロード", "play-edit": "Google Playのテスト配信の編集"][action] ?? action
+         "upload-build": "ビルドのアップロード", "play-edit": "Google Playのテスト配信の編集",
+         "build": "ビルド"][action] ?? action
     }
 
     var status: String {
         remoteState ?? ["running": "実行中", "unknown": "結果未確定",
                         "requested": "依頼済み", "received": "ストアで受け付けを確認",
                         "verified": "保存内容を確認済み", "rejected": "拒否",
-                        "validated": "内容をチェック済み"][state] ?? state
+                        "validated": "内容をチェック済み", "failed": "失敗"][state] ?? state
     }
 }
 
@@ -172,6 +173,7 @@ private struct SharedResponse: Decodable, Sendable {
     let releases: [SharedRelease]?
     let legacy: [SharedRelease]?
     let error: String?
+    let build_stop: BuildStop?
     let message: String?
     let confirmation: String?
     let state: String?
@@ -185,6 +187,11 @@ private struct SharedResponse: Decodable, Sendable {
     let resume: Resumed?
     let approval_packet: ReleaseApprovalPacket?
     let test_workflow: [HandoffStep]?
+
+    /// 失敗したビルドの出力を残した場所。
+    struct BuildStop: Decodable, Sendable {
+        let log: String?
+    }
 
     struct Resumed: Decodable, Sendable {
         let id: String
@@ -200,6 +207,7 @@ private struct SharedResponse: Decodable, Sendable {
         let operations: [SharedOperation]?
         struct Progress: Decodable, Sendable {
             let message: String?
+            let log: String?
         }
     }
 }
@@ -265,6 +273,7 @@ struct SharedDeliveryView: View {
     @State private var busy = false
     @State private var listed = false
     @State private var message: String?
+    @State private var buildLog: String?
     @State private var pending: Approval?
     @State private var showEvidence = false
     @State private var evidenceCheck = "account"
@@ -589,6 +598,11 @@ struct SharedDeliveryView: View {
                     // 実行中の表示は現在地パネルが正本。閉じている間だけここに出す。
                     if busy && !(showJourney && hasRail) { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
                     if let message { Text(message).font(.callout).textSelection(.enabled) }
+                    if let buildLog, message != nil {
+                        Button("ビルドのログをFinderで表示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: buildLog)])
+                        }
+                    }
                     if let release = releases.first(where: { $0.id == selectedID }) {
                         details(release)
                     } else if !listed {
@@ -1336,6 +1350,7 @@ struct SharedDeliveryView: View {
         }
         busy = true
         message = nil
+        buildLog = nil
         var running = JourneyActivity(arguments: arguments)
         activity = running
         let checkingPreflight = arguments[0] == "preflight"
@@ -1374,6 +1389,7 @@ struct SharedDeliveryView: View {
                     if let report = decoded.approval_packet { packetReport = report }
                     return
                 }
+                buildLog = decoded.build_stop?.log ?? decoded.resume?.progress?.compactMap(\.log).first
                 if arguments[0] == "resume" {
                     message = decoded.error ?? decoded.resume?.local_issue ?? decoded.resume?.message
                         ?? decoded.resume?.progress?.compactMap(\.message).first

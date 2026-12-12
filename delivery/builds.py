@@ -32,16 +32,22 @@ ROOT = Path(__file__).resolve().parents[1]
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 
 
-def run(argv, cwd=None, timeout=120, env=None):
-    with subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+def run(argv, cwd=None, timeout=120, env=None, merge=False):
+    """merge=True keeps stderr in stdout in the order written. A timeout carries what was printed until then."""
+    with subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.PIPE,
                           env=env, start_new_session=True) as process:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            if isinstance(exc, subprocess.TimeoutExpired):
+                try:
+                    exc.output, exc.stderr = process.communicate(timeout=5)
+                except (subprocess.TimeoutExpired, OSError, ValueError):
+                    pass
             process.wait()
             raise
         return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
@@ -150,14 +156,36 @@ def declaration_source(repo):
     return result.hexdigest()
 
 
+WAITING = {
+    "wait": "待てば直ることがあります。",
+    "decision": "待っても直りません。人の判断か作業が必要です。",
+    "unknown": "待てば直るかは分かりません。",
+}
+
+
+class BuildStopped(ValueError):
+    """A build that did not start or did not finish, said so a person can act: cause, whether waiting helps,
+    the next step, the end of the output and where the log is."""
+
+    def __init__(self, code, cause, next_step, *, wait="unknown", details=(), excerpt=(), log=None):
+        lines = [f"原因: {cause}", WAITING[wait], f"次の一手: {next_step}", *details]
+        if excerpt:
+            lines += ["出力の末尾:", *("  " + row for row in excerpt)]
+        if log:
+            lines.append(f"ログ: {log}")
+        super().__init__("\n".join(lines))
+        self.info = {"code": code, "cause": cause, "wait": wait, "next": next_step,
+                     **({"excerpt": list(excerpt)} if excerpt else {}), **({"log": str(log)} if log else {})}
+
+
 @contextmanager
-def lock(path):
+def lock(path, busy=None):
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError("同じ操作が実行中です。状態を再表示してください。") from None
+            raise busy or ValueError("同じ操作が実行中です。状態を再表示してください。") from None
         yield
     finally:
         os.close(fd)
@@ -184,29 +212,83 @@ def disk_for(path):
     raise FileNotFoundError(path)
 
 
+BUILD_PROCESSES = re.compile(
+    rb"(?:^|/)(xcodebuild|swift-frontend|swift-build|ninja)(?:\s|$)|(GradleWrapperMain)|(flutter_tools\.snapshot).*\bbuild\b")
+PRESSURE_LEVELS = {b"2": "注意", b"4": "危険"}
+KEEP_OTHERS = "他のプロセスは止めません。"
+
+
+def busiest_processes(count=5):
+    """The names using the most resident memory, for reading only. Arguments are never read."""
+    try:
+        listed = run(["ps", "-axo", "rss=,comm="])
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    totals = {}
+    for line in listed.stdout.decode(errors="replace").splitlines() if not listed.returncode else ():
+        size, _, name = line.strip().partition(" ")
+        if size.isdigit() and name.strip():
+            name = os.path.basename(name.strip())
+            totals[name] = totals.get(name, 0) + int(size)
+    return sorted(totals.items(), key=lambda item: -item[1])[:count]
+
+
+def memory_problem():
+    """Why a build should not start because of memory, or None."""
+    if not (shutil.which("sysctl") and os.uname().sysname == "Darwin"):
+        return None
+    pressure = run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
+    level = pressure.stdout.strip()
+    if not pressure.returncode and level == b"1":
+        return None
+    if pressure.returncode or level not in PRESSURE_LEVELS:
+        return BuildStopped("memory_unknown", "Macのメモリプレッシャーを読み取れません（不明）。ビルドは始めていません。",
+                            "アクティビティモニタのメモリで状態を確認してから、再実行してください。")
+    busiest = busiest_processes()
+    return BuildStopped(
+        "memory_pressure",
+        f"Macのメモリプレッシャーが「{PRESSURE_LEVELS[level]}」（レベル{level.decode()}）です。ビルドは始めていません。",
+        "重い作業の終了を待ってから再実行してください。" + KEEP_OTHERS, wait="wait",
+        details=(["参考: メモリを多く使っている順（判断の材料です）",
+                  *(f"  {name} {size / 1024**2:.1f} GiB" for name, size in busiest)] if busiest else ()))
+
+
+def running_build_problem():
+    """Why a build should not start because another one is running, or None."""
+    processes = run(["ps", "-axo", "comm=,args="])
+    if processes.returncode:
+        return BuildStopped("builds_unknown", "実行中のビルドを確認できませんでした（不明）。ビルドは始めていません。",
+                            "他のビルドが動いていないことを確認してから、再実行してください。")
+    names = {"GradleWrapperMain": "Gradle", "flutter_tools.snapshot": "Flutter"}
+    found = set()
+    for line in processes.stdout.splitlines():
+        match = None if b"GradleDaemon" in line else BUILD_PROCESSES.search(line)
+        if match:
+            text = next(group for group in match.groups() if group).decode()
+            found.add(names.get(text, text))
+    if not found:
+        return None
+    return BuildStopped("build_running", f"別の実行中のビルドがあります（{'、'.join(sorted(found))}）。ビルドは始めていません。",
+                        "そのビルドが終わってから再実行してください。" + KEEP_OTHERS, wait="wait")
+
+
 @contextmanager
 def build_host(repo, outputs=()):
     scratch = temporary_path()
     if disk_for(scratch)[1] < BUILD_FREE_BYTES:
         raise ValueError("ビルド用の一時ディレクトリがあるボリュームの空き容量が10 GiBを下回っています。")
     path = scratch / f"storegate-build-{os.getuid()}.lock"
-    with lock(path):
+    busy = BuildStopped("build_running", "StoreGateの別のビルドが実行中です。ビルドは始めていません。",
+                        "そのビルドが終わってから再実行してください。", wait="wait")
+    with lock(path, busy):
         if disk_for(repo)[1] < BUILD_FREE_BYTES:
             raise ValueError("ビルド先の空き容量が10 GiBを下回っています。")
         for title, output in outputs:
             if disk_for(output)[1] < BUILD_FREE_BYTES:
                 raise ValueError(f"{title}の空き容量が10 GiBを下回っています。出力先を確認してください。")
-        if shutil.which("sysctl") and os.uname().sysname == "Darwin":
-            pressure = run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
-            if pressure.returncode or pressure.stdout.strip() != b"1":
-                raise ValueError("Macのメモリプレッシャーを確認してください。")
-        processes = run(["ps", "-axo", "comm=,args="])
-        if processes.returncode or any(
-            re.search(rb"(?:^|/)(xcodebuild|swift-frontend|swift-build|ninja)(?:\s|$)|GradleWrapperMain|flutter_tools\.snapshot.*\bbuild\b", line)
-            for line in processes.stdout.splitlines()
-            if b"GradleDaemon" not in line
-        ):
-            raise ValueError("実行中のビルドを確認し、完了後に再実行してください。")
+        for problem in (memory_problem, running_build_problem):
+            if stopped := problem():
+                raise stopped
         yield
 
 
