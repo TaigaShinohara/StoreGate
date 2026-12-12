@@ -18,11 +18,11 @@ struct ArchivePane: View {
         } else {
             WorkCard(title: "アーカイブの照合") {
                 LabeledContent("予定のBundle ID", value: project.bundleID)
-                LabeledContent("予定の版", value: "\(project.scope.version) · ビルド \(project.scope.build)")
+                LabeledContent("予定のバージョン", value: "\(project.scope.version) · ビルド \(project.scope.build)")
                 if inspecting { ProgressView("識別情報・署名・Sandboxを確認中…") }
                 if let error { WorkNotice(text: error) }
                 if !differences.isEmpty {
-                    WorkNotice(text: "このアーカイブは案件と一致しません。Xcodeの対象ターゲットと版を見て、選び直してください。")
+                    WorkNotice(text: "このアーカイブは追加したアプリと一致しません。Xcodeの対象ターゲットとバージョンを見て、選び直してください。")
                     ForEach(differences, id: \.self) { Text($0).textSelection(.enabled) }
                 }
                 if project.conflictsWithUploadedBuild {
@@ -86,7 +86,7 @@ struct ArchivePane: View {
                 .disabled(inspecting)
             if project.phase.editable {
                 DisclosureGroup("別のビルド番号に差し替える") {
-                    Text("旧ビルドに依存する確認が未確認に戻ります。掲載文そのものの監査結果は引き継ぎます。")
+                    Text("旧ビルドに依存する確認が未確認に戻ります。掲載文そのものの点検結果は引き継ぎます。")
                         .foregroundStyle(Color.subtle)
                     TextField("新しいビルド番号", text: $newBuild)
                     Button("新しいビルド番号を保存") {
@@ -123,7 +123,7 @@ struct ArchivePane: View {
                 differences = result.identity.differences(from: expected)
                 guard differences.isEmpty else { return }
                 guard store.current(project.id)?.identity == expected else {
-                    error = "配信する版の設定が変わりました。表示されている版で照合し直してください。"
+                    error = "配信するバージョンの設定が変わりました。表示されているバージョンで点検し直してください。"
                     return
                 }
                 store.update(project.id) { $0.recordArchive(result) }
