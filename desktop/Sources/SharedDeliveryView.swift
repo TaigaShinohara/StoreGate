@@ -309,6 +309,8 @@ struct SharedDeliveryView: View {
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
     @State private var jump = Jump()
+    /// 現在地から移動した直後だけ強調する見出しの ID。
+    @State private var highlighted: String?
 
     /// 読み込み中は進行表示を現在地に出すので残し、案件がないと分かったら出さない。
     private var hasRail: Bool { !listed || !releases.isEmpty }
@@ -393,7 +395,7 @@ struct SharedDeliveryView: View {
     private func row(id: String, app: String, detail: String, source: IconSource?,
                      status: (label: String, symbol: String, tone: ReleaseTone)) -> ReleaseRow {
         ReleaseRow(name: aliases[id] ?? app, detail: aliases[id] == nil ? detail : "\(app) · \(detail)",
-                   icon: source.flatMap { icons[$0.key] }, status: status)
+                   icon: source.flatMap { icons[$0.key] }, seed: id, status: status)
     }
 
     /// 配信案件と Mac 専用の案件を、同じ並びで扱う。
@@ -610,6 +612,14 @@ struct SharedDeliveryView: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                     proxy.scrollTo(jump.target, anchor: .top)
                 }
+                // 作業の行には行自身の強調があるので、区画の強調は出さない。
+                guard jump.step == nil else { return }
+                let target = jump.target
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { highlighted = target }
+                try? await Task.sleep(for: .milliseconds(1800))
+                if highlighted == target {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { highlighted = nil }
+                }
             }
             }
             }
@@ -618,7 +628,8 @@ struct SharedDeliveryView: View {
         // 案件がないうちは現在地に出すものがない。開閉の好みは変えない。
         .inspector(isPresented: Binding(get: { showJourney && hasRail },
                                         set: { if hasRail { showJourney = $0 } })) {
-            JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage)
+            JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage,
+                        releaseID: selectedID ?? "")
                 .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
         }
         .task { perform(["list"]) }
@@ -919,6 +930,7 @@ struct SharedDeliveryView: View {
             }
         }
         nextAction(release, phase: phase, step: nextStep, askIntake: askIntake)
+            .jumpHighlight(highlighted == "section-next")
             .id("section-next")
             .storeGateCheckID("section-next")
         DisclosureGroup("詳細と操作", isExpanded: $showDetails) {
@@ -1069,6 +1081,7 @@ struct SharedDeliveryView: View {
             TestingPane(testing: testing, releaseID: release.id, app: release.app, version: release.version,
                         build: release.build, busy: busy, save: perform)
                 .id(release.id)
+                .jumpHighlight(highlighted == "section-test")
                 .id("section-test")
                 .storeGateCheckID("section-test")
         }
@@ -1162,6 +1175,7 @@ struct SharedDeliveryView: View {
             }
             content()
         }
+        .jumpHighlight(id != nil && highlighted == id)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1493,5 +1507,13 @@ struct SharedDeliveryView: View {
         let result = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return result
+    }
+}
+
+private extension View {
+    /// 現在地から移動した先を一時的に見分けられるようにする。
+    func jumpHighlight(_ on: Bool) -> some View {
+        padding(on ? 8 : 0)
+            .background(on ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }

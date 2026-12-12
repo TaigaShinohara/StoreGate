@@ -120,6 +120,9 @@ struct JourneyRail: View {
     let subject: Subject?
     let activity: JourneyActivity?
     let openStage: (String) -> Void
+    /// 案件が替わると、クリックした段階の強調を外す。
+    var releaseID: String = ""
+    @State private var clicked: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -144,13 +147,15 @@ struct JourneyRail: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
+        .onChange(of: releaseID) { _, _ in clicked = nil }
+        .onChange(of: subject?.phase) { _, _ in clicked = nil }
         .storeGateCheckID("journey-rail")
     }
 
     @ViewBuilder private func journeyBody(_ journey: Journey) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(journey.stages) { stage in
-                Button { openStage(stage.key) } label: { row(stage, in: journey) }
+                Button { clicked = stage.key; openStage(stage.key) } label: { row(stage, in: journey) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(journey.spoken(stage))
                     .accessibilityHint("中央の該当する項目を表示します")
@@ -167,21 +172,34 @@ struct JourneyRail: View {
 
     private func row(_ stage: Journey.Stage, in journey: Journey) -> some View {
         let here = stage.key == journey.current
+        // 完了した段階は目立たせない。今いる段階が完了表示でも、そこは通常の濃さにする。
+        let finished = stage.state == "done" && !here && !stage.flagged
         return HStack(spacing: 8) {
             Image(systemName: stage.flagged ? "exclamationmark.circle" : stage.symbol)
-                .foregroundStyle(stage.state == "attention" || stage.flagged ? Color.warning : stage.state == "done" || here ? Color.primary : Color.subtle)
+                .foregroundStyle(stage.state == "attention" || stage.flagged ? Color.warning : here ? Color.primary : Color.subtle)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(stage.title).fontWeight(here ? .semibold : .regular)
+                    .foregroundStyle(finished ? Color.subtle : Color.primary)
                 // まだ先の段階は点線の輪で分かる。同じ言葉を段階の数だけ並べない。
-                if journey.place(stage) != "これから" {
+                if here {
+                    // 今いる段階は、アプリの主ボタンと同じ緑の札で示す。クリックした項目の青い塗りと混ざらない。
+                    Text(journey.place(stage)).font(.footnote.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(Color.storeGateFill, in: Capsule())
+                        .padding(.top, 3)
+                } else if journey.place(stage) != "これから" {
                     Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.warning : Color.subtle)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(6)
-        .background(here ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        // 完了した段階は、文字も記号もまとめて薄くする。
+        .opacity(finished ? 0.4 : 1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(stage.key == clicked ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .overlay { if here { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.storeGateFill.opacity(0.8), lineWidth: 1) } }
         .contentShape(Rectangle())
     }
 

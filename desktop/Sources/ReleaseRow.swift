@@ -20,7 +20,16 @@ struct ReleaseRow: View {
     let name: String
     let detail: String
     let icon: NSImage?
+    /// 仮アイコンの色を決める種。案件ごとに色が変わり、再描画では変わらない。
+    var seed: String = ""
     let status: (label: String, symbol: String, tone: ReleaseTone)
+
+    /// 文字列から決まる色。Swift の `hashValue` は起動ごとに変わるので使わない。
+    static func placeholderColor(_ seed: String) -> Color {
+        var hash: UInt64 = 5381
+        for byte in seed.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        return Color(hue: Double(hash % 360) / 360, saturation: 0.55, brightness: 0.95)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -30,10 +39,11 @@ struct ReleaseRow: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
                     // 仮アイコン。点線の枠と頭文字で、本物のアイコンではないと分かるようにする。
-                    RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                    let tint = Self.placeholderColor(seed.isEmpty ? name : seed)
+                    RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.28))
                         .overlay(RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                        .overlay(Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(Color.subtle))
+                            .strokeBorder(tint.opacity(0.9), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                        .overlay(Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(tint))
                 }
             }
             .frame(width: 36, height: 36)

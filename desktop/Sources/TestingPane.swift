@@ -43,9 +43,11 @@ struct TestObservation: Decodable, Identifiable, Sendable {
 
     var result: String {
         if identityUnconfirmed == true { return "バージョン違いのため再確認が必要" }
-        if let severity { return ["critical": "問題を確認 · 重大", "high": "問題を確認 · 高", "medium": "問題を確認 · 中"][severity] ?? "要確認" }
-        return ["pass": "確認済み", "waiting": "反映待ち"][outcome] ?? "要確認"
+        if let severity { return ["critical": "問題を確認 · 重大", "high": "問題を確認 · 高", "medium": "問題を確認 · 中"][severity] ?? "要対応" }
+        return ["pass": "確認済み", "waiting": "反映待ち"][outcome] ?? "要対応"
     }
+    /// 現在地の「要対応」と同じ色で示す対象。確認済み・反映待ちは含めない。
+    var needsAttention: Bool { identityUnconfirmed == true || !["pass", "waiting"].contains(outcome) }
     var symbol: String { identityUnconfirmed == true ? "exclamationmark.triangle" : ["pass": "checkmark.circle", "waiting": "hourglass"][outcome] ?? "exclamationmark.triangle" }
 
     var buildDetails: String? {
@@ -192,7 +194,7 @@ struct TestingPane: View {
         let items = others.flatMap { testing.stages[$0.rawValue] ?? [] }
         let problems = items.filter { $0.outcome != "pass" || $0.identityUnconfirmed == true }.count
         let recorded = others.filter { !(testing.stages[$0.rawValue] ?? []).isEmpty }.count
-        return "ほかの項目 \(others.count)件（記録あり \(recorded)件" + (problems > 0 ? "・要確認 \(problems)件）" : "）")
+        return "ほかの項目 \(others.count)件（記録あり \(recorded)件" + (problems > 0 ? "・要対応 \(problems)件）" : "）")
     }
 
     @ViewBuilder private func stageRow(_ stage: TestStage) -> some View {
@@ -232,6 +234,7 @@ struct TestingPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
             Label(title, systemImage: item.symbol)
+                .foregroundStyle(item.needsAttention ? Color.warning : Color.primary)
         }
         .storeGateCheckID("test-observation-\(item.id)")
     }
@@ -302,7 +305,7 @@ struct TestEntrySheet: View {
                     }
                     Picker("結果", selection: $outcome) {
                         Text("確認済み").tag("pass")
-                        Text("要確認").tag("blocked")
+                        Text("要対応").tag("blocked")
                         if stage == .availability { Text("ストアの反映待ち").tag("waiting") }
                     }
                     if stage == .qa && outcome == "blocked" {
