@@ -98,11 +98,11 @@ struct JourneyActivity: Equatable {
         if command == "resume", arguments.contains(where: { $0.hasPrefix("--device") }) { return "端末の読み取り" }
         if command == "approval-packet", arguments.contains("--baseline") { return "確認票の保存" }
         return [
-            "list": "一覧の読み込み", "prepare": "監査・準備", "resume": "自動でできる作業", "preflight": "始める前の確認",
+            "list": "一覧の読み込み", "prepare": "点検・準備", "resume": "自動でできる作業", "preflight": "始める前の確認",
             "approval-packet": "確認票の作成", "intake": "回答の保存", "attest": "確認結果の記録",
             "review-finding": "指摘の確認の記録", "record-readback": "端末の表示の記録",
             "record-test": "テスト結果の保存", "test-link": "テスト参加リンクの保存",
-            "register": "アプリ設定の読み込み", "release": "版の設定の読み込み", "qa": "登録したテスト",
+            "register": "アプリ設定の読み込み", "release": "バージョン設定の読み込み", "qa": "登録したテスト",
             "import-qa": "CIのテスト結果の読み込み", "capture": "スクリーンショットの撮影", "draft": "下書きの保存",
             "upload-build": "ビルドのアップロード", "review-draft": "審査の下書き作成", "build": "ビルド",
             "store-status": "審査と公開の状況の照会", "verify-publication": "公開の確認",
@@ -133,7 +133,7 @@ struct JourneyRail: View {
                     if let journey = subject.journey {
                         journeyBody(journey)
                     } else {
-                        Text("この版の現在地は、まだ読み取れません。").foregroundStyle(Color.subtle)
+                        Text("このバージョンの現在地は、まだ読み取れません。").foregroundStyle(Color.subtle)
                             .storeGateCheckID("journey-empty")
                     }
                 } else {

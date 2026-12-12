@@ -7,20 +7,20 @@ struct MacSourcePane: View {
     @State private var issue: String?
 
     var body: some View {
-        WorkCard(title: "Macソース監査") {
+        WorkCard(title: "Macソース点検") {
             WorkDetails(title: "検査対象と範囲") {
                 Text(project.folder).textSelection(.enabled)
-                Text("SDK設定、用途説明、HTTP接続先、ポリシー参照、Privacy Manifestの静的監査です。署名資格・実機・ストア申告は「手動確認」で確認します。")
+                Text("SDK設定、用途説明、HTTP接続先、ポリシー参照、Privacy Manifestの静的点検です。署名資格・実機・ストア申告は「手動確認」で確認します。")
                     .foregroundStyle(Color.subtle)
             }
             if let report = project.sourceReport {
-                WorkNotice(text: !report.complete ? "監査を完了できませんでした。下の理由を確認してください。"
-                           : report.blocked ? "提出前に直す指摘があります。修正後に再監査してください。"
-                           : "静的監査に重大な指摘はありません。手動確認へ進めます。",
+                WorkNotice(text: !report.complete ? "点検を完了できませんでした。下の理由を確認してください。"
+                           : report.blocked ? "提出前に直す指摘があります。修正後に再点検してください。"
+                           : "静的点検に重大な指摘はありません。手動確認へ進めます。",
                            symbol: report.complete && !report.blocked ? "checkmark.circle" : "exclamationmark.triangle",
                            shade: report.complete && !report.blocked ? .green : .orange)
                 if project.phase.editable && report.engineFingerprint != DeliveryAudit.sourceEngineFingerprint {
-                    WorkNotice(text: "監査ルールが更新されています。再監査してください。")
+                    WorkNotice(text: "点検ルールが更新されています。再点検してください。")
                 }
                 ForEach(report.issues, id: \.self) { Text($0) }
                 ForEach(Array(report.findings.enumerated()), id: \.offset) { _, finding in
@@ -38,7 +38,7 @@ struct MacSourcePane: View {
             }
             if let issue { WorkNotice(text: issue) }
             if project.phase.editable {
-                Button(project.sourceReport == nil ? "Macソース監査を実行" : "Macソースを再監査") { inspect() }
+                Button(project.sourceReport == nil ? "Macソース点検を実行" : "Macソースを再点検") { inspect() }
                     .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(running || store.saveProblem != nil)
                 if running { ProgressView("ソースを検査中…") }
             }

@@ -21,9 +21,9 @@ final class DeliveryStore: ObservableObject {
             workspace = try .read(url)
             loadProblem = nil
         } catch DeliveryWorkspace.WriteError.primaryMissing {
-            loadProblem = "案件ファイルが見つかりません。保存先とバックアップを確認してください。"
+            loadProblem = "保存ファイルが見つかりません。保存先とバックアップを確認してください。"
         } catch {
-            loadProblem = "案件ファイルを読み込めません。もう一度読み込むか、直前に保存した控えから復旧できます。元のファイルはそのままです。"
+            loadProblem = "保存ファイルを読み込めません。もう一度読み込むか、直前に保存した控えから復旧できます。元のファイルはそのままです。"
         }
         hasBackup = DeliveryWorkspace.hasBackup(url)
     }
@@ -52,14 +52,14 @@ final class DeliveryStore: ObservableObject {
             guard previous != change else { continue }
             if let index = merged.projects.firstIndex(where: { $0.id == change.id }) {
                 guard merged.projects[index] == previous else {
-                    saveProblem = "同じ案件が別のLaunch Towerで更新されています。上書きしていません。この画面の入力を控えてから、保存先を確認してください。"
+                    saveProblem = "同じアプリが別のLaunch Towerで更新されています。上書きしていません。この画面の入力を控えてから、保存先を確認してください。"
                     return
                 }
                 merged.projects[index] = change
             } else if previous == nil {
                 merged.projects.insert(change, at: 0)
             } else {
-                saveProblem = "別のLaunch Towerで案件が変更されています。現在の入力はこの画面に保持しています。"
+                saveProblem = "別のLaunch Towerでアプリの情報が変更されています。現在の入力はこの画面に保持しています。"
                 return
             }
         }
@@ -148,7 +148,7 @@ final class DeliveryStore: ObservableObject {
             if case DeliveryWorkspace.WriteError.conflict = error {
                 saveProblem = "別のLaunch Towerで新しい保存が見つかりました。上書きせず入力を保持しています。「保存を再試行」で競合しない変更を保存できます。"
             } else if case DeliveryWorkspace.WriteError.primaryMissing = error {
-                saveProblem = "元の案件ファイルが見つからないため上書きしていません。保存先に元のファイルを戻してから再試行してください。"
+                saveProblem = "元の保存ファイルが見つからないため上書きしていません。保存先に元のファイルを戻してから再試行してください。"
             } else {
                 saveProblem = "変更を保存できませんでした。表示しているのは最後に保存できた内容です。「保存を再試行」で変更を保存できます。"
             }

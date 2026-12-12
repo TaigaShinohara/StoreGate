@@ -17,7 +17,7 @@ struct ChecksPane: View {
 
     var body: some View {
         Picker("確認の種類", selection: $section) {
-            Text("ソース監査").tag(0)
+            Text("ソース点検").tag(0)
             Text("適用ルール").tag(1)
             Text("手動確認").tag(2)
         }
@@ -239,7 +239,7 @@ struct ListingPane: View {
                 }
             }
             if project.report(for: language) != nil && report == nil {
-                WorkNotice(text: "監査ルールが更新されたため、この原稿を再検査してください。保存した原稿は保持しています。")
+                WorkNotice(text: "点検ルールが更新されたため、この原稿を再点検してください。保存した原稿は保持しています。")
             }
             editor.id(language)
             actions
@@ -247,14 +247,14 @@ struct ListingPane: View {
         }
         .alert("この掲載言語を削除しますか？", isPresented: Binding(get: { localeToRemove != nil }, set: { if !$0 { localeToRemove = nil } })) {
             Button("キャンセル", role: .cancel) { localeToRemove = nil }
-            Button("原稿と監査結果を削除", role: .destructive) {
+            Button("原稿と点検結果を削除", role: .destructive) {
                 guard let locale = localeToRemove else { return }
                 store.update(project.id) { $0.removeLocale(locale) }
                 if store.saveProblem == nil { selectedLanguage = project.scope.locale; localeToRemove = nil }
             }
         } message: {
             let locale = localeToRemove ?? language
-            Text("\(StoreLocales.label(locale)) の原稿と監査結果を削除します。アプリ名：\(project.draft(for: locale).name)。主要掲載言語は残ります。")
+            Text("\(StoreLocales.label(locale)) の原稿と点検結果を削除します。アプリ名：\(project.draft(for: locale).name)。主要掲載言語は残ります。")
         }
         .onChange(of: language) { _, _ in
             issue = nil
@@ -340,7 +340,7 @@ struct ListingPane: View {
     @ViewBuilder private var result: some View {
         if let issue { WorkNotice(text: issue) }
         if let report {
-            WorkNotice(text: report.blocked ? "提出前に直す指摘があります。" : "掲載文の静的監査に重大な指摘はありません。",
+            WorkNotice(text: report.blocked ? "提出前に直す指摘があります。" : "掲載文の静的点検に重大な指摘はありません。",
                        symbol: report.blocked ? "exclamationmark.triangle" : "checkmark.circle",
                        shade: report.blocked ? .orange : .green)
             WorkDetails(title: "検査範囲と日時") {

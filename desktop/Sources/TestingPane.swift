@@ -328,7 +328,7 @@ struct TestEntrySheet: View {
                             }
                         }
                     }
-                    TextField("結果の根拠", text: $note, axis: .vertical).lineLimit(2...4)
+                    TextField("結果の点検記録", text: $note, axis: .vertical).lineLimit(2...4)
                         .storeGateCheckID("test-note")
                 }
                 .formStyle(.columns)
