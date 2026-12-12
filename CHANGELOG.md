@@ -4,6 +4,11 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `start` keeps the Play developer account kind on the Android target, and the new `play-account <app id> [--set personal|organization|none]` adds it to a registered app. A personal account that holds a declaration only an organization may make (finance, medical or human subjects research, VpnService, government) is stopped before review: `intake`, `play-script` and `resume` say so with Google's page, and `start` notes it first. The facts are in `data/play-account-restrictions.json`, read from Play Console Help on 12 December 2026. The `regulated` answer gains `medical` and `vpn`; `health` now means health and fitness and only prompts a check.
+- `suggest-answers` returns `health_candidates`: words matching the Health apps declaration categories (`data/health-declaration-terms.json`) with file and line, labelled as candidates and not a decision.
+
 ### Changed
 
 - Guard false positives on a Flutter app with vendored plugins. The iOS checks no longer read Android files and the Android checks no longer read Apple files (an Android rule fired on a macOS plugin's Swift, an Apple rule on an Android plugin's Java). `AD_ID` is matched as a whole token, so `THREAD_IDENTIFIER` is no longer the advertising ID. Objective-C and C code inside an `#if` that the plugin's `Package.swift` or the Podfile rules out is not read as an API use; an undecided condition stays live. `docs/CROSS-PLATFORM-FRAMEWORKS.md` describes the three rules.

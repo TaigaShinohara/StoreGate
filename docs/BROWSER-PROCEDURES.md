@@ -114,7 +114,7 @@ The list below is what `start` prints as `procedures`, each with the store page 
 
 After saving a screen and reading it back, run `record-screen <ID> --screen <name> --note <what was seen>`; `play-script` then shows it as `recorded`, or `stale` once the values change.
 
-Run `python3 delivery/storegate.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. Nothing it returns is recorded as done.
+Run `python3 delivery/storegate.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. If it returns `stop` or an `account_restriction`, the Play account kind cannot make that declaration: do not enter it and tell the person (see `play-account`). Nothing it returns is recorded as done.
 
 | Order | Screen | Answers used |
 |---|---|---|
