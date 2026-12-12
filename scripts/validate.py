@@ -245,6 +245,7 @@ def main():
     validate_lead_times()
     validate_pages_hosting()
     validate_store_contacts()
+    validate_play_account_data()
     validate_dependency_declarations()
     validate_submission_facts()
     validate_distribution_regions()
@@ -394,6 +395,63 @@ def validate_store_contacts():
                 warnings.append(f"contact fact '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {d['source_url']}")
 
 
+PLAY_ACCOUNT_FILE = os.path.join(ROOT, "data", "play-account-restrictions.json")
+HEALTH_TERMS_FILE = os.path.join(ROOT, "data", "health-declaration-terms.json")
+
+
+def check_read_day(label, entry, did):
+    """A verified entry carries the day its page was read and a note on what was read; an unverified one states nothing."""
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    if not str(entry.get("source_url") or "").startswith("https://"):
+        errors.append(f"{label} '{did}' has a source_url that is not an https address")
+    if entry.get("status", "verified") == "unverified":
+        if "verified_on" in entry:
+            errors.append(f"{label} '{did}' is unverified but states a read date")
+        return
+    if not str(entry.get("source_note") or "").strip():
+        errors.append(f"{label} '{did}' needs a source_note saying what was read")
+    day = parse_day(entry.get("verified_on"))
+    if not day:
+        errors.append(f"{label} '{did}' needs verified_on as YYYY-MM-DD")
+    elif day > today:
+        errors.append(f"{label} '{did}' has verified_on {day} in the future")
+    elif (today - day).days > SOURCE_STALE_DAYS:
+        warnings.append(f"{label} '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {entry['source_url']}")
+
+
+def validate_play_account_data():
+    """Organization-only declarations and the health category words: each is tied to Google's page and the day it was read."""
+    try:
+        with open(PLAY_ACCOUNT_FILE, encoding="utf-8") as f:
+            entries = json.load(f)["restrictions"]
+        with open(HEALTH_TERMS_FILE, encoding="utf-8") as f:
+            terms = json.load(f)
+    except Exception as e:
+        errors.append(f"Failed to parse play-account-restrictions.json or health-declaration-terms.json: {e}")
+        return
+    seen = set()
+    for d in entries:
+        did = d.get("code", "?")
+        if did in seen:
+            errors.append(f"restriction '{did}' is listed twice")
+        seen.add(did)
+        for key in ("code", "declaration_screen", "level", "status", "title", "fact", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"restriction '{did}' is missing {key}")
+        if d.get("level") not in ("required", "check"):
+            errors.append(f"restriction '{did}' has level '{d.get('level')}', must be required or check")
+        if d.get("status") not in ("verified", "unverified"):
+            errors.append(f"restriction '{did}' has status '{d.get('status')}', must be verified or unverified")
+        check_read_day("restriction", d, did)
+    check_read_day("health terms", terms, "file")
+    seen = set()
+    for c in terms.get("categories", []):
+        cid = c.get("id", "?")
+        if cid in seen:
+            errors.append(f"health category '{cid}' is listed twice")
+        seen.add(cid)
+        if not c.get("terms") or not str(c.get("definition") or "").strip() or not isinstance(c.get("org_only"), bool):
+            errors.append(f"health category '{cid}' needs terms, a definition and a boolean org_only")
 DEPENDENCY_RULES = os.environ.get("DEPENDENCY_DECLARATIONS_FILE", os.path.join(ROOT, "data", "dependency-declarations.json"))
 DEPENDENCY_ANSWER_KEYS = ("ads", "data", "data_types", "tracking", "regulated", "ai", "ugc", "account_creation", "purchases")
 
@@ -1102,7 +1160,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "dependency-declarations.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

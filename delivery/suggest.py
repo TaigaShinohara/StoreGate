@@ -24,6 +24,7 @@ RULES = (
     (r"openai|anthropic|google_generative_ai|generativeai|firebase_ai|firebase_vertexai", {"ai": "yes"}),
     (r"android\.permission\.ACCESS_(FINE|COARSE)_LOCATION|NSLocation\w*UsageDescription", {"data_types": "location"}),
     (r"android\.permission\.ACCESS_BACKGROUND_LOCATION|NSLocationAlways", {"regulated": "background_location"}),
+    (r"android\.permission\.BIND_VPN_SERVICE|android\.net\.VpnService", {"regulated": "vpn"}),
     (r"android\.permission\.FOREGROUND_SERVICE", {"regulated": "foreground_service"}),
     (r"android\.permission\.READ_CONTACTS|NSContactsUsageDescription", {"data_types": "contacts"}),
     (r"android\.permission\.READ_CALENDAR|NSCalendars\w*UsageDescription", {"data_types": "calendar"}),

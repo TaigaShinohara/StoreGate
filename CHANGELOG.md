@@ -6,6 +6,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `start` keeps the Play developer account kind on the Android target, and the new `play-account <app id> [--set personal|organization|none]` adds it to a registered app. A personal account that holds a declaration only an organization may make (finance, medical or human subjects research, VpnService, government) is stopped before review: `intake`, `play-script` and `resume` say so with Google's page, and `start` notes it first. The facts are in `data/play-account-restrictions.json`, read from Play Console Help on 12 December 2026. The `regulated` answer gains `medical` and `vpn`; `health` now means health and fitness and only prompts a check.
+- `suggest-answers` returns `health_candidates`: words matching the Health apps declaration categories (`data/health-declaration-terms.json`) with file and line, labelled as candidates and not a decision.
 - `data/dependency-declarations.json` and `delivery/dependencies.py`: dependencies (ML Kit GenAI and other ML Kit features, Google Mobile Ads, Firebase Analytics and Crashlytics, `FOREGROUND_SERVICE_*` and `INTERNET` permissions) point to the declarations they change, with the provider's own data disclosure page and the day it was read. `suggest-answers`, `start` and `resume` show them; nothing is saved as an answer. `play-script` adds the foreground service screen (type, description, user impact, demonstration video link) and dependency-based items on the content rating and Data safety screens. `scripts/validate.py` checks the file.
 
 ### Changed
