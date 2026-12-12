@@ -6,12 +6,20 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `start --app <ID> --missing` lists the `start` questions a registered app has not answered, and with `--answers-json` adds only those answers to the profile. A value already saved is never changed (it is listed in `kept_unchanged`). It covers the questions whose answers a profile target keeps (language, price type, testers, contacts, listing copy, distribution, declarations, pages place, Apple category and copyright holder).
+- `archive <ID>` takes a release out of `list` and the all-apps `resume` and `prepare` (`--app` takes every release of an app; `--restore` brings it back). `--delete` only shows the plan; the ledger rows of a release are removed only when `--confirm-delete` repeats the same ID. The profile and the files are never removed.
+- A registered version that differs from the source's version (Gradle `versionName`, `Info.plist` `CFBundleShortVersionString` or `MARKETING_VERSION`, `pubspec.yaml` `version`) is reported as `version_warnings` by `release` and `record-readback`. It warns only; nothing is blocked or changed.
+- `resume` reports `locale_warnings` when the language folders under `listing/<platform>/` and the profile's `locales` differ, using the codes in `data/store-locales.json` (a folder written in the other store's code is named).
 - `record-store-state <ID> <item> --value --source` takes work finished on a store's own screens (declarations, listing text, release state, pricing) into the ledger as `store_console_readback` evidence, which `resume` reads. Declarations feed the existing store conditions, the release state feeds the store readback, and `listing_text` goes stale when the local listing changes.
 - `approval-packet` works for internal and closed test tracks, and lists the readings taken from store screens.
 - A build that was uploaded to a store but is gone from this machine is the `artifact` state `no_local_copy` ("控えなし"), distinct from a missing or unregistered build.
 - `start` keeps the Play developer account kind on the Android target, and the new `play-account <app id> [--set personal|organization|none]` adds it to a registered app. A personal account that holds a declaration only an organization may make (finance, medical or human subjects research, VpnService, government) is stopped before review: `intake`, `play-script` and `resume` say so with Google's page, and `start` notes it first. The facts are in `data/play-account-restrictions.json`, read from Play Console Help on 12 December 2026. The `regulated` answer gains `medical` and `vpn`; `health` now means health and fitness and only prompts a check.
 - `suggest-answers` returns `health_candidates`: words matching the Health apps declaration categories (`data/health-declaration-terms.json`) with file and line, labelled as candidates and not a decision.
 - `data/dependency-declarations.json` and `delivery/dependencies.py`: dependencies (ML Kit GenAI and other ML Kit features, Google Mobile Ads, Firebase Analytics and Crashlytics, `FOREGROUND_SERVICE_*` and `INTERNET` permissions) point to the declarations they change, with the provider's own data disclosure page and the day it was read. `suggest-answers`, `start` and `resume` show them; nothing is saved as an answer. `play-script` adds the foreground service screen (type, description, user impact, demonstration video link) and dependency-based items on the content rating and Data safety screens. `scripts/validate.py` checks the file.
+
+### Changed
+
+- `record-store-conditions` names the missing profile field (`store_id`, `provider`) and what to give for it.
 
 ### Changed
 

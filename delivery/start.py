@@ -998,3 +998,109 @@ def apply_ids(profile, values):
         if target["platform"] == "android" and not target.get("store_id"):
             target["store_id"] = target["bundle"]
     return updated
+
+
+# 登録済みのアプリに、後から加わった質問だけを足す（`start --app <ID> --missing`）。
+# 答えがプロファイルの対象ストアに保存される質問だけが対象で、すでに保存した値は上書きしない。
+SAME_KEY = ("default_language", "app_type", "price_type", "sku", "copyright_holder", "base_territory", "distribution",
+            "tester_plan", "tester_count", "tester_emails", "listing_copy", "listing_languages", "listing_tone",
+            "contact_public", "contact_private", "contact_ready")
+RENAMED = {"public_pages": "pages_place", "public_pages_status": "pages_status", "public_pages_connect": "pages_connect"}
+LISTS = {"categories": "apple_category", "distribution_countries": "distribution_countries"}
+
+
+def _saved_answers(profile):
+    """プロファイルに保存済みの答えを、質問のキーで返す（質問ごとに最初に見つかった値）。"""
+    found = {}
+    for target in profile["targets"].values():
+        for key in SAME_KEY:
+            if target.get(key) not in (None, ""):
+                found.setdefault(key, target[key])
+        for key, name in RENAMED.items():
+            if target.get(key):
+                found.setdefault(name, target[key])
+        for key, name in LISTS.items():
+            if target.get(key):
+                found.setdefault(name, ",".join(target[key]))
+        for key, value in target.get("declarations", {}).items():
+            found.setdefault(key, value)
+        if target.get("locales"):
+            found.setdefault("locales", ",".join(target["locales"]))
+    return found
+
+
+TRACKED = (*SAME_KEY, *RENAMED.values(), *LISTS.values(), *APP_DECLARATIONS, "locales")
+
+
+def _identity_values(profile, release):
+    targets = profile["targets"]
+    values = {"platforms": ",".join(targets), "name": profile["name"], "repo": profile["repo"],
+              "framework": next(iter(targets.values()))["build_method"], "bundle_confirm": "yes",
+              "version": release["version"], "build": release["build"]}
+    apple = [target["bundle"] for platform, target in targets.items() if platform != "android"]
+    android = targets.get("android", {}).get("bundle")
+    values["bundle"] = apple[0] if apple else android
+    if apple and android:
+        values["package_name"] = android if android != apple[0] else SAME
+    return values
+
+
+def missing_questions(profile, release):
+    saved = _saved_answers(profile)
+    values = {**_identity_values(profile, release), **saved}
+    return values, [recommended_pages(item, values) for _, _, items in ROUNDS for item in items
+                    if item["key"] in TRACKED and item["key"] not in saved and applies(item, values)]
+
+
+def missing_report(profile, release):
+    _, questions = missing_questions(profile, release)
+    return {"app": profile["id"], "missing": questions,
+            "next": ("`start --app %s --missing --answers-json '{...}'` で答えると、まだ答えていない項目だけがプロファイルへ足されます。"
+                     "すでに保存した値は変わりません。" % profile["id"]) if questions else "足りない質問はありません。"}
+
+
+def apply_missing(profile, release, answers):
+    """未回答の質問への答えを、プロファイルへ足す。答え済みの項目は、聞かず・変えず・結果に出す。"""
+    values, questions = missing_questions(profile, release)
+    asked = {item["key"] for item in questions}
+    if not isinstance(answers, dict) or not answers:
+        raise ValueError("表示された質問の項目だけを回答してください。")
+    unknown = answers.keys() - FIELDS.keys()
+    if unknown:
+        raise ValueError("表示された質問の項目だけを回答してください。")
+    kept = sorted(key for key in answers if key not in asked)
+    fresh = {key: answers[key] for key in answers if key in asked}
+    updated = json.loads(json.dumps(profile))
+    if not fresh:
+        return updated, [], kept
+    merged = dict(values)
+    for key in sorted(fresh, key=lambda name: 0 if name in ("default_language", "locales") else 1):
+        merged[key] = clean(key, fresh[key], merged)
+    # 既定の言語が未回答でも files() を組み立てられるよう仮の値を置く。仮の値は保存しない（fresh にない項目は足さない）。
+    if merged.get("default_language", PENDING) == PENDING:
+        merged["default_language"] = "ja"
+    _, built, _ = files(merged)
+    added = []
+    for platform, target in built["targets"].items():
+        current = updated["targets"][platform]
+        for key, value in target.items():
+            if key in ("bundle", "build_method", "build_command", "locales", "store_id"):
+                continue
+            if key == "declarations":
+                for name, answer in value.items():
+                    if name in fresh and name not in current.setdefault("declarations", {}):
+                        current["declarations"][name] = answer
+                        added.append(f"{platform}.declarations.{name}")
+            elif key not in current and _source_key(key) in fresh:
+                current[key] = value
+                added.append(f"{platform}.{key}")
+    return updated, added, kept
+
+
+def _source_key(target_key):
+    for name, question_key in {**RENAMED, **LISTS}.items():
+        if target_key == name:
+            return question_key
+    if target_key in ("default_language",):
+        return "default_language"
+    return target_key
