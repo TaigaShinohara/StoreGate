@@ -102,7 +102,15 @@ struct StoreGateApp: App {
         }
         .defaultSize(width: 980, height: 690)
         .commands {
-            CommandGroup(after: .appInfo) {
+            CommandGroup(replacing: .appInfo) {
+                Button("StoreGate について") {
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .credits: NSAttributedString(
+                            string: TrademarkNotice.text,
+                            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+                        )
+                    ])
+                }
                 Button("プライバシーポリシー") {
                     if let url = URL(string: "https://github.com/TaigaShinohara/StoreGate/blob/main/docs/desktop-privacy.md") {
                         NSWorkspace.shared.open(url)
