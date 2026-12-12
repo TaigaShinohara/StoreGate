@@ -143,11 +143,17 @@ private struct OnboardingArtwork: View {
             switch page {
             case .welcome:
                 HStack(spacing: 20) {
-                    symbol("plus.app", label: "登録する")
+                    symbol("plus.app", label: "発射台に立てる")
                     Image(systemName: "arrow.right").foregroundStyle(Color.subtle)
-                    symbol("checklist", label: "確かめる")
+                    symbol("checklist", label: "点検する")
                     Image(systemName: "arrow.right").foregroundStyle(Color.subtle)
-                    symbol("square.and.pencil", label: "記録する")
+                    VStack(spacing: 12) {
+                        RocketOutline()
+                            .stroke(style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                            .frame(width: 40, height: 56)
+                            .frame(height: 56)
+                        Text("打ち上げを見届ける").font(.callout)
+                    }
                 }
             case .stores:
                 mockCard {
@@ -174,7 +180,7 @@ private struct OnboardingArtwork: View {
                     Label(DeliveryStep.scope.title, systemImage: "slider.horizontal.3").font(.headline)
                     Label("バージョン", systemImage: "pencil")
                     RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12)).frame(height: 24)
-                    Text("配信する版の入力欄").font(.callout).foregroundStyle(Color.subtle)
+                    Text("配信するバージョンの入力欄").font(.callout).foregroundStyle(Color.subtle)
                 }
             }
         }
@@ -198,11 +204,35 @@ private struct OnboardingArtwork: View {
     }
     private var description: String {
         switch page {
-        case .welcome: "アプリを登録し、確かめ、記録する流れ。"
-        case .stores: "対応するストア。App Store、Google Play、Mac App Store。"
-        case .start: "追加するアプリの見本。"
+        case .welcome: "アプリを発射台に立て、点検し、打ち上げを見届ける流れ。"
+        case .stores: "対応する発射場。App Store、Google Play、Mac App Store。"
+        case .start: "発射台に立てるアプリの見本。"
         case .practice: "次の作業として配信の設定を開くカード。"
-        case .practiceResult: "配信設定の入力欄が開いた見本。実案件はこのあと登録します。"
+        case .practiceResult: "配信設定の入力欄が開いた見本。実際のアプリはこのあと追加します。"
         }
+    }
+}
+
+/// 線画のロケット。SF Symbols に該当する記号がないため自作する。
+private struct RocketOutline: Shape {
+    func path(in r: CGRect) -> Path {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + r.width * x, y: r.minY + r.height * y) }
+        var p = Path()
+        // 胴体
+        p.move(to: pt(0.5, 0))
+        p.addCurve(to: pt(0.82, 0.55), control1: pt(0.72, 0.15), control2: pt(0.82, 0.35))
+        p.addLine(to: pt(0.82, 0.78))
+        p.addLine(to: pt(0.18, 0.78))
+        p.addLine(to: pt(0.18, 0.55))
+        p.addCurve(to: pt(0.5, 0), control1: pt(0.18, 0.35), control2: pt(0.28, 0.15))
+        p.closeSubpath()
+        // 左右の翼
+        p.move(to: pt(0.18, 0.55)); p.addLine(to: pt(0, 0.8)); p.addLine(to: pt(0.18, 0.78))
+        p.move(to: pt(0.82, 0.55)); p.addLine(to: pt(1, 0.8)); p.addLine(to: pt(0.82, 0.78))
+        // 窓
+        p.addEllipse(in: CGRect(x: r.minX + r.width * 0.4, y: r.minY + r.height * 0.3, width: r.width * 0.2, height: r.width * 0.2))
+        // 炎
+        p.move(to: pt(0.36, 0.86)); p.addLine(to: pt(0.5, 1)); p.addLine(to: pt(0.64, 0.86))
+        return p
     }
 }

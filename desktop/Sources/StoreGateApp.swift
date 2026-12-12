@@ -14,7 +14,7 @@ final class ReleaseStore: ObservableObject {
         do {
             progress = try .load(from: stateURL)
         } catch {
-            self.error = "保存した進捗を読み込めませんでした。最初から試すにはサンプルをリセットしてください。"
+            self.error = "保存した進捗を読み込めませんでした。最初から試すには訓練をリセットしてください。"
             canContinue = false
         }
     }
@@ -50,7 +50,7 @@ final class ReleaseStore: ObservableObject {
     }
 
     func checkSampleArchive() {
-        checkArchive(progress.expectedArchive, name: "サンプルのアーカイブ情報")
+        checkArchive(progress.expectedArchive, name: "訓練用のアーカイブ情報")
     }
 
     func requestChanges(newBuild: Bool) {
@@ -185,9 +185,9 @@ private struct StoreGateEntry: View {
             } else if showingSample {
                 VStack(spacing: 0) {
                     HStack {
-                        Button("配信案件に戻る", systemImage: "chevron.left") { showingSample = false }
+                        Button("アプリ一覧に戻る", systemImage: "chevron.left") { showingSample = false }
                         Spacer()
-                        Label("サンプルモード", systemImage: "testtube.2")
+                        Label("訓練モード", systemImage: "testtube.2")
                             .foregroundStyle(Color.subtle)
                     }
                     .padding(12)
@@ -208,7 +208,7 @@ private struct StoreGateEntry: View {
                                hasPracticed: onboarding.state.hasPracticed,
                                startNewProject: $startNewProject)
                     .toolbar {
-                        if delivery.workspace.lastProject == nil { Button("配信案件に戻る") { showingShared = true } }
+                        if delivery.workspace.lastProject == nil { Button("アプリ一覧に戻る") { showingShared = true } }
                     }
                     .onChange(of: delivery.workspace.lastProject) { old, new in
                         if old != nil && new == nil && !startNewProject { showingShared = true }
@@ -245,7 +245,7 @@ private struct ReleaseWindow: View {
                     if let step = store.progress.next {
                         stepContent(step)
                     } else {
-                        header("サンプルの配信手順を完了", subtitle: "登録から公開確認までの流れを試しました。実際のストアへの送信や公開はありません。")
+                        header("訓練飛行を完了", subtitle: "アプリの追加から公開の確認までの流れを試しました。実際のストアへの送信や公開はありません。")
                         facts
                     }
                 }
@@ -255,11 +255,11 @@ private struct ReleaseWindow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .alert("サンプルを最初から試しますか？", isPresented: $showReset) {
+        .alert("訓練を最初からやり直しますか？", isPresented: $showReset) {
             Button("キャンセル", role: .cancel) {}
             Button("リセット", role: .destructive) { store.reset() }
         } message: {
-            Text("このサンプル案件の進捗を消去します。")
+            Text("訓練の進み具合を消去します。")
         }
         .confirmationDialog("どの内容を修正しますか？", isPresented: $showChanges, titleVisibility: .visible) {
             Button("掲載情報を修正") { store.requestChanges(newBuild: false) }
@@ -295,7 +295,7 @@ private struct ReleaseWindow: View {
                 }
             }
             Spacer(minLength: 8)
-            Button("サンプルをリセット", systemImage: "arrow.counterclockwise") { showReset = true }
+            Button("訓練をリセット", systemImage: "arrow.counterclockwise") { showReset = true }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.subtle)
                 .disabled(store.progress == ReleaseProgress() && store.canContinue)
@@ -329,7 +329,7 @@ private struct ReleaseWindow: View {
     private func stepContent(_ step: ReleaseStep) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             header(step.instruction, subtitle: step == .archive
-                ? "Xcodeの .xcarchive とサンプルの識別情報を照合します。"
+                ? "Xcodeの .xcarchive と訓練用の識別情報を点検します。"
                 : "")
 
             if step == .scope || step == .archive {
@@ -358,9 +358,9 @@ private struct ReleaseWindow: View {
                 if step == .archive {
                     Button("アーカイブを選ぶ…", systemImage: "folder") { store.chooseArchive() }
                         .buttonStyle(.borderedProminent).tint(.storeGateFill)
-                    Button("サンプルで照合") { store.checkSampleArchive() }
+                    Button("訓練用データで点検") { store.checkSampleArchive() }
                 } else {
-                    Button(step == .publication ? "サンプルの公開を確認" : "確認して次へ") { store.confirm(step) }
+                    Button(step == .publication ? "訓練の公開を確認" : "確認して次へ") { store.confirm(step) }
                         .buttonStyle(.borderedProminent).tint(.storeGateFill)
                     if step == .publication {
                         Button("差し戻しを試す…") { showChanges = true }

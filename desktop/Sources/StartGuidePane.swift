@@ -102,7 +102,7 @@ struct StartGuidePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("アプリを追加").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません（テスターのメールアドレスも保存せず、ストア画面に入力する時に受け取ります）。")
+            Text("新しいロケットの打ち上げ計画を立てます。質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません（テスターのメールアドレスも保存せず、ストア画面に入力する時に受け取ります）。")
                 .font(.callout).foregroundStyle(Color.subtle)
             if let error {
                 Text(error).foregroundStyle(Color.danger).font(.callout.bold()).textSelection(.enabled)
@@ -135,13 +135,13 @@ struct StartGuidePane: View {
             Text("\(round.number) / \(round.total)　\(round.title)").font(.headline)
             ForEach(round.questions) { question in entry(question) }
         } else if report.state == "files_ready", let folder = report.folder {
-            Text("登録用ファイルを作りました").font(.headline)
+            Text("打ち上げ計画の設定ファイルを作りました").font(.headline)
             Text(folder).textSelection(.enabled).font(.callout)
             Text((report.files ?? []).joined(separator: "\n")).font(.callout).foregroundStyle(Color.subtle)
-            Text("内容を確認し、問題なければ「この端末に登録」を押します。ストアには何も送りません。")
+            Text("内容を確認し、問題なければ「このMacに追加」を押します。ストアには何も送りません。")
                 .font(.callout)
         } else if report.state == "registered" {
-            Text("この端末への登録が完了しました").font(.headline)
+            Text("ロケットが発射台に立ちました").font(.headline)
             Text((report.releases ?? []).joined(separator: "\n")).textSelection(.enabled).font(.callout)
         } else if !report.blockers.isEmpty {
             Text("先に答える項目").font(.headline)
@@ -171,7 +171,7 @@ struct StartGuidePane: View {
             DisclosureGroup("あなたがストア画面で行う作業（\(report.your_tasks.count)件）") {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(report.your_tasks, id: \.self) { task in
-                        Text("・" + task.replacingOccurrences(of: "`resume` が示す", with: "案件の画面が示す")
+                        Text("・" + task.replacingOccurrences(of: "`resume` が示す", with: "アプリの画面が示す")
                             .replacingOccurrences(of: "（`approval-packet`）", with: "（確認票）"))
                             .font(.callout)
                     }
@@ -217,9 +217,9 @@ struct StartGuidePane: View {
             Button("保存して次へ") { run(["--answers-json", encodedAnswers()]) }
                 .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy || encodedAnswers() == "{}")
         case "ready":
-            Button("登録用ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
+            Button("設定ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         case "files_ready":
-            Button("この端末に登録") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
+            Button("このMacに追加") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         default:
             EmptyView()
         }
