@@ -4,6 +4,7 @@ from pathlib import Path
 from flight import flight
 from intake import DISTRIBUTION, unresolved
 from journey import journey
+from storestate import complete as store_state_complete
 
 TEST_LABELS = {
     "distribution": "テスト配信",
@@ -441,6 +442,8 @@ def draft_steps(release, state, receipt, phase):
     identifier = release["id"]
     android = release["platform"] == "android"
     tasks = []
+    # 管理画面で掲載文まで済ませて読み戻した記録があれば、掲載下書きの作業は済んだものとして出さない。
+    listed = store_state_complete(state.get("store_states", []), "listing_text")
     if (phase == "production" and receipt.get("state") in SUBMISSION_READY
             and state["intake"]["saved_at"] and "storefront" in open_checks
             and not open_checks & {"conditions", "account", "account_setup"}):
@@ -458,7 +461,7 @@ def draft_steps(release, state, receipt, phase):
         tasks[-1]["impact"] = "対象版の成果物をApp Store Connectへ投入し、処理後に下書きへ紐づけます。"
     if open_checks & {"metadata", "screenshots"} or not {"metadata", "screenshots"} <= {check["name"] for check in state["checks"]}:
         return tasks
-    if android and (phase == "production" or not settings["play_staging"]) and not settings.get("local_draft_prepared"):
+    if android and not listed and (phase == "production" or not settings["play_staging"]) and not settings.get("local_draft_prepared"):
         tasks.append(step("local_draft", "Playの掲載下書きを照合", "ai", "ready",
                           "監査済みの掲載原稿と画像を表示できます。",
                           "ローカルの原稿と画像を確認する。", args=["draft", identifier]))
@@ -477,7 +480,7 @@ def draft_steps(release, state, receipt, phase):
                               "編集を検証して対象ビルド・素材を読み戻す。", args=["draft", identifier]))
     if (not android and phase == "production" and settings["api_ready"] and receipt.get("source") != "console"
             and receipt.get("state") in SUBMISSION_READY):
-        if apple_draft and not open_checks & {"account", "account_setup"} and not settings.get("listing_verified"):
+        if apple_draft and not listed and not open_checks & {"account", "account_setup"} and not settings.get("listing_verified"):
             tasks.append(step("apple_draft", "Appleの掲載下書きを保存・照合", "ai", "ready",
                               "編集可能な掲載下書きとローカル原稿を確認しました。",
                               "原稿・画像を保存し、対象版の内容を読み戻す。", args=["draft", identifier]))

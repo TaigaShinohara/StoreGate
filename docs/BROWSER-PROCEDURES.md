@@ -112,7 +112,7 @@ The list below is what `start` prints as `procedures`, each with the store page 
 
 ## Play declarations without a write API
 
-After saving a screen and reading it back, run `record-screen <ID> --screen <name> --note <what was seen>`; `play-script` then shows it as `recorded`, or `stale` once the values change.
+After a screen is done and read back, import it with `record-store-state <ID> <item> --value <state> --source <console URL>` (items and states are in `AGENTS.md`), so `resume` stops showing it as undone. After saving a screen and reading it back, run `record-screen <ID> --screen <name> --note <what was seen>`; `play-script` then shows it as `recorded`, or `stale` once the values change.
 
 Run `python3 delivery/storegate.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. Nothing it returns is recorded as done.
 

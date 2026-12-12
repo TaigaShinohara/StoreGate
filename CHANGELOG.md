@@ -4,6 +4,12 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `record-store-state <ID> <item> --value --source` takes work finished on a store's own screens (declarations, listing text, release state, pricing) into the ledger as `store_console_readback` evidence, which `resume` reads. Declarations feed the existing store conditions, the release state feeds the store readback, and `listing_text` goes stale when the local listing changes.
+- `approval-packet` works for internal and closed test tracks, and lists the readings taken from store screens.
+- A build that was uploaded to a store but is gone from this machine is the `artifact` state `no_local_copy` ("控えなし"), distinct from a missing or unregistered build.
+
 ### Changed
 
 - Guard false positives on a Flutter app with vendored plugins. The iOS checks no longer read Android files and the Android checks no longer read Apple files (an Android rule fired on a macOS plugin's Swift, an Apple rule on an Android plugin's Java). `AD_ID` is matched as a whole token, so `THREAD_IDENTIFIER` is no longer the advertising ID. Objective-C and C code inside an `#if` that the plugin's `Package.swift` or the Podfile rules out is not read as an API use; an undecided condition stays live. `docs/CROSS-PLATFORM-FRAMEWORKS.md` describes the three rules.
