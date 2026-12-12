@@ -947,7 +947,7 @@ struct SharedDeliveryView: View {
     @ViewBuilder private func nextAction(_ release: SharedRelease, phase: String?, step: HandoffStep?, askIntake: Bool) -> some View {
         // 残りの作業がないときは、完了済みの項目を「次にすること」として出さない。
         let finished = !askIntake && (step.map { $0.state == "complete" } ?? false)
-        WorkCard(title: finished ? "完了" : "次にすること") {
+        WorkCard(title: finished ? "状況" : "次にすること") {
             if finished {
                 Text(phase == "production" ? "本番配信は完了しています" : "テスト配信は完了しています").font(.title3.bold())
                     .storeGateCheckID("next-finished")
