@@ -158,7 +158,6 @@ private struct OnboardingArtwork: View {
             case .start:
                 mockCard {
                     Label("あなたのアプリ", systemImage: "app.dashed").font(.title2.weight(.medium))
-                    Image(systemName: "plus.circle").font(.largeTitle)
                 }
             case .practice:
                 mockCard {
