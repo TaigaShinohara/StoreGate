@@ -184,18 +184,19 @@
       "id": "ANDROID-RUNTIME-PERMISSIONS",
       "platform": "google",
       "guideline": "Permissions and APIs",
-      "title": "Sensitive runtime permissions requested without validation",
+      "title": "Sensitive runtime permissions requested without a rationale",
       "severity": "high",
-      "detection": "Requesting critical permissions (camera, contacts, storage) without dynamic checks or explicit explanation/rationale to the user.",
+      "detection": "Requesting critical permissions (camera, contacts, storage) without an explicit rationale to the user. A check (checkSelfPermission) or a rationale call is not a request, and a POST_NOTIFICATIONS-only request is not reported.",
       "signals": [
-        "requestPermissions",
-        "checkSelfPermission",
-        "shouldShowRequestPermissionRationale"
+        "requestPermissions(",
+        "ActivityResultContracts.RequestPermission",
+        "ActivityResultContracts.RequestMultiplePermissions"
       ],
       "counterSignals": [
         "permission explanation",
         "showPermissionRationale",
-        "explainPermission"
+        "explainPermission",
+        "shouldShowRequestPermissionRationale"
       ],
       "fix": "Check permissions dynamically at runtime, show a clear rationale if denied, and handle denials gracefully."
     },
@@ -950,7 +951,7 @@
       "guideline": "Apple 3.1.1, Google gambling",
       "title": "Random reward mechanic without disclosed odds",
       "severity": "high",
-      "detection": "Loot box, gacha, or random reward purchase present without odds disclosed before purchase.",
+      "detection": "Loot box, gacha, or random reward purchase present in an app with a purchase mechanism, without odds disclosed before purchase. Words in free, display-only content (a fortune draw with no billing) are not reported.",
       "signals": [
         "lootbox",
         "loot box",
@@ -1789,10 +1790,10 @@
     {
       "id": "ANDROID-R8-OPTIMIZATION-MISSING",
       "platform": "google",
-      "guideline": "Play Console technical quality requirements, DEX optimization (Play Console Help answer 17492799)",
+      "guideline": "Play Console technical quality requirements, DEX optimization (Play Console Help answer 18852573)",
       "title": "Release build not optimized, shrunk, or obfuscated",
-      "severity": "high",
-      "detection": "From February 2027 apps must be optimized with a minimum of 25 percent coverage across optimization, shrinking, and obfuscation using a tool such as R8. A release build with minifyEnabled false, or with no minifyEnabled at all, falls below the bar and loses visibility and publishing capabilities.",
+      "severity": "medium",
+      "detection": "From 15 February 2027, apps with more than 10 MB of DEX code (games, more than 50 MB) must reach at least 25 percent coverage in each of optimization, shrinking and obfuscation, with R8 or another tool; failing may affect visibility and publishing on Google Play. A release build with no minifyEnabled true cannot reach it, but the guard cannot see the DEX size, so a small app may be unaffected.",
       "signals": [
         "minifyEnabled false",
         "isMinifyEnabled = false"
@@ -1801,7 +1802,7 @@
         "minifyEnabled true",
         "isMinifyEnabled = true"
       ],
-      "fix": "Enable R8 in the release build type (isMinifyEnabled = true, isShrinkResources = true), fix keep rules, and verify the Play Console optimization report before February 2027.",
+      "fix": "Enable R8 in the release build type (isMinifyEnabled = true, isShrinkResources = true), fix keep rules, and verify the app bundle explorer percentages before 15 February 2027. A small app under the DEX threshold needs nothing.",
       "added": "2026-09-05"
     },
     {
