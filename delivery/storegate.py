@@ -43,6 +43,7 @@ import pages
 import products as catalog
 import start as guide
 from suggest import suggestions
+import dependencies
 import contacts
 import listing_copy
 import regions as distribution
@@ -2042,6 +2043,8 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
                        "operations": operation_statuses(db, release),
+                       **({"declaration_dependencies": dependencies.summary(dependencies.scan(profile["repo"], platform))}
+                          if platform == "android" and phase == "production" else {}),
                        **({"apple_results": state["apple_results"]} if state.get("apple_results") else {}),
                        **({"upload_plan": upload_plan(release)} if release.get("artifact") and platform == "android" else {}),
                        **({"testing": state["testing"]} if "testing" in state else {})}}
@@ -2765,6 +2768,7 @@ def execute(folder, db, args, *, already_locked=False):
                     "next": "Play Console の App content > Data safety で内容と提出状態を確認してください。"}
         if command == "suggest-answers":
             return {"suggestions": suggestions(profile["repo"]),
+                    "dependencies": dependencies.scan(profile["repo"], release["platform"]),
                     "rule": "根拠を本人と確認してから `intake` で保存する。見つからないことは「なし」の根拠にしない。"}
         if command in ("play-script", "record-screen"):
             if release["platform"] != "android":
@@ -2772,7 +2776,8 @@ def execute(folder, db, args, *, already_locked=False):
             values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
             for key, value in (target.get("declarations") or {}).items():
                 values.setdefault(key, value)
-            screens = play_console_script(values, release, *play_listing_urls(release, target))
+            screens = play_console_script(values, release, *play_listing_urls(release, target),
+                                          findings=dependencies.scan(profile["repo"]))
             marks = {item["screen"]: fingerprint([readback_scope(target), item["enter"]]) for item in screens}
             if command == "record-screen":
                 note = args.note.strip()

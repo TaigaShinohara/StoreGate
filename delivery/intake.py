@@ -3,6 +3,8 @@ import hashlib
 import json
 import re
 
+from dependencies import foreground_service_types
+
 PENDING = "pending"
 WORLDWIDE = "worldwide"
 WORLDWIDE_LABEL = "全世界"
@@ -155,9 +157,15 @@ PLAY_HELP = "https://support.google.com/googleplay/android-developer/answer/"
 APP_CONTENT = "Monitor and improve > Policy and programs > App content"
 
 
-def play_console_script(values, release, privacy_urls, deletion_url):
+def play_console_script(values, release, privacy_urls, deletion_url, findings=()):
     """What to enter on each Play Console screen, taken from the saved answers. `enter` holds only what the answers
-    settle; `decide` is what the person must still choose; `readback` is what to confirm on the screen after saving."""
+    settle; `decide` is what the person must still choose; `readback` is what to confirm on the screen after saving.
+    `findings` are the dependency rows from delivery/dependencies.py; they add to `decide` and add the foreground
+    service screen, and never fill a value in."""
+    hits = {row["id"]: row for row in findings}
+
+    def from_dependencies(screen_key):
+        return [f"{row['label']}: {text}" for row in findings if screen_key in row["play_screens"] for text in row["needs"]]
     def known(key):
         value = values.get(key)
         return value if value and value != PENDING else None
@@ -202,7 +210,8 @@ def play_console_script(values, release, privacy_urls, deletion_url):
     screens.append(screen(
         "content_rating", "コンテンツのレーティング", APP_CONTENT + " > Content ratings > Start", "9859655",
         [("参考（質問票の回答の根拠）", hint) for hint in hints],
-        ["連絡先メール（IARCとの連絡用。入力の直前に本人が渡す）", "カテゴリ", "質問票の各回答（画面の質問文を読んで本人と確認する）"],
+        ["連絡先メール（IARCとの連絡用。入力の直前に本人が渡す）", "カテゴリ", "質問票の各回答（画面の質問文を読んで本人と確認する）",
+         *from_dependencies("content_rating")],
         "Summary の判定を本人に見せてから Submit する"))
     data = known("data")
     account = known("account_creation")
@@ -220,8 +229,17 @@ def play_console_script(values, release, privacy_urls, deletion_url):
         missing.append("アカウント削除を依頼できるWebページのURL（原稿フォルダの account_deletion_url.txt）")
     screens.append(screen(
         "data_safety", "データセーフティとアカウント削除", APP_CONTENT + " > Data safety", "13327111", safety,
-        missing + ["データの種類と用途（CSVを `data-safety <ID>` で送るか、画面で入力する）"],
+        missing + ["データの種類と用途（CSVを `data-safety <ID>` で送るか、画面で入力する）", *from_dependencies("data_safety")],
         "Data safety の要約と提出状態を確認する"))
+    if "FOREGROUND-SERVICE" in hits or known("regulated") and "foreground_service" in known("regulated").split(","):
+        types = foreground_service_types(findings)
+        screens.append(screen(
+            "foreground_service", "フォアグラウンドサービスの申告", APP_CONTENT + " > Foreground service permissions",
+            "13392821", [("申告する種類", name) for name in types],
+            ["種類ごとの機能の説明（アプリの動作に合わせて本人が書く）",
+             "タスクが後回しにされた・中断されたときの利用者への影響", "機能を操作する手順を見せる動画のリンク（本人が用意）",
+             "使う種類（マニフェストの権限から読み取れない場合）" if not types else "種類が実装と合っているか"],
+            "種類ごとの説明、影響、動画リンクが保存され、申告の状態が完了になることを確認する。審査の対象になる"))
     for key, title, path, page, decide in (
             ("financial_features", "金融機能の申告", "Financial features", "13849271", "金融の機能があるか（なくても「なし」を申告する）"),
             ("health", "健康アプリの申告", "Health apps", "14738291", "健康の機能があるか（なくても「なし」を申告する）"),

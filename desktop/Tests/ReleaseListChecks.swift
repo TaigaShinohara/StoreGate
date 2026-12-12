@@ -38,8 +38,8 @@ struct ReleaseListChecks {
         check(!aliases.set("x", for: "a"), "壊れた保存は上書きしない")
 
         check(ReleaseTone(flightState: "hold", label: "ホールド") == .hold, "ホールド")
-        check(ReleaseTone(flightState: "preparing", label: "準備中・要対応") == .attention, "要対応")
-        check(ReleaseTone(flightState: "preparing", label: "準備中") == .preparing, "準備中")
+        check(ReleaseTone(flightState: "preparing", label: "打ち上げ準備中・要対応") == .attention, "要対応")
+        check(ReleaseTone(flightState: "preparing", label: "打ち上げ準備中") == .preparing, "準備中")
         check(ReleaseTone(flightState: "launched", label: "打ち上げ成功") == .published, "公開")
         check(ReleaseTone(progress: .inReview) == .waiting && ReleaseTone(progress: .revision) == .attention, "Mac の段階")
 

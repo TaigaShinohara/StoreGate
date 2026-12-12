@@ -481,7 +481,7 @@ struct SharedDeliveryView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
                 TextField("アプリ名・状況で検索", text: $query)
                     .textFieldStyle(.plain)
-                    .accessibilityLabel("配信案件を検索")
+                    .accessibilityLabel("アプリを検索")
                 if !query.isEmpty {
                     Button("検索を消す", systemImage: "xmark.circle.fill") { query = "" }
                         .labelStyle(SquareIconLabel()).buttonStyle(.borderless).tint(.secondary)
@@ -528,7 +528,7 @@ struct SharedDeliveryView: View {
     var body: some View {
         HSplitView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("配信案件").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("アプリ一覧").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 // 空のときは、右側の主ボタン1つにする。
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty {
                     LaunchStartButton { showStartGuide = true }.disabled(busy)
@@ -543,7 +543,7 @@ struct SharedDeliveryView: View {
                     }
                     .onMove(perform: canReorder ? { move(from: $0, to: $1) } : nil)
                     if !query.isEmpty && arranged(query).isEmpty {
-                        Text("一致する案件はありません").foregroundStyle(Color.subtle)
+                        Text("一致するアプリはありません").foregroundStyle(Color.subtle)
                     }
                 }
                 .scrollContentBackground(.hidden)
@@ -557,7 +557,7 @@ struct SharedDeliveryView: View {
                     Button("Mac専用の手順で追加…", action: newMacProject)
                     Divider()
                     Button("はじめての使い方を見返す", action: openOnboarding)
-                    Button("サンプルで試す", action: openSample)
+                    Button("訓練モード", action: openSample)
                     if let skill = Bundle.main.resourceURL?.appendingPathComponent("skills/storegate-review/SKILL.md") {
                         Button("審査判定スキルをFinderで表示") { NSWorkspace.shared.activateFileViewerSelecting([skill]) }
                     }
@@ -592,12 +592,12 @@ struct SharedDeliveryView: View {
                     } else if !listed {
                         EmptyView()
                     } else if releases.isEmpty && delivery.workspace.projects.isEmpty {
-                        Text("最初のローンチを始めましょう").font(.title2.bold())
-                        Text("いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
+                        Text("発射台は、まだ空いています").font(.title2.bold())
+                        Text("アプリを追加すると、乗組員であるあなたのアプリを乗せたロケットが発射台に立ちます。いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
                             .foregroundStyle(Color.subtle)
                         LaunchStartButton { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
                     } else {
-                        Text("左の一覧からアプリを選んでください").foregroundStyle(Color.subtle)
+                        Text("左の一覧から、様子を見るアプリを選んでください").foregroundStyle(Color.subtle)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -684,7 +684,7 @@ struct SharedDeliveryView: View {
                         .foregroundStyle(Color.subtle)
                     Text(regions.joined(separator: "、"))
                 }
-                TextField("確認した内容と根拠", text: $evidenceNote, axis: .vertical)
+                TextField("確認した内容と点検記録", text: $evidenceNote, axis: .vertical)
                     .lineLimit(3...5)
                 HStack {
                     Spacer()
@@ -793,7 +793,7 @@ struct SharedDeliveryView: View {
                     Text("問題を確認").tag("confirmed_issue")
                 }
                 TextField("判断理由", text: $findingReason, axis: .vertical).lineLimit(2...4)
-                TextField("根拠を確認できる場所（ファイルやURL）", text: $findingEvidence)
+                TextField("点検記録の場所（ファイルやURL）", text: $findingEvidence)
                 HStack {
                     Spacer()
                     Button("キャンセル", role: .cancel) { findingReview = nil }.keyboardShortcut(.cancelAction)
@@ -1294,7 +1294,7 @@ struct SharedDeliveryView: View {
         [
             "conditions": "配信条件", "screenshots": "掲載画像", "artifact": "署名済みのビルド",
             "build_preflight": "配布設定", "source": "ソースコードのチェック", "metadata": "ストアの紹介文",
-            "account": "アカウントと権限", "device": "対象版の実機確認", "declarations": "申告",
+            "account": "アカウントと権限", "device": "対象バージョンの実機確認", "declarations": "申告",
             "checklist": "提出前チェックリスト", "storefront": "ストアに保存した内容",
             "qa": "登録したテスト", "test_regressions": "実機テストで見つかった重大な問題",
             "account_setup": "ストアの認証・契約", "store_declarations": "ストアの未確定申告",

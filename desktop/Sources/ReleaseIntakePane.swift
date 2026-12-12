@@ -78,7 +78,7 @@ struct ReleaseIntakePane: View {
                         }
                         .storeGateCheckID("intake-others")
                     }
-                    Text("審査連絡先・テスターの宛先・パスワードは、既存の案件専用設定を使います。")
+                    Text("審査連絡先・テスターの宛先・パスワードは、アプリごとの既存の設定を使います。")
                         .font(.callout).foregroundStyle(Color.subtle)
                 }
                 .padding(12)

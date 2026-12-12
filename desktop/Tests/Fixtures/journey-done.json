@@ -14,7 +14,7 @@
   },
   {
    "key": "prepare",
-   "title": "監査・素材準備",
+   "title": "積み込み（点検と素材）",
    "state": "done",
    "owner": "none"
   },
@@ -32,7 +32,7 @@
   },
   {
    "key": "review",
-   "title": "審査",
+   "title": "発射判定（ストアの審査）",
    "state": "done",
    "owner": "none"
   },

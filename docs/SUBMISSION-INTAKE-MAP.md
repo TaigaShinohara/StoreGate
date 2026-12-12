@@ -326,5 +326,6 @@ F は `data/store-submission-facts.json` です。項目ごとに、読んだペ
 
 - 端末の外に送るデータの種類（Apple と Play の大分類）、トラッキング、追加の申告が要る分野（金融、健康、行政、ニュース、背景の位置情報、FGS）を `start` と版の確認リストで聞きます。登録済みの版にも未回答として出ます。App Privacy への API 反映はなく、画面で入力します。分類は 2026-12-08 に[Apple](https://developer.apple.com/app-store/app-privacy-details/) と [Google](https://support.google.com/googleplay/android-developer/answer/10787469) のページで確認しました。
 - `suggest-answers <ID>` がソースから根拠つきの下書きを出します。保存はせず、見つからないことを「なし」の根拠にしません。
+- 依存ライブラリから申告を拾います（2026-12-12）。`suggest-answers` と `start` が `dependencies` を、`resume` が `declaration_dependencies` を返し、ML Kit GenAI、広告SDK、Firebase、フォアグラウンドサービス権限などが効く申告と、提供元の公式ページに載るデータを示します。`play-script` はフォアグラウンドサービスの画面を追加します。規則は `data/dependency-declarations.json`（出典と読んだ日つき）にあります。
 - `record-screen` が `play-script` の画面の入力済みを記録します。ストアからの読み戻しではありません。
 - 残り: データの小分類と用途、子ども向けや投稿ありの場合の Apple の年齢制限（`apple_declarations.json` に手書き）、`product-script` の画面の記録。Play の本番は `draft` で送りません。送っても commit しない編集はストアに反映されず、commit は公開操作にあたるためです。
