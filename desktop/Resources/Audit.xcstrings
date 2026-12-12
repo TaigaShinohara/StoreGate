@@ -352,6 +352,28 @@
           }
         }
       }
+    },
+    "finding.BOTH-LISTING-COUNT-CLAIM.message": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "掲載文や画像の文言に、アプリの中身と合わせるべき数（「102本」など）が書かれています。"
+          }
+        }
+      }
+    },
+    "finding.BOTH-LISTING-COUNT-CLAIM.fix": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実際の数をアプリやデータで数え、文言と画像を合わせてください。公開のたびに見直します。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
