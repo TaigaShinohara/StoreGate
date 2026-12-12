@@ -87,7 +87,7 @@ class StartTests(unittest.TestCase):
     def test_the_countries_are_asked_early_with_a_default_and_reach_the_files_and_steps(self):
         keys = [key for key, _, _ in guide.ROUNDS]
         self.assertEqual(keys.index("money") + 1, keys.index("regions"))
-        self.start({"platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
+        self.start({"repo": str(self.repo), "platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
         self.start({"bundle": "dev.storegatetest.simpletimer", "package_name": "same"})
         report = self.start({"default_language": "ja", "locales": "ja", "sku": "simple-timer", "app_type": "app",
                              "price_type": "free", "purchases": "no"})

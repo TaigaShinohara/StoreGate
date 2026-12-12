@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct StartGuideReport: Decodable, Sendable {
@@ -67,8 +68,32 @@ struct StartGuideReport: Decodable, Sendable {
         }
     }
 
+    /// A recommended answer read from the app folder (or StoreGate's own default), with what it came from.
+    struct Proposal: Decodable, Identifiable, Sendable {
+        var id: String { key }
+        let key: String
+        let title: String
+        let hint: String
+        let options: [Option]
+        let value: String
+        let label: String
+        let evidence: [String]
+
+        var question: Question {
+            Question(key: key, title: title, hint: hint, options: options, defaultValue: value)
+        }
+
+        var shown: String {
+            key == "platforms" ? value.split(separator: ",").map { platformNames[String($0)] ?? String($0) }.joined(separator: "、") : label
+        }
+    }
+
+    static let platformNames = ["ios": "iOS／iPadOS", "android": "Android", "macos": "macOS"]
+
     let state: String
     let round: Round?
+    let proposal: [Proposal]?
+    let later: [String]?
     let confirmation: [Confirmation]?
     let notes: [String]
     let waits: [Wait]
@@ -95,6 +120,7 @@ struct StartGuidePane: View {
     let finished: () -> Void
     @State private var report: StartGuideReport?
     @State private var answers: [String: String] = [:]
+    @State private var editing: Set<String> = []
     @State private var busy = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -102,7 +128,7 @@ struct StartGuidePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("アプリを追加").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("新しいロケットの打ち上げ計画を立てます。質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません（テスターのメールアドレスも保存せず、ストア画面に入力する時に受け取ります）。")
+            Text("アプリのフォルダを選ぶと、推奨値を読み取ります。確認して、直したい所だけ変えます。途中で閉じても続きから再開できます。URL・メール・鍵はここに入力しません。")
                 .font(.callout).foregroundStyle(Color.subtle)
             if let error {
                 Text(error).foregroundStyle(Color.danger).font(.callout.bold()).textSelection(.enabled)
@@ -131,7 +157,13 @@ struct StartGuidePane: View {
 
     @ViewBuilder private func content(_ report: StartGuideReport) -> some View {
         if let rows = report.confirmation, !rows.isEmpty { confirmation(rows) }
-        if let round = report.round {
+        if let round = report.round, round.questions.contains(where: { $0.key == "repo" }) {
+            Text("\(round.number) / \(round.total)　\(round.title)").font(.headline)
+            Text("最初に、この端末にあるアプリのソースのフォルダを選びます。中のファイルを読み取るだけで、何も書き換えません。")
+                .font(.callout)
+        } else if report.state == "review", let rows = report.proposal {
+            review(rows, later: report.later ?? [])
+        } else if let round = report.round {
             Text("\(round.number) / \(round.total)　\(round.title)").font(.headline)
             ForEach(round.questions) { question in entry(question) }
         } else if report.state == "files_ready", let folder = report.folder {
@@ -147,6 +179,50 @@ struct StartGuidePane: View {
             Text("先に答える項目").font(.headline)
             Text(report.blockers.joined(separator: "、")).font(.callout)
         }
+        // フォルダ選びと推奨値の確認では、読むものを画面の主役だけにする。
+        if report.state != "review", report.round?.questions.contains(where: { $0.key == "repo" }) != true {
+            extras(report)
+        }
+    }
+
+    private func review(_ rows: [StartGuideReport.Proposal], later: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("推奨設定").font(.headline)
+                Spacer()
+                Button("フォルダを選び直す…") { chooseFolder() }.buttonStyle(.link).disabled(busy)
+            }
+            Text("このまま進めるか、直したい行だけ「変更」を押します。取り消せない値は、登録前の確認表でもう一度確認します。")
+                .font(.callout).foregroundStyle(Color.subtle)
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    if editing.contains(row.key) {
+                        entry(row.question)
+                    } else {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title).font(.callout.bold())
+                                Text(row.shown).font(.callout).textSelection(.enabled)
+                            }
+                            .accessibilityElement(children: .combine)
+                            Spacer()
+                            Button("変更") { editing.insert(row.key) }
+                                .accessibilityLabel("\(row.title)を変更")
+                        }
+                    }
+                    Text("根拠: " + row.evidence.joined(separator: "、"))
+                        .font(.caption).foregroundStyle(Color.subtle)
+                }
+                Divider()
+            }
+            if !later.isEmpty {
+                Text("このあと質問する項目（\(later.count)件）: " + later.joined(separator: "、"))
+                    .font(.caption).foregroundStyle(Color.subtle)
+            }
+        }
+    }
+
+    @ViewBuilder private func extras(_ report: StartGuideReport) -> some View {
         if !report.notes.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(report.notes, id: \.self) { Text($0).font(.callout) }
@@ -213,9 +289,18 @@ struct StartGuidePane: View {
 
     @ViewBuilder private func primary(_ report: StartGuideReport) -> some View {
         switch report.state {
+        case "in_progress" where report.round?.questions.contains(where: { $0.key == "repo" }) == true:
+            Button("アプリのフォルダを選ぶ…") { chooseFolder() }
+                .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         case "in_progress":
             Button("保存して次へ") { run(["--answers-json", encodedAnswers()]) }
                 .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy || encodedAnswers() == "{}")
+        case "review":
+            Button("この内容で進める") {
+                let changed = encodedAnswers()
+                run(["--adopt-proposal"] + (changed == "{}" ? [] : ["--answers-json", changed]))
+            }
+            .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         case "ready":
             Button("設定ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         case "files_ready":
@@ -256,6 +341,18 @@ struct StartGuidePane: View {
         }
     }
 
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "アプリのソースがあるフォルダを選びます"
+        panel.prompt = "このフォルダを使う"
+        guard panel.runModal() == .OK, let folder = panel.url?.path,
+              let data = try? JSONEncoder().encode(["repo": folder]) else { return }
+        run(["--answers-json", String(decoding: data, as: UTF8.self)])
+    }
+
     private func chosen(_ answer: String) -> [String] {
         answer.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     }
@@ -280,7 +377,7 @@ struct StartGuidePane: View {
         Task {
             defer { busy = false }
             do {
-                let data = try await Task.detached { try Self.call(script, folder, ["start"] + arguments) }.value
+                let data = try await Task.detached { try Self.call(script, folder, ["start", "--screen"] + arguments) }.value
                 let decoded = try JSONDecoder().decode(StartGuideResponse.self, from: data)
                 if let message = decoded.error {
                     error = message
@@ -292,6 +389,7 @@ struct StartGuidePane: View {
                 }
                 report = value
                 answers = [:]
+                editing = []
                 if value.state == "registered" { finished() }
             } catch {
                 self.error = "配信エンジンを読み込めませんでした。Python 3と保存先を確認してください。"
