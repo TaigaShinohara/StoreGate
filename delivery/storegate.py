@@ -50,6 +50,7 @@ import locale_check
 import health_terms
 import play_account
 import listing_copy
+import storestate
 import regions as distribution
 import testers
 import uploads
@@ -352,6 +353,11 @@ def database(folder):
                 value TEXT NOT NULL, source TEXT NOT NULL, time TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS store_conditions_scope ON store_conditions(scope, field, id);
+            CREATE TABLE IF NOT EXISTS store_states (
+                id INTEGER PRIMARY KEY, release TEXT NOT NULL, scope TEXT NOT NULL, item TEXT NOT NULL,
+                value TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, local TEXT NOT NULL, time TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS store_states_scope ON store_states(scope, item, id);
             CREATE INDEX IF NOT EXISTS readbacks_release_scope
                 ON readbacks(release, scope, kind, subject, id);
         """)
@@ -556,7 +562,30 @@ def rules_update(check, rules):
             "記録は有効なままです。この版に関係する変更か、提出前チェックリストを見直してください。")}
 
 
-def artifact_status(target, release):
+def uploaded_record(db, target, release):
+    """The ledger's own record that this release's build reached a store: a store reading of the same build, an upload
+    request, or a recorded publication. It says nothing about whether a local copy of the build still exists."""
+    readbacks = saved_readbacks(db, target, release, include_history=False)
+    for kind in ("production_store", "test_store"):
+        seen = readbacks.get(kind) or {}
+        if seen.get("outcome") == "observed" and str(seen.get("build", seen.get("versionCode"))) == str(release["build"]):
+            return {"source": kind, "observed_at": seen["observed_at"]}
+    for row in history(db, release, "upload-build"):
+        if row["state"] in {"requested", "received", "build_verified", "verified"}:
+            return {"source": "upload-build", "observed_at": row["time"]}
+    if published_record(db, release):
+        return {"source": "published_record", "observed_at": None}
+    return None
+
+
+def artifact_status(target, release, db=None):
+    path = Path(release["artifact"]) if release.get("artifact") else None
+    if db is not None and (path is None or not path.exists()) and (uploaded := uploaded_record(db, target, release)):
+        # ストアに上げた記録はあるが、手元に成果物がない。未登録・失敗とは別の状態として出す。
+        return finding("artifact", "no_local_copy",
+                       "ストアに上げた記録はありますが、手元の成果物（控え）がありません。"
+                       + (f"登録していた場所: {path}。" if path else "") + "再提出には同じ署名の成果物が要ります。",
+                       category="decision", uploaded=uploaded)
     if not release.get("artifact"):
         return finding("artifact", "pending", "署名済み成果物を登録するかビルドしてください。")
     try:
@@ -948,6 +977,60 @@ def record_identity(db, target, release, args):
     return saved_readbacks(db, target, release)
 
 
+def store_state_scopes(target, release):
+    app_scope = readback_scope(target)
+    return app_scope, fingerprint([app_scope, release["id"]])
+
+
+def store_state_inputs(release, keys):
+    """What each own-table reading was compared with: the local listing folder and the release terms."""
+    listing = None
+    if release.get("metadata") and Path(release["metadata"]).is_dir():
+        listing = tree_digest(Path(release["metadata"]))
+    terms = [release.get(key) for key in ("regions", "price", "purchases", "publication", "first")]
+    return {"listing_text": fingerprint([listing]) if listing else "", "pricing": fingerprint(terms)}
+
+
+def store_state_report(db, target, release):
+    app_scope, release_scope = store_state_scopes(target, release)
+    return storestate.report(db, release, app_scope, release_scope, store_state_inputs(release, None))
+
+
+def record_store_state(db, target, release, args):
+    """Take one item that was read back from the store's own screen into the ledger, with the console URL it came from.
+    Declarations go to the existing store conditions and the version state to the store readbacks, so `resume` reads
+    them the way it reads any store reading. Nothing here approves, submits or publishes."""
+    if not args.item:
+        return {"store_states": store_state_report(db, target, release), "items": storestate.known()}
+    item = storestate.canonical(args.item)
+    if item not in storestate.known():
+        raise ValueError("項目は次のいずれかを指定してください: " + "、".join(storestate.known()))
+    if not args.source:
+        raise ValueError("読み戻した管理画面のURLを --source で指定してください。")
+    value = storestate.check_value(item, args.value)
+    note = storestate.check_note(args.note)
+    if item == storestate.RELEASE:
+        surface = "production_store" if release["track"] == "production" else "test_store"
+        if surface == "test_store" and testing_scope(target, release) is None:
+            raise ValueError("案件のストア工程と照会種別が一致しません。")
+        record_identity(db, target, release, argparse.Namespace(
+            surface=surface, device=None, source=args.source, state=token(storestate.release_state(release["platform"], value)),
+            build=args.build, version=args.version, note=None))
+    elif item in storestate.DECLARATION_ITEMS:
+        save_conditions(db, target, release, argparse.Namespace(
+            values_json=json.dumps({"declarations": {item: value}}), source=args.source))
+        app_scope, _ = store_state_scopes(target, release)
+        storestate.save(db, release, app_scope, item, value, console_source(args.source, target), note, "", now())
+    else:
+        source = console_source(args.source, target, app_required=True)
+        app_scope, release_scope = store_state_scopes(target, release)
+        scope = app_scope if storestate.OWN_ITEMS[item][1] == "app" else release_scope
+        storestate.save(db, release, scope, item, value, source, note,
+                        store_state_inputs(release, None).get(item, ""), now())
+    return {"recorded": {"item": item, "value": value}, "store_states": store_state_report(db, target, release),
+            "rule": "画面から読み戻した記録です。承認・送信・公開の代わりにはなりません。"}
+
+
 def observed_intake(release, target, conditions):
     report = checklist(release, target)
     account = conditions.get("account", {}).get("value")
@@ -1063,6 +1146,7 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding("test_regressions", "blocked", "対象ビルドの実機QAで観測した重大な問題\n" + "\n".join(issues),
                                            category="observed_failure"))
     state.update(readbacks=readbacks, store_conditions=conditions_report(release, conditions),
+                 store_states=store_state_report(db, target, release),
                  intake=observed_intake(release, target, conditions), draft_settings={
         "play_staging": bool(target.get("play_staging")), "play_edit_state": (
             edit[0]["state"] if edit_current else "changed" if edit else None),
@@ -1140,7 +1224,7 @@ def snapshot(db, profile, release):
     required = required_sizes(target, release, images)
     problems = problems + required.get("gaps", [])
     notes = required.get("warnings", []) + required.get("unverified", [])
-    artifact = artifact_status(target, release)
+    artifact = artifact_status(target, release, db)
     source = git_source(Path(profile["repo"]))
     rules = rule_digests()
     keys, legacy = context_keys(profile, target, release, source, images, artifact,
@@ -1990,8 +2074,6 @@ def verify_publication(db, profile, release):
 
 
 def approval_packet(db, profile, release, action, save_baseline):
-    if release["track"] != "production":
-        raise ValueError("本番トラックの対象版で確認票を開いてください。")
     state, keys = snapshot(db, profile, release)
     target = profile["targets"][release["platform"]]
     sections = review_sections(db, target, release, state, action, keys["metadata"])
@@ -2176,6 +2258,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "progress": progress, "workflow": workflow, "readbacks": state["readbacks"],
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
+                       "store_states": state.get("store_states", []),
                        "operations": operation_statuses(db, release),
                        **({"declaration_dependencies": dependencies.summary(dependencies.scan(profile["repo"], platform))}
                           if platform == "android" and phase == "production" else {}),
@@ -2468,7 +2551,15 @@ def parse():
     conditions.add_argument("id")
     conditions.add_argument("--values-json", required=True)
     conditions.add_argument("--source", required=True)
-    packet = commands.add_parser("approval-packet", help="対象版の承認用確認票を作る")
+    states = commands.add_parser("record-store-state", help="管理画面で済ませた作業（掲載文・申告・版の状態など）を、画面で読み戻した結果として項目ごとに台帳へ取り込む。項目を省くと取り込み済みを表示する")
+    states.add_argument("id")
+    states.add_argument("item", nargs="?", help="項目名（listing_text / data_safety / age_rating / advertising / health_apps / release など）")
+    states.add_argument("--value", help="画面で読み戻した状態（申告は complete / draft / pending / not_applicable / unknown。release は draft / in_review / approved / published / rejected）")
+    states.add_argument("--source", help="読み戻した管理画面のURL")
+    states.add_argument("--note", help="画面で何を確認したか（連絡先・URL・認証情報は書かない）")
+    states.add_argument("--version", help="release のとき: 画面で見た版")
+    states.add_argument("--build", help="release のとき: 画面で見たビルド")
+    packet = commands.add_parser("approval-packet", help="対象版の承認用確認票を作る（本番・テストトラックとも）")
     packet.add_argument("id")
     packet.add_argument("--action", choices=("submit", "publish"), default="submit")
     packet.add_argument("--baseline", action="store_true", help="現在の確認票を差分比較用に保存する")
@@ -2849,6 +2940,10 @@ def execute(folder, db, args, *, already_locked=False):
                     **version_warnings(profile, release, args.version)}
         if command == "review-finding":
             return review_finding(db, profile, release, args)
+        if command == "record-store-state":
+            if args.item and storestate.canonical(args.item) == storestate.RELEASE and not (args.version and args.build):
+                raise ValueError("release は画面で見た --version と --build も指定してください。")
+            return record_store_state(db, target, release, args)
         if command == "record-store-conditions":
             return {"store_conditions": conditions_report(release, save_conditions(db, target, release, args))}
         if command == "preflight":
