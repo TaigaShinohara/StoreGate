@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `data/dependency-declarations.json` and `delivery/dependencies.py`: dependencies (ML Kit GenAI and other ML Kit features, Google Mobile Ads, Firebase Analytics and Crashlytics, `FOREGROUND_SERVICE_*` and `INTERNET` permissions) point to the declarations they change, with the provider's own data disclosure page and the day it was read. `suggest-answers`, `start` and `resume` show them; nothing is saved as an answer. `play-script` adds the foreground service screen (type, description, user impact, demonstration video link) and dependency-based items on the content rating and Data safety screens. `scripts/validate.py` checks the file.
+
 ### Changed
 
 - Guard false positives on a Flutter app with vendored plugins. The iOS checks no longer read Android files and the Android checks no longer read Apple files (an Android rule fired on a macOS plugin's Swift, an Apple rule on an Android plugin's Java). `AD_ID` is matched as a whole token, so `THREAD_IDENTIFIER` is no longer the advertising ID. Objective-C and C code inside an `#if` that the plugin's `Package.swift` or the Podfile rules out is not read as an API use; an undecided condition stays live. `docs/CROSS-PLATFORM-FRAMEWORKS.md` describes the three rules.
