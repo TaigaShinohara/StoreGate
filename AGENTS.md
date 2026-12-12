@@ -115,6 +115,22 @@ Publishing the pages is an external action and needs the person's approval each 
 - Email: the support address is read from `STOREGATE_PAGES_CONTACT_EMAIL` for one run, never from an argument or a file. It goes into the output HTML and nowhere else: not into the draft, the profile, the release files, the database, `approval-packet`, logs, standard output, commits or PRs. The person gives it in the chat at that moment, and the agent sets it for that one command only. The result says only that a contact was included. Tests use `example.com` dummies.
 - Output: a new or empty folder outside the StoreGate workspace and repository, so a published address is never committed here. Publishing is the person's step (`pages-connect`) and needs their approval each time.
 
+## Take what was done on a store's screens into the ledger
+
+Work finished on Play Console or App Store Connect (listing text, declarations, the release) is unknown to the ledger until it is read back and recorded, so `resume` keeps showing it as undone. After reading a screen back, run `python3 delivery/storegate.py record-store-state <ID> <item> --value <state> --source <console URL> [--note <what was seen>]`. With no item it lists what is recorded.
+
+- Items: the declarations (`data_safety`, `age_rating` also as `content_rating`, `advertising` also as `ads`, `app_privacy`, `app_access`, `content_rights`, `target_audience`, `child_law_attestation`, `encryption`, `trader_status`, `foreground_service`) go to the existing store conditions, so the `store_declarations` check follows them. `release` (with `--version` and `--build`, the state as `draft`/`in_review`/`approved`/`published`/`rejected` or the store's own name) goes to the store readback `resume` already reads. `listing_text`, `health_apps`, `financial_features`, `government_apps`, `news_app`, `app_category` and `pricing` are kept as readings of their own.
+- Evidence, not approval: a reading is `store_console_readback` evidence with its console URL and time. `listing_text` and `pricing` are tied to the local listing folder and release terms and turn `stale` when those change. A recorded `listing_text` stops `resume` from offering the listing-draft steps. Nothing here approves, submits or publishes.
+- Refused: a URL that is not this app's console page, a state outside the list, and a note over 500 characters or holding an address, a phone number, a URL or a secret. Contact addresses and credentials are never stored (see the contact rules above).
+
+## Show the packet for a test track too
+
+`approval-packet <ID>` works for internal, closed and production releases. For a test track it lists the release terms, the artifact, the declarations and QA evidence, the readings taken from the store screens, and names the track as the place the change goes; it says plainly that it is not a production publication. It still grants no approval.
+
+## Say when the build is gone but was uploaded
+
+When the signed build (AAB/IPA) is not on this machine but the ledger holds a record that the same build reached a store (a store reading of that build, an upload request, or a recorded publication), the `artifact` check is `no_local_copy` ("控えなし"), not `blocked` or `pending`. It carries the record it relies on, is shown as a decision (it does not stop `resume`), and the packet says it. Without an upload record a missing build is still `blocked` or `pending`. A resubmission still needs a build with the same signature.
+
 ## Stop declarations a personal Play account cannot make
 
 Google rejects, as a Play Console requirements violation, an app whose declarations are organization-only when it is published from a personal developer account. The requirements page names financial products and services, health apps (Medical apps and Human Subjects Research apps), apps approved to use `VpnService`, and government apps (`data/play-account-restrictions.json`, each entry tied to Google's page and the day it was read; one not read stays `unverified` and states no requirement).

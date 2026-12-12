@@ -18,7 +18,8 @@ ALIASES = {"name": ("name", "title", "app_name"),
            "privacy_url": ("privacy_url", "privacy_policy_url"),
            "terms_url": ("terms_url", "eula_url", "license_agreement_url")}
 STATE = {"pass": "確認済み", "blocked": "要対応", "pending": "未確認", "stale": "再確認",
-         "not_checked": "検査未完了", "waiting": "反映待ち"}
+         "not_checked": "検査未完了", "waiting": "反映待ち",
+         "no_local_copy": "控えなし（ストアには上げ済み）"}
 SOURCE = {"store": "ストア管理画面", "device": "端末で直接確認", "tester": "テスター報告"}
 
 
@@ -127,18 +128,26 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
             attestations.append((label, detail))
             if entry.get("observed_at"):
                 attestations.append(("照会日時", entry["observed_at"]))
-    store = readbacks.get("production_store", {})
+    production = release["track"] == "production"
+    store = readbacks.get("production_store" if production else "test_store", {})
     if store.get("outcome") == "observed":
         remote_text = f"{store.get('state') or '未確認'} · ビルド {store.get('build', store.get('versionCode')) or '未確認'}"
     else:
         remote_text = "対象版を公式画面または読み取り照会で確認してください。"
     effect = "対象版の公開可否を本人が確認します。" if action == "publish" else "対象版の審査送信内容を本人が確認します。"
+    if not production:
+        effect = (f"テストトラック（{release['track']}）へ送る内容を本人が確認します。" if action == "submit" else
+                  f"テストトラック（{release['track']}）の公開内容を本人が確認します。") + " 製品版の公開ではありません。"
     if action == "submit" and release.get("publication") == "automatic":
         effect += " 審査承認後に自動公開します。"
     if release["platform"] == "android" and action == "submit":
         effect += " Play Consoleで同時に送信される変更を確認してください。"
         if release.get("first"):
             effect += " 初回は審査後の公開条件まで確認してください。"
+    states = state.get("store_states") or []
+    store_state_sections = ([section("store_states", "管理画面で読み戻した状態", [
+        (f"{row['title']}", f"{row['value']} · {'再確認が必要（ローカルの内容が変わりました）' if row['state'] == 'stale' else '読み戻し済み'}"
+                            f" · {row['source']}\n{row.get('note', '')}".rstrip()) for row in states])] if states else [])
     report = state.get("intake")
     intake_sections = ([section("intake", "開始時の回答", summary_rows(report))]
                        if report and report["saved_at"] else [])
@@ -151,6 +160,7 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
         section("listing", "ローカルの掲載原稿", listing_rows + [("原稿の確認値", metadata_digest)]),
         section("images", "掲載画像と順序", image_rows or [("掲載画像", "未確認")]),
         section("evidence", "申告とQAの根拠", attestations),
+        *store_state_sections,
         section("checks", "提出前の確認結果", listed_checks),
         section("store", "ストア照会と操作の範囲",
                 [("ストアの記録", remote_text), ("照会日時", store.get("observed_at") or "未確認"), ("操作", effect)]),
