@@ -35,7 +35,7 @@ final class OnboardingStore: ObservableObject {
             loadFailed = false
         } catch {
             loadFailed = true
-            problem = "使い方の進み具合を読み込めません。案件のデータはそのまま利用できます。"
+            problem = "使い方の進み具合を読み込めません。アプリのデータはそのまま利用できます。"
         }
     }
 
@@ -88,7 +88,7 @@ final class OnboardingStore: ObservableObject {
         } catch StorageError.conflict {
             problem = "別のウインドウで使い方の進み具合が変わりました。読み直すか、案内を閉じて続けられます。"
         } catch {
-            problem = "使い方の進み具合を保存できません。案内を閉じても、案件のデータはそのままです。"
+            problem = "使い方の進み具合を保存できません。案内を閉じても、アプリのデータはそのままです。"
         }
         return false
     }

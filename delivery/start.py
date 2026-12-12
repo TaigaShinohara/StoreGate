@@ -23,6 +23,7 @@ import store_locales
 import testers
 from preflight import tool_checks
 from suggest import suggestions
+import dependencies
 
 DRAFT_ID = "start:draft"
 PLATFORMS = ("ios", "android", "macos")
@@ -759,6 +760,7 @@ def report(draft):
     if repo not in (None, PENDING):
         # 下書きは根拠つきの参考。回答には自動で入れない。
         result["suggestions"] = suggestions(repo)
+        result["dependencies"] = dependencies.scan(repo)
     if number is None:
         missing = blockers(values)
         result.update(state="ready" if not missing else "incomplete", round=None, blockers=missing,

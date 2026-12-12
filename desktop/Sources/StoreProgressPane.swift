@@ -51,7 +51,7 @@ struct StoreProgressPane: View {
         }
 
         if !publication && project.scopeConfirmed && project.phase.editable && DeliveryProject.validStoreID(project.storeAppID) {
-            DisclosureGroup("すでに審査へ送った案件を再開") {
+            DisclosureGroup("すでに審査へ送ったバージョンを再開") {
                 Text("現在App Store Connectで確認した状態から再開します。Launch Towerで未確認の項目は残ります。")
                     .foregroundStyle(Color.subtle)
                 Picker("現在のストア状態", selection: $existingState) {
@@ -152,7 +152,7 @@ struct StoreProgressPane: View {
             observationButton("処理済みで選べるビルドを記録", target: .submission, needsReadiness: true)
             Button("アップロードの問題を記録…") { showRevision = true }
         case .submission:
-            Text("対象Mac版とビルドを選び、「審査に提出」を実行します。「審査に追加」は下書きです。")
+            Text("対象のMacバージョンとビルドを選び、「審査に提出」を実行します。「審査に追加」は下書きです。")
             Link("App Store Connectを開く", destination: ReleaseLinks.connect)
             WorkDetails(title: "Appleの提出手順") {
                 Link("提出手順を開く", destination: ReleaseLinks.review)
@@ -196,7 +196,7 @@ struct StoreProgressPane: View {
                 observationButton(project.scope.method == .manual ? "公開操作を実行したことを記録" : "反映待ちに進む", target: .propagation)
             }
         case .propagation:
-            Text("配信先のApp Store商品ページを開き、バージョン履歴で今回の版を確認します。旧版や別のアプリのページは完了にできません。")
+            Text("配信先のApp Store商品ページを開き、バージョン履歴で今回のバージョンを確認します。古いバージョンや別のアプリのページは完了にできません。")
             Link("App Store Connectで配信状況を確認", destination: ReleaseLinks.connect)
             Picker("確認する地域", selection: $region) {
                 Text("地域を選ぶ").tag("")
@@ -209,14 +209,14 @@ struct StoreProgressPane: View {
                 .buttonStyle(.borderedProminent).tint(.storeGateFill)
                 .disabled(region.isEmpty || publicVersion.isBlank || publicURL.isBlank)
         case .published:
-            Label("対象の版が全地域で公開されていることを記録しました。", systemImage: "checkmark.circle.fill")
+            Label("対象のバージョンが全地域で公開されていることを記録しました。", systemImage: "checkmark.circle.fill")
         default:
             Text("審査の承認後、公開方法に応じた手順をここに表示します。")
             Button("アップロードと審査を表示") { show(.review) }
         }
         ForEach(project.publications.sorted(by: { $0.region < $1.region })) { item in
             if let url = URL(string: item.url) {
-                Link("\(item.region) · 版 \(item.version) · \(item.date.formatted(date: .abbreviated, time: .shortened))", destination: url)
+                Link("\(item.region) · バージョン \(item.version) · \(item.date.formatted(date: .abbreviated, time: .shortened))", destination: url)
             }
             if project.phase == .published || project.phase == .propagation {
                 Button("\(item.region) の公開確認を開き直す") {
@@ -278,7 +278,7 @@ private struct ObservationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(action.label).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("照合先：Apple ID \(project.storeAppID) · 版 \(project.scope.version) · ビルド \(project.scope.build)")
+            Text("照合先：Apple ID \(project.storeAppID) · バージョン \(project.scope.version) · ビルド \(project.scope.build)")
                 .foregroundStyle(Color.subtle)
                 .fixedSize(horizontal: false, vertical: true)
             Group {
@@ -348,7 +348,7 @@ private struct ObservationSheet: View {
         }
         if accepted && persisted { dismiss() }
         else if accepted { acceptedForRetry = true }
-        else { issue = "確認したApple ID・版・ビルド、または必要な工程の記録が、今回の案件と一致しません。" }
+        else { issue = "確認したApple ID・バージョン・ビルド、または必要な工程の記録が、今回のアプリと一致しません。" }
     }
 }
 

@@ -43,6 +43,7 @@ import pages
 import products as catalog
 import start as guide
 from suggest import suggestions
+import dependencies
 import contacts
 import health_terms
 import play_account
@@ -2063,6 +2064,8 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                        "checks": state["checks"], "runnable": runnable, "local_issue": local_issue,
                        "intake": state["intake"], "environment": environment, "store_conditions": state["store_conditions"],
                        "operations": operation_statuses(db, release),
+                       **({"declaration_dependencies": dependencies.summary(dependencies.scan(profile["repo"], platform))}
+                          if platform == "android" and phase == "production" else {}),
                        **({"apple_results": state["apple_results"]} if state.get("apple_results") else {}),
                        **({"upload_plan": upload_plan(release)} if release.get("artifact") and platform == "android" else {}),
                        **({"testing": state["testing"]} if "testing" in state else {})}}
@@ -2807,6 +2810,7 @@ def execute(folder, db, args, *, already_locked=False):
             account = (play_account.assess(target.get("play_account"), "medical" if any(item["org_only"] for item in health["candidates"]) else None)
                        if release["platform"] == "android" else {"state": "ok"})
             return {"suggestions": suggestions(profile["repo"]), "health_candidates": health,
+                    "dependencies": dependencies.scan(profile["repo"], release["platform"]),
                     **({"play_account_restriction": {**account, "message": "（候補に基づく参考）" + account["message"]}} if account["state"] != "ok" else {}),
                     "rule": "根拠を本人と確認してから `intake` で保存する。見つからないことは「なし」の根拠にしない。"}
         if command in ("play-script", "record-screen"):
@@ -2816,7 +2820,8 @@ def execute(folder, db, args, *, already_locked=False):
             for key, value in (target.get("declarations") or {}).items():
                 values.setdefault(key, value)
             values["play_account"] = target.get("play_account")
-            screens = play_console_script(values, release, *play_listing_urls(release, target))
+            screens = play_console_script(values, release, *play_listing_urls(release, target),
+                                          findings=dependencies.scan(profile["repo"]))
             restriction = account_restriction(release, target)
             marks = {item["screen"]: fingerprint([readback_scope(target), item["enter"]]) for item in screens}
             if command == "record-screen":

@@ -2,10 +2,10 @@
 
 SYSTEMS = (
     ("airframe", "機体（ビルド）", ("source", "build_preflight", "artifact")),
-    ("payload", "搭載物（掲載と申告）", ("metadata", "screenshots", "declarations", "store_declarations", "child_law_attestation")),
-    ("control", "管制（アカウントと条件）", ("account", "account_setup", "conditions", "intake_production", "storefront",
+    ("payload", "積み荷（ストアの説明と申告）", ("metadata", "screenshots", "declarations", "store_declarations", "child_law_attestation")),
+    ("control", "管制（アカウントと配信条件）", ("account", "account_setup", "conditions", "intake_production", "storefront",
                                      "store_regions", "production_access", "checklist")),
-    ("trial", "試験（実機）", ("device", "qa", "test_regressions")),
+    ("trial", "試験（実機での動作）", ("device", "qa", "test_regressions")),
 )
 # 公開確認は打ち上げそのものなので、系統には数えない。
 OUTSIDE = {"publication"}
@@ -38,7 +38,7 @@ def flight(phase, steps, checks, non_gating, flown=False, published=False, focus
     first = steps[0]
     code = first["code"]
     failed = {item["name"] for item in checks if item["state"] == "blocked" and item.get("category") not in non_gating}
-    counts = f"{len(counted)}系統中{ready}系統が確認済み"
+    counts = f"{len(counted)}系統のうち{ready}系統を点検済み"
     if any(item["status"] == "blocked" for item in counted):
         counts, attention = counts + "・要対応あり", "・要対応"
     else:
@@ -48,26 +48,27 @@ def flight(phase, steps, checks, non_gating, flown=False, published=False, focus
     held = (focus or first) if phase == "test" else first
     if code == "complete" or phase == "production" and published:
         # 公開は起きた事実として残し、後から古くなった確認とは分けて伝える。
-        state, label, headline = "launched", "打ち上げ成功", "打ち上げ成功。公開を確認した版です"
-        reason = "公開を確認した記録があります。" + ("" if ready == len(counted) else "現在の確認項目には、確認済みでないものがあります。")
+        state, label, headline = "launched", "打ち上げ成功", "打ち上げ成功：公開を確認しました"
+        reason = "乗組員（アプリが届ける価値）は、ユーザーのもとへ出発しました。公開を確認した記録があります。" + ("" if ready == len(counted) else "現在の確認項目には、確認済みでないものがあります。")
     elif code == "test_complete" and flown and not attention:
-        state, label, headline = "hopped", "試験飛行を記録", "試験飛行の確認を記録しました"
+        state, label, headline = "hopped", "試験飛行を記録", "試験飛行を記録：テスト配信の確認を記録しました"
     elif code == "test_complete":
         state, label, headline = "recorded", "要対応" if attention else "保留を記録", first["title"] + ("・要対応あり" if attention else "")
     elif code == "review" and counted and ready == len(counted):
-        # 点火待ちは全系統が確認済みのときだけ。確認結果が1つもない段階では審査待ちにとどめる。
-        state, label, headline = "countdown", "点火待ち", "点火待ち。ストアの審査・処理を待っています"
+        # カウントダウンは全系統が点検済みのときだけ。確認結果が1つもない段階では審査待ちにとどめる。
+        state, label, headline = "countdown", "カウントダウン", "カウントダウン：ストアの審査中です"
     elif code == "review":
-        state, label, headline = "reviewing", "審査待ち" + attention, f"ストアの審査・処理待ち　{counts}"
+        state, label, headline = "reviewing", "審査待ち" + attention, f"ストアの審査中　{counts}"
     elif code == "approval":
-        state, label, headline = "go", "GO判定" + attention, "GO判定。本人の確認を待っています" + ("・要対応あり" if attention else "")
+        state, label, headline = "go", "発射許可待ち" + attention, "発射許可待ち：あなたの承認を待っています" + ("・要対応あり" if attention else "")
     elif code == "publication":
-        state, label = "confirming", "公開を確認中" + attention
-        headline = "打ち上げを追跡中。予定地域での公開を確認します" + ("・要対応あり" if attention else "")
+        state, label = "confirming", "追跡中" + attention
+        headline = "追跡中：予定地域での公開を確認しています" + ("・要対応あり" if attention else "")
     elif code == "review_feedback" or held["state"] == "blocked" and (
             phase == "test" or code in failed or code in ("store_build", "store_connection", "apple_processing_failed")):
         # 作業名は言わない。次にする作業は journey.next だけが示し、止まっている事実だけをここで伝える。
-        state, label, headline = "hold", "ホールド", "ホールド：要対応あり"
+        state, label, headline = ("hold", "NO-GO", "NO-GO：ストアの審査結果に対応が必要です") if code == "review_feedback" \
+            else ("hold", "ホールド", "ホールド：対応が必要です")
     else:
-        state, label, headline = "preparing", "準備中" + attention, f"打ち上げ準備中　{counts}"
+        state, label, headline = "preparing", "打ち上げ準備中" + attention, f"打ち上げ準備中　{counts}"
     return {"state": state, "label": label, "headline": headline, "reason": reason, "systems": parts}

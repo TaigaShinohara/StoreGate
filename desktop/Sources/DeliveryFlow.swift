@@ -48,9 +48,9 @@ enum DeliveryCheck: String, CaseIterable, Codable, Identifiable {
         case .privacy: "配布用ビルドが使うデータとSDKを洗い出し、実際の挙動、アプリ内のポリシー、App Store Connectの申告を照合します。アプリ内からポリシーが開くことも確かめます。"
         case .reviewAccess: "配布用ビルドで審査員が使う経路を試し、ログインや制限がある場合は、審査メモに案内を書き、テスト用アカウントは公式画面に直接入力します。"
         case .purchases: "配布用の検証環境で購入と復元を試し、ストアの価格・期間・利用条件と表示の一致を確認します。"
-        case .runtime: "対象ビルドをMacで起動し、主要操作・権限・必要なアクセシビリティを試します。確認したmacOSの版と操作内容を残します。"
+        case .runtime: "対象ビルドをMacで起動し、主要操作・権限・必要なアクセシビリティを試します。確認したmacOSのバージョンと操作内容を残します。"
         case .distribution: "Xcode Organizerで対象アーカイブを開き、配信先がMac App Store、チームが正しく、配布用署名と必要な権限が揃うことを確認します。"
-        case .storefront: "App Store Connectの対象Mac版を開き、監査済みの原稿、各言語の掲載情報、画像、審査メモ、年齢区分、公開設定を実際に保存した値と確認します。"
+        case .storefront: "App Store Connectで対象のMacバージョンを開き、点検済みの原稿、各言語の掲載情報、画像、審査メモ、年齢区分、公開設定を実際に保存した値と確認します。"
         }
     }
 

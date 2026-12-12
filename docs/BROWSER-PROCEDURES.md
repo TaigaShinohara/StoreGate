@@ -116,6 +116,8 @@ After saving a screen and reading it back, run `record-screen <ID> --screen <nam
 
 Run `python3 delivery/storegate.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. If it returns `stop` or an `account_restriction`, the Play account kind cannot make that declaration: do not enter it and tell the person (see `play-account`). Nothing it returns is recorded as done.
 
+When the app's dependencies point to a declaration (`suggest-answers` lists them), `play-script` carries it: a `foreground_service` screen when the manifest has `FOREGROUND_SERVICE_*` permissions (Play Console > App content > Foreground service permissions: per type, a description of the feature, the user impact if the task is deferred or interrupted, and a link to a video that shows the steps to trigger it; the description and video are the person's to write and record), and extra `decide` items on the content rating and Data safety screens, for example AI-generated content, the in-app way to report it, and the data the SDKs send. Read the questionnaire's own questions on screen; Play Console Help does not list their names.
+
 | Order | Screen | Answers used |
 |---|---|---|
 | 1 | App content > Privacy Policy | `privacy_url.txt` |
