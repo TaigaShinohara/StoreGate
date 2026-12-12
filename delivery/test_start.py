@@ -29,11 +29,17 @@ class StartTests(unittest.TestCase):
             patcher = patch(name, return_value=None)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.choose_folder()
+
+    def choose_folder(self):
+        """The first question is the app folder; the other tests start after it. The folder is empty, so nothing is recommended."""
+        self.start({"repo": str(self.repo)})
 
     def folder_reset(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name) / "workspace"
+        self.choose_folder()
 
     def start(self, answers=None, **flags):
         args = argparse.Namespace(command="start", answers_json=None if answers is None else json.dumps(answers),
@@ -261,11 +267,20 @@ class StartTests(unittest.TestCase):
         self.assertEqual({}, report["answers"])
         self.assertEqual(1, report["round"]["number"])
 
+    def test_the_app_folder_is_asked_first_and_other_answers_do_not_skip_it(self):
+        self.folder = self.folder.parent / "untouched"
+        report = self.start()
+        self.assertEqual(("in_progress", 1, ["repo"]),
+                         (report["state"], report["round"]["number"], [q["key"] for q in report["round"]["questions"]]))
+        for answers in ({"platforms": "ios", "name": "Simple Timer"}, {"repo": "pending"}):
+            self.assertEqual("repo", self.start(answers)["round"]["key"])
+        self.assertEqual("ids", self.start({"repo": str(self.repo), "app_source": "new"})["round"]["key"])
+
     def test_first_round_asks_for_platforms_first_with_at_most_three_questions(self):
         report = self.start()
         self.assertEqual("in_progress", report["state"])
         self.assertEqual(["platforms", "app_source", "name"], [q["key"] for q in report["round"]["questions"]])
-        self.assertEqual(1, report["round"]["number"])
+        self.assertEqual(2, report["round"]["number"])
 
     def test_rounds_advance_and_stay_resumable_across_calls(self):
         self.start({"platforms": "ios, android", "app_source": "new", "name": "Simple Timer"})
@@ -287,7 +302,7 @@ class StartTests(unittest.TestCase):
                         {"platforms": "windows"}, {"repo": "relative/path"}, {"unknown": "x"}):
             with self.assertRaises(ValueError):
                 self.start(answers)
-        self.assertEqual({}, self.start()["answers"])
+        self.assertEqual({"repo": str(self.repo.resolve())}, self.start()["answers"])
 
     def test_the_id_comes_second_with_its_rules_shown_from_the_first_round(self):
         first = self.start()
@@ -681,6 +696,7 @@ class SourceStateTests(unittest.TestCase):
 
 class StoreIdTests(unittest.TestCase):
     setUp = StartTests.setUp
+    choose_folder = StartTests.choose_folder
     start = StartTests.start
     answer_all = StartTests.answer_all
 

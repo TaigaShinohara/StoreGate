@@ -19,6 +19,7 @@ import listing_copy
 import regions
 import pages
 import products
+import repo_hints
 import store_locales
 import testers
 from preflight import tool_checks
@@ -65,7 +66,11 @@ DECLARE = declaration_questions()
 DECLARE_HINT = ("ストアの申告（App Privacy・Data safety・年齢・広告・審査用ログインなど）に使います。"
                 "ここで答えると、版ごとの確認リストに最初から入ります。")
 
+REPO_HINT = ("最初に、この端末にあるアプリのソースのフォルダを選びます（絶対パス）。中のファイルを読み取るだけで、"
+             "推奨値を出します。何も書き換えず、ネットワークにも出ません。")
+
 ROUNDS = (
+    ("repo", "アプリのフォルダ", (question("repo", "アプリのフォルダ", REPO_HINT, group="start"),)),
     ("platforms", "対象とアプリ", (
         question("platforms", "対象ストア（複数可）", "ios, android, macos をカンマ区切りで", group="start"),
         question("app_source", "使うアプリ", "既存のアプリか、テスト用の新規か",
@@ -105,8 +110,7 @@ ROUNDS = (
     ("identity", "確認表の確定と題材", (
         question("bundle_confirm", "下の確認表の値で確定しますか",
                  "アプリ名・パッケージ名・既定の言語・アプリ/ゲーム・無料/有料の表を見て、はいを選びます。" + IRREVERSIBLE, YES_NO),
-        question("framework", "題材・フレームワーク", "ビルド方式を選びます", METHODS),
-        question("repo", "アプリのフォルダ", "この端末にあるアプリのソースの場所（絶対パス）", group="start"))),
+        question("framework", "題材・フレームワーク", "ビルド方式を選びます", METHODS))),
     ("pages", "プライバシーポリシーとサポートページの置き場所", (
         question("pages_place", "ポリシーとサポートページの置き場所",
                  "Play ConsoleとApp Store Connectの掲載情報、Data safety・App Privacy、アプリ内のリンクに必要です。"
@@ -325,13 +329,92 @@ def clean(key, value, values=None):
     return value
 
 
+def answer_order(name):
+    """The stores first, then the Android ID: the other answers are checked against them."""
+    return ("platforms", "package_name").index(name) if name in ("platforms", "package_name") else 2
+
+
 def update(draft, answers):
     if not isinstance(answers, dict) or not answers or answers.keys() - FIELDS.keys():
         raise ValueError("表示された質問の項目だけを回答してください。")
     values = dict(draft.get("answers", {}))
-    for key in sorted(answers, key=lambda name: ("platforms", "package_name").index(name) if name in ("platforms", "package_name") else 2):
+    kept = {k: v for k, v in draft.items() if k not in ("written", "registered")}
+    if "repo" in answers:
+        repo = clean("repo", answers["repo"], values)
+        if repo != values.get("repo"):
+            # 別のフォルダから採用した推奨値は持ち越さない。
+            for key in kept.pop("adopted", []):
+                values.pop(key, None)
+            kept.pop("reviewed", None)
+    for key in sorted(answers, key=answer_order):
         values[key] = clean(key, answers[key], values)
-    return {**{k: v for k, v in draft.items() if k not in ("written", "registered")}, "id": DRAFT_ID, "answers": values}
+    return {**kept, "id": DRAFT_ID, "answers": values}
+
+
+def accepted_language(code, values):
+    """One language of the app may be unknown to a chosen store; the others are still recommended."""
+    try:
+        clean("locales", code, values)
+    except ValueError:
+        return False
+    return True
+
+
+def proposal(draft):
+    """The recommended answers still open for this draft: what the app folder shows, then StoreGate's own defaults.
+    Each value passed the same check as a typed answer, so one a chosen store refuses is left out."""
+    values = dict(draft.get("answers", {}))
+    repo = values.get("repo")
+    if repo in (None, PENDING):
+        return []
+    found = repo_hints.find(repo)
+    for key, value in (("distribution", regions.DEFAULT), ("pages_place", recommended_pages(FIELDS["pages_place"], values)["default"])):
+        found[key] = {"value": value, "evidence": ["StoreGateの既定"], "partial": False}
+    rows = []
+    for key in sorted(found, key=answer_order):
+        if values.get(key, PENDING) != PENDING:
+            continue
+        candidate = found[key]["value"]
+        try:
+            if key == "locales":
+                candidate = ",".join(code for code in candidate.split(",") if accepted_language(code, values))
+            value = clean(key, candidate, values)
+        except ValueError:
+            continue
+        if value == PENDING or found[key]["partial"] or not applies(FIELDS[key], values):
+            continue
+        values[key] = value
+        rows.append({**FIELDS[key], "value": value, "label": label_of(key, value), "evidence": found[key]["evidence"][:3]})
+    order = list(FIELDS)
+    return sorted(rows, key=lambda row: order.index(row["key"]))
+
+
+def adopt(draft, answers=None):
+    """Save the recommended answers the person accepted, with their own changes on top."""
+    if draft.get("answers", {}).get("repo") in (None, PENDING):
+        raise ValueError("先にアプリのフォルダを選んでください。")
+    given = dict(answers or {})
+    if "repo" in given:
+        raise ValueError("アプリのフォルダは、推奨値の採用とは別に答えてください。")
+    accepted = {row["key"]: row["value"] for row in proposal(draft)}
+    merged = {**accepted, **given}
+    result = update(draft, merged) if merged else dict(draft)
+    result["reviewed"] = result["answers"]["repo"]
+    result["adopted"] = sorted(set(draft.get("adopted", [])) | set(accepted))
+    return result
+
+
+def prefilled(item, found):
+    """A list-style declaration keeps being asked, with what was found filled in."""
+    hint = next((row for row in found if row["key"] == item["key"]), None)
+    if not hint or item["key"] not in repo_hints.PARTIAL:
+        return item
+    try:
+        value = clean(item["key"], hint["value"])
+    except ValueError:
+        return item
+    return {**item, "default": value,
+            "hint": f"{item['hint']}\n{repo_hints.PARTIAL_NOTE}（根拠: {'、'.join(hint['evidence'][:3])}）"}
 
 
 def platforms_of(values):
@@ -340,6 +423,9 @@ def platforms_of(values):
 
 
 def current_round(values):
+    # フォルダは入口の必須項目。ほかの回答があっても、選ばれるまで先へ進まない。
+    if values.get("repo", PENDING) == PENDING:
+        return 0
     for number, (_, _, items) in enumerate(ROUNDS):
         if any(item["key"] not in values and applies(item, values) for item in items):
             return number
@@ -357,7 +443,7 @@ def blockers(values):
     return missing
 
 
-EARLY_ROUNDS = ("platforms", "ids", "basics", "money", "regions")
+EARLY_ROUNDS = ("repo", "platforms", "ids", "basics", "money", "regions")
 
 
 def label_of(key, value):
@@ -661,7 +747,7 @@ def notes(values, number):
         source = source_state(repo)
         if source["state"] in SOURCE_MESSAGES:
             result.append(SOURCE_MESSAGES[source["state"]].format(count=source["count"]))
-    if number == 1 or values.get("bundle") not in (None, PENDING):
+    if number not in (None, 99) and ROUNDS[number][0] == "ids" or values.get("bundle") not in (None, PENDING):
         result.append(IRREVERSIBLE)
     if "android" in platforms_of(values) and values.get("price_type") in (None, PENDING, "free"):
         result.append(FREE_PAID)
@@ -734,34 +820,56 @@ def default_answers(draft):
     number = current_round(values)
     if number is None:
         return {}
-    items = [recommended_pages(item, values) for item in ROUNDS[number][2] if item["key"] not in values and applies(item, values)]
+    items = [recommended_pages(item, values) for item in ROUNDS[number][2] if unanswered(item, values)]
+    repo = values.get("repo")
+    if repo not in (None, PENDING):
+        found = suggestions(repo)
+        items = [prefilled(item, found) for item in items]
     return {item["key"]: item["default"] for item in items if item.get("default")}
 
 
-def report(draft):
+def unanswered(item, values):
+    if item["key"] == "repo":
+        return values.get("repo", PENDING) == PENDING
+    return item["key"] not in values and applies(item, values)
+
+
+def report(draft, screen=False):
+    """What `start` returns. `screen` leaves out what only the CLI reader uses and takes seconds to work out: the console
+    procedures, the page and source state, the suggestions, the dependency scan and the tool checks."""
     values = draft.get("answers", {})
     number = current_round(values)
     repo = values.get("repo")
     result = {"answers": values, "waits": waits(values), "id_rules": id_rules(platforms_of(values)),
-              "procedures": procedures(values),
+              "procedures": [] if screen else procedures(values),
               "owner_steps": [{"text": text, "official_page": page, "verified_on": OWNER_VERIFIED if page else ""}
                               for text, page in owner_steps(values)] if platforms_of(values) else [],
               "pages": pages.summary(values, repo if repo not in (None, PENDING) else None)
-              if "pages_place" in values or repo not in (None, PENDING) else None,
+              if not screen and ("pages_place" in values or repo not in (None, PENDING)) else None,
               "listing_copy": listing_copy.summary(values) if "listing_copy" in values else None,
               "distribution": regions.summary(values, platforms_of(values)) if "distribution" in values else None,
-              "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
+              "source": source_state(repo) if not screen and repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "contacts": contacts.summary(values, app_id(values))
               if "contact_public" in values else None,
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
     if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
         rows = confirmation(values)
         result.update(confirmation=rows, confirmation_table=confirmation_table(rows))
-    if repo not in (None, PENDING):
+    found = suggestions(repo) if repo not in (None, PENDING) else []
+    if not screen and repo not in (None, PENDING):
         # 下書きは根拠つきの参考。回答には自動で入れない。
-        result["suggestions"] = suggestions(repo)
+        result["suggestions"] = found
         result["dependencies"] = dependencies.scan(repo)
-    if number is None:
+    rows = proposal(draft) if repo not in (None, PENDING) and draft.get("reviewed") != repo else []
+    if any("StoreGateの既定" not in row["evidence"] for row in rows):
+        shown = {row["key"] for row in rows}
+        result.pop("confirmation", None)
+        result.pop("confirmation_table", None)
+        result.update(state="review", round=None, blockers=[], notes=notes(values, 1), proposal=rows,
+                      later=[item["title"] for _, _, items in ROUNDS for item in items
+                             if item["key"] not in shown and unanswered(item, values)],
+                      next="推奨値と根拠を確認し、`start --adopt-proposal` で採用します。直す項目は `--answers-json` を一緒に指定します。")
+    elif number is None:
         missing = blockers(values)
         result.update(state="ready" if not missing else "incomplete", round=None, blockers=missing,
                       notes=notes(values, 99),
@@ -771,10 +879,10 @@ def report(draft):
         key, title, items = ROUNDS[number]
         result.update(state="in_progress", blockers=[], notes=notes(values, number),
                       round={"number": number + 1, "of": len(ROUNDS), "key": key, "title": title,
-                             "questions": [recommended_pages(item, values) for item in items
-                                           if item["key"] not in values and applies(item, values)]},
+                             "questions": [prefilled(recommended_pages(item, values), found) for item in items
+                                           if unanswered(item, values)]},
                       next="`start --answers-json '{...}'` で、この回の質問に答えてください。「未定」でも進めます。")
-    if "mac" in values or {"ios", "macos"} & set(platforms_of(values)):
+    if not screen and ("mac" in values or {"ios", "macos"} & set(platforms_of(values))):
         result["environment"] = tool_checks(platforms_of(values))
     return result
 

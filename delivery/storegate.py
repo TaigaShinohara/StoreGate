@@ -2417,6 +2417,8 @@ def parse():
     first.add_argument("--accept-defaults", action="store_true", help="この回で既定が決まっている質問（ポリシーの置き場所＝GitHub Pages）を、既定のまま保存する。--answers-json があればそちらを優先")
     first.add_argument("--app", help="登録済みのアプリID。--missing と一緒に使う")
     first.add_argument("--missing", action="store_true", help="登録済みのアプリに、まだ答えていない質問だけを表示する。--answers-json を付けると、その答えだけを足す（答え済みの値は上書きしない）")
+    first.add_argument("--adopt-proposal", action="store_true", help="アプリのフォルダから出した推奨値を採用して保存する。直す項目は --answers-json で指定する")
+    first.add_argument("--screen", action="store_true", help="画面の表示に使う項目だけを返す（手順・環境確認などを省いて速くする）")
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
@@ -2649,19 +2651,26 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "start" and (getattr(args, "app", None) or getattr(args, "missing", False)):
         return start_missing(folder, db, args)
     if command == "start":
+        screen = getattr(args, "screen", False)
         row = db.execute("SELECT data FROM settings WHERE id = ?", (guide.DRAFT_ID,)).fetchone()
         draft = json.loads(row["data"]) if row else {"id": guide.DRAFT_ID, "answers": {}}
         if draft.get("registered") and not (args.finish or args.register):
             # A registered draft is used up: the next call starts the questions for another app.
             draft = {"id": guide.DRAFT_ID, "answers": {}}
-        if args.answers_json is not None or getattr(args, "accept_defaults", False):
+        adopting = getattr(args, "adopt_proposal", False)
+        if args.answers_json is not None or getattr(args, "accept_defaults", False) or adopting:
             try:
                 answers = json.loads(args.answers_json) if args.answers_json is not None else {}
             except ValueError:
                 raise ValueError("回答をJSONオブジェクトで指定してください。") from None
             if getattr(args, "accept_defaults", False):
                 answers = {**guide.default_answers(draft), **(answers if isinstance(answers, dict) else {})}
-            if answers or args.answers_json is not None:
+            if adopting:
+                if not isinstance(answers, dict):
+                    raise ValueError("回答をJSONオブジェクトで指定してください。")
+                draft = guide.adopt(draft, answers)
+                save_config(db, "settings", draft)
+            elif answers or args.answers_json is not None:
                 draft = guide.update(draft, answers)
                 save_config(db, "settings", draft)
         if args.finish or args.register:
@@ -2685,7 +2694,7 @@ def execute(folder, db, args, *, already_locked=False):
                 (target_folder / guide.PACK_DIR).mkdir(exist_ok=True)
                 draft = {**draft, "written": app}
                 save_config(db, "settings", draft)
-                return {"start": {**guide.report(draft), "state": "files_ready", "folder": str(target_folder),
+                return {"start": {**guide.report(draft, screen), "state": "files_ready", "folder": str(target_folder),
                                   "files": ["profile.json", *releases],
                                   "listing": {"folder": str(target_folder / guide.LISTING_DIR),
                                               "pack": str(target_folder / guide.PACK_DIR), "created": created,
@@ -2697,9 +2706,9 @@ def execute(folder, db, args, *, already_locked=False):
             ids = [execute(folder, db, argparse.Namespace(command="release", file=target_folder / name))["id"]
                    for name in releases]
             save_config(db, "settings", {**draft, "registered": ids})
-            return {"start": {**guide.report(draft), "state": "registered", "releases": ids,
+            return {"start": {**guide.report(draft, screen), "state": "registered", "releases": ids,
                               "next": f"ストア画面でアプリを作ったら、その直後に `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します（Play は開発者IDとアプリID。未登録だと `record-readback` が失敗します）。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
-        return {"start": guide.report(draft)}
+        return {"start": guide.report(draft, screen)}
     if command == "update":
         return adopt_update(folder, db, args)
     if command == "tester-check":
