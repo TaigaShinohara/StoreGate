@@ -20,7 +20,7 @@ import device_import
 import no_alpha
 from assets import inspect_png
 from storegate import database, execute
-from test_android_capture import ADB, APP, BASE, EMULATOR, ROOMY, TOOL, FakeAdb, Folders, running_server
+from test_android_capture import ADB, APP, BASE, EMULATOR, OUT, ROOMY, TOOL, FakeAdb, Folders, running_server
 
 PNG = b"\x89PNG\r\n\x1a\n"
 ROOT = Path(__file__).resolve().parent.parent
@@ -528,16 +528,17 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(Path(directory) / "ws"), "ANDROID_HOME": str(Path(directory) / "none"),
                    "ANDROID_SDK_ROOT": "", "HOME": directory}
+            args = [str(Path(directory) / "out") if arg == OUT else arg for arg in args]
             done = subprocess.run([sys.executable, str(Path(android_capture.__file__).with_name("storegate.py")), "device-capture", *args],
                                   capture_output=True, encoding="utf-8", env=env, timeout=60, stdin=subprocess.DEVNULL)
         return done.returncode, done.stdout + done.stderr
 
     def test_the_real_command_has_the_flag_for_android_and_refuses_it_for_ios(self):
-        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", "/tmp/x", "--drop-alpha")
+        code, text = self.run_cli("shot", "--platform", "android", "--device", EMULATOR, "--out", OUT, "--drop-alpha")
         self.assertNotEqual(0, code)
         self.assertNotIn("unrecognized", text)
         self.assertIn("adbが見つかりません", text)
-        code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", "/tmp/x", "--drop-alpha")
+        code, text = self.run_cli("shot", "--device", "0A1B2C3D-4E5F-6789-ABCD-EF0123456789", "--out", OUT, "--drop-alpha")
         self.assertNotEqual(0, code)
         self.assertIn("--platform android のときだけ", text)
         self.assertIn("device-capture import", text)

@@ -90,13 +90,14 @@ struct LaunchTowerView: View {
                             .frame(width: 18)
                         Text(system.title)
                         Spacer(minLength: 8)
-                        Text(localNote(system) ? "ローカルでは" + system.statusLabel : system.statusLabel)
+                        Text(localNote(system) ? "ローカル" + system.statusLabel : system.statusLabel)
                             .foregroundStyle(Color.subtle)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .font(.callout)
                 }
                 if flight.systems.contains(where: localNote) {
-                    Text("テスト配信の確認は記録済みです。「ローカルでは」と付く行は、この Mac 上の確認がまだ揃っていないことを示します。")
+                    Text("テスト配信の確認は記録済みです。「ローカル」と付く行は、この Mac 上の確認がまだ揃っていないことを示します。")
                         .font(.caption).foregroundStyle(Color.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
