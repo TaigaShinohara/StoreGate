@@ -503,14 +503,14 @@
     },
     {
       "id": "RR-AU-CHILDREN-PRIVACY-CODE",
-      "revision": 1,
-      "title": "Australia's Children's Online Privacy Code is due by 10 December 2026",
+      "revision": 2,
+      "title": "Australia's Children's Online Privacy Code applies from 10 December 2027",
       "jurisdiction": "AU",
       "store": null,
-      "instrument": "Children's Online Privacy Code under the Privacy and Other Legislation Amendment Act 2024",
+      "instrument": "Privacy (Children's Online Privacy) Code 2026",
       "authority": "Office of the Australian Information Commissioner",
-      "standing": "proposed",
-      "takes_effect": "2026-12-10",
+      "standing": "in_force_later",
+      "takes_effect": "2027-12-10",
       "features": [
         "children",
         "personal_data"
@@ -518,17 +518,17 @@
       "proof": "owner_attested",
       "proof_items": [
         {
-          "what": "A review of the registered code text against the app once it is published",
+          "what": "A review of the registered Code text against the app before it commences",
           "how": "owner_attested",
           "id": "owner-1"
         }
       ],
-      "check": "Watch for the registered code text and review the app against it once it is published.",
+      "check": "If the service is likely to be accessed by under-18s in Australia, review the app against the registered Code before 10 December 2027: defaults, consent under 15, direct marketing, deletion requests, location and monitoring notices.",
       "sources": [
         {
-          "url": "https://www.oaic.gov.au/privacy/privacy-registers/privacy-codes/childrens-online-privacy-code",
-          "checked_on": "2026-11-05",
-          "quote": "the Code will be in place by 10 December 2026",
+          "url": "https://www.oaic.gov.au/news/media-centre/landmark-code-sets-new-standard-for-childrens-online-privacy",
+          "checked_on": "2026-12-12",
+          "quote": "From 10 December 2027, the Code will introduce new protections for children",
           "supports": [
             "obligation",
             "date"

@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Regulatory
+
+- Australia, re-read on 12 December 2026. The automated decision-making disclosure (APP 1.7 to 1.9) is in force since 10 December 2026. The Children's Online Privacy Code was registered that day and commences on 10 December 2027, so the deadline entry and the ruling register now carry 2027. `docs/GLOBAL-REGULATORY-2026.md` section 3.2 carries both rules.
+
 ### Added
 
 - `start` asks the app folder first and recommends answers from it (stores, name, Bundle ID and package name, framework, version and build, languages, ads, data transfer and similar declarations), each with the files it was read from. `start --adopt-proposal` saves them, with `--answers-json` for the values the person changes; nothing is saved before that. Launch Tower opens a folder chooser, lists the recommendations with a change button per row, and then asks only what is left. `delivery/repo_hints.py` reads the folder only.
