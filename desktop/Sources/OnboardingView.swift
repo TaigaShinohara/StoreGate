@@ -163,8 +163,7 @@ private struct OnboardingArtwork: View {
                 }
             case .start:
                 mockCard {
-                    // 見本の中に＋を置かない。押せそうに見えて、本物のボタン（下の「アプリを追加」）と取り違えるため。
-                    Label("あなたのアプリ（乗組員）", systemImage: "app.dashed").font(.title2.weight(.medium))
+                    Label("あなたのアプリ", systemImage: "app.dashed").font(.title2.weight(.medium))
                 }
             case .practice:
                 mockCard {
