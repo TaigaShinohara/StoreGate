@@ -10,7 +10,7 @@ import sys
 from xml.parsers.expat import ExpatError
 
 import appleauth
-from builds import BUILD_FREE_BYTES, disk_for, run, temporary_path
+from builds import BUILD_FREE_BYTES, disk_for, memory_problem, run, running_build_problem, temporary_path
 from intake import DEVICE_KEYS
 from jdk import resolve_jdk
 from stores import Apple, Google, StoreError, REVIEW_CONTACT_ENV
@@ -18,6 +18,107 @@ from stores import Apple, Google, StoreError, REVIEW_CONTACT_ENV
 
 def row(name, title, state, message):
     return {"name": name, "title": title, "state": state, "message": message}
+
+
+# 道具の場所を指す環境変数の名前。出力先や設定・キャッシュの置き場所（XDG_CONFIG_HOME、GRADLE_USER_HOME など）は、
+# 無ければ作られるので含めない。
+TOOL_VARIABLE = re.compile(r"(?:\w+_)?(?:BIN|JAR|SDK|SDK_ROOT)|(?:JAVA|ANDROID|ANDROID_NDK|FLUTTER)_HOME"
+                           r"|FLUTTER_ROOT|DEVELOPER_DIR|BUNDLETOOL")
+INTERPRETERS = {"bash", "sh", "zsh", "python", "python3"}
+TOOL_NEXT = ("道具を用意し直すか、プロファイルの build_command・preflight・java_home・bundletool の場所を直してください。"
+             "SDKなどのダウンロードを伴う用意は、あなたの承認を得てから行います。StoreGateは自動で取得しません。")
+
+
+def command_paths(argv):
+    """(label, value, kind) for the tools a registered command names. kind: program, script, tool (folder or file),
+    or name (looked up on PATH). Placeholders and anything not clearly a tool are left out."""
+    found = []
+    assignment = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+    program = None
+    for index, value in enumerate(argv):
+        if match := assignment.fullmatch(value):
+            if TOOL_VARIABLE.fullmatch(match[1]) and os.path.isabs(match[2]):
+                found.append((match[1], match[2], "tool"))
+        elif value == "-jar" and index + 1 < len(argv):
+            found.append(("-jar", argv[index + 1], "tool"))
+        elif program is None and not value.startswith("-") and os.path.basename(value) != "env":
+            program = index
+    if program is None:
+        return found
+    name = argv[program]
+    rest = argv[program + 1:]
+    if "/" in name:
+        found.append(("コマンド", name, "program"))
+    elif not any(value.startswith("PATH=") for value in argv):
+        found.append(("コマンド", name, "name"))
+    if os.path.basename(name) == "op" and "--" in rest:
+        return found + command_paths(rest[rest.index("--") + 1:])
+    if os.path.basename(name) in INTERPRETERS and rest and not rest[0].startswith("-"):
+        if "/" in rest[0] or rest[0].endswith((".sh", ".py")):
+            found.append(("スクリプト", rest[0], "script"))
+    return found
+
+
+def missing_path(label, value, kind, repo, search):
+    """One sentence about a tool that is not there, or None. Only what the file system shows is said."""
+    if kind == "name":
+        return None if value in ("java", "jarsigner", "keytool") or shutil.which(value, path=search) else \
+            f"{label} の {value} が PATH に見つかりません。"
+    path = Path(value)
+    path = path if path.is_absolute() else Path(repo) / path
+    if kind == "program" and path.is_file() and not os.access(path, os.X_OK):
+        return f"{label} の {path} に実行権限がありません。"
+    if path.exists():
+        return None
+    if path.parts[:2] == ("/", "Volumes") and len(path.parts) > 2 and not Path(*path.parts[:3]).is_mount():
+        return f"{label} が指す {path} がありません。ボリューム {Path(*path.parts[:3])} が接続されていません。"
+    message = f"{label} が指す {path} がありません。"
+    if path.is_relative_to(repo):
+        try:
+            if run(["git", "check-ignore", "-q", "--", str(path)], repo).returncode == 0:
+                message += "（Gitの管理対象外の場所なので、掃除やクローンし直しで消えます。）"
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return message
+
+
+def build_tool_problems(target, repo):
+    """Tools the registered build names that are not on this machine. Nothing is run except git check-ignore."""
+    if target.get("build_method") == "ci":
+        return []
+    android = target.get("platform") == "android"
+    named = [("java_home", target["java_home"], "tool")] if android and target.get("java_home") else []
+    if android and target.get("bundletool"):
+        named.append(("bundletool", target["bundletool"], "tool"))
+    for key in ("preflight", "build_command"):
+        if target.get(key):
+            named += command_paths([value for value in target[key] if "{" not in value])
+    search = os.environ.get("PATH", os.defpath)
+    problems = (missing_path(*item, repo, search) for item in named)
+    return list(dict.fromkeys(message for message in problems if message))
+
+
+def build_readiness(target, release, repo, *, tools=True, host=True):
+    """Rows about what would stop a local build right now. Empty when no local build is needed."""
+    artifact = release.get("artifact")
+    if target.get("build_method") == "ci" or artifact and Path(artifact).exists():
+        return []
+    rows = []
+    if tools and (problems := build_tool_problems(target, repo)):
+        rows.append({**row("build_tools", "ビルドの道具", "blocked",
+                           "\n".join(problems) + "\n待っても直りません。次の一手: " + TOOL_NEXT),
+                     "scope": "build_host", "owner": "owner", "resume_when": "道具を用意するか場所を直して再実行する。"})
+    for problem in (memory_problem, running_build_problem) if host else ():
+        try:
+            stopped = problem()
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if stopped:
+            name, title = (("build_memory", "メモリプレッシャー") if stopped.info["code"].startswith("memory")
+                           else ("build_running", "実行中のビルド"))
+            rows.append({**row(name, title, "blocked" if stopped.info["wait"] == "wait" else "not_checked", str(stopped)),
+                         "scope": "build_host", "resume_when": stopped.info["next"]})
+    return rows
 
 
 def build_inputs(target, release, repo):
@@ -50,6 +151,8 @@ def build_inputs(target, release, repo):
                 fields.append("読み取れるExportOptions.plist")
         if not shutil.which("xcodebuild"):
             fields.append("実行できるxcodebuild")
+    if problems := build_tool_problems(target, repo):
+        fields.extend([*problems, TOOL_NEXT])
     if fields:
         return row("build_inputs", "ビルドと成果物", "blocked", "確認する項目\n" + "\n".join(fields))
     message = "CIの署名済み成果物を受け取る設定です。" if method == "ci" else "ビルド入力と成果物の受け取り先を確認しました。"
@@ -301,7 +404,7 @@ def android_sdk_home():
             return path
 
 
-def tool_checks(platforms, target=None, targets=None):
+def tool_checks(platforms, target=None, targets=None, repo=None):
     """Read-only diagnosis of the tools and credentials a delivery needs on THIS machine.
     Nothing is installed, started or written. Secret values are only tested for presence, never read into a row."""
     platforms = set(platforms)
@@ -357,6 +460,12 @@ def tool_checks(platforms, target=None, targets=None):
             "認証参照の環境変数があります（中身は読みません）。" if supplied else "認証参照がありません。管理画面だけで進める場合は不要です。",
             found=supplied, next_step="" if supplied else
             "Play Consoleの権限で本人がサービスアカウントを用意し、JSONはリポジトリ外に置いて、場所だけを auth_env の環境変数で渡してください。JSONの中身は貼らないでください。"))
+    if repo and target.get("build_method") not in (None, "ci"):
+        problems = build_tool_problems(target, repo)
+        checks.append(tool_row(
+            "build_paths", "登録したビルドの道具", "blocked" if problems else "pass",
+            "\n".join(problems) if problems else "登録したビルドコマンドが指す道具がそろっています。",
+            found=not problems, next_step=TOOL_NEXT if problems else ""))
     github = shutil.which("gh")
     if not github:
         checks.append(tool_row("gh", "GitHub CLI（gh）", "pending", "ghが見つかりません。ソースの受け渡しやサポートページ公開に使います。",

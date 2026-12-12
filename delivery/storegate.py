@@ -20,7 +20,8 @@ from pathlib import Path
 
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
-from builds import (build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
+from buildlog import BuildLog, secret_values
+from builds import (BuildStopped, build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
@@ -37,8 +38,9 @@ import fixplan
 from idrules import bundle_problem
 from jdk import resolve_jdk
 from leadtimes import lead_times
-from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
-                       local_checks, probe_store, signing_inputs, tool_checks)
+from preflight import (TOOL_NEXT, auth_checks, build_inputs, build_outputs, build_readiness, build_tool_problems,
+                       capacity_checks, device_choices, device_inventory, local_checks, probe_store, signing_inputs,
+                       tool_checks)
 import pages
 import products as catalog
 import start as guide
@@ -1060,6 +1062,9 @@ def attach_workflow(db, target, release, state, keys=None):
     readbacks = saved_readbacks(db, target, release)
     edit = history(db, release, "play-edit") if release["platform"] == "android" else []
     artifact = next((item for item in state["checks"] if item["name"] == "artifact"), {})
+    if (artifact.get("state") in ("pending", "blocked") and (note := build_failure_note(db, release))
+            and note not in artifact["message"]):
+        artifact["message"] += "\n" + note
     edit_current = bool(keys and edit and edit[0]["digest"] == fingerprint([target, keys, artifact.get("sha256")]))
     conditions = saved_conditions(db, target, release)
     account_condition = conditions.get("account", {}).get("value")
@@ -1402,24 +1407,33 @@ def review_finding(db, profile, release, args):
     return snapshot(db, profile, release)[0]
 
 
-def audit(db, profile, release):
+def audit(db, profile, release, folder=None):
     target = profile["targets"][release["platform"]]
     state, keys = snapshot(db, profile, release)
     artifact = next(item for item in state["checks"] if item["name"] == "artifact")
     if target.get("preflight"):
-        audit_build_preflight(db, profile, release, target, keys["build_preflight"])
+        audit_build_preflight(db, profile, release, target, keys["build_preflight"], folder)
     audit_source(db, profile, release, target, artifact, keys["source"])
     if release.get("metadata"):
         audit_metadata(db, release, target, keys["metadata"])
 
 
-def audit_build_preflight(db, profile, release, target, key):
+def audit_build_preflight(db, profile, release, target, key, folder=None):
     try:
+        check_only = {key: target.get(key) for key in ("build_method", "preflight")}
+        if problems := build_tool_problems(check_only, profile["repo"]):
+            raise ValueError("\n".join([*problems, TOOL_NEXT]))
         environment = resolve_jdk(target).environment() if target["platform"] == "android" else None
-        result = run(expand(target["preflight"], release), profile["repo"], env=environment)
+        argv = expand(target["preflight"], release)
+        result = run(argv, profile["repo"], env=environment, merge=True)
         message = ("アプリの配布設定を検査しました。" if not result.returncode else
                    "アプリの配布設定を確認してください。登録された事前検査が通っていません。")
         outcome = "blocked" if result.returncode else "pass"
+        if folder is not None:
+            log = build_log(folder, release, profile["repo"], [argv], environment)
+            log.add("ビルド前検査", argv, result.returncode, result.stdout)
+            if result.returncode:
+                message = "\n".join([message, "出力の末尾:", *("  " + row for row in log.excerpt), f"ログ: {log.path}"])
     except ValueError as exc:
         outcome, message = "blocked", str(exc)
     record(db, release, "build_preflight", key, outcome, {"message": message})
@@ -1460,9 +1474,11 @@ def audit_metadata(db, release, target, key):
            {"message": meta.stdout.decode(errors="replace").strip() or "掲載原稿の監査結果を確認してください。"})
 
 
-def build(db, profile, release):
+def build(db, profile, release, folder):
     target = profile["targets"][release["platform"]]
     repo = Path(profile["repo"])
+    if problems := build_tool_problems(target, repo):
+        raise BuildStopped("tool_missing", "\n".join(problems) + "\nビルドは始めていません。", TOOL_NEXT, wait="decision")
     inputs = build_inputs(target, release, repo)
     if inputs["state"] != "pass":
         raise ValueError(inputs["message"])
@@ -1480,25 +1496,72 @@ def build(db, profile, release):
         return {str(path): path.stat().st_mtime_ns for path in map(Path, paths) if path.exists()}
 
     with build_host(repo, build_outputs(target, release)):
-        if target.get("preflight"):
-            result = run(expand(target["preflight"], release), repo, env=environment)
-            if result.returncode:
-                raise ValueError("アプリの配布設定が未完了です。登録されたビルド前検査を確認してください。")
-        previous = candidates()
-        for argv in commands:
-            result = run(expand(argv, release), repo, timeout=7200, env=environment)
-            if result.returncode:
-                raise ValueError(f"ビルドが終了コード {result.returncode} を返しました。アプリのビルド手順と署名を確認してください。")
-        changed = [path for path, modified in candidates().items() if previous.get(path) != modified]
-        if len(changed) != 1:
-            raise ValueError("今回生成した成果物を一意に特定できません。出力パスを確認してください。")
-        release["artifact"] = changed[0]
-        result = artifact_status(target, release)
-        if result["state"] != "pass":
-            raise ValueError(result["message"])
+        log = build_log(folder, release, repo, [*commands, target.get("preflight") or []], environment)
+        try:
+            if target.get("preflight"):
+                run_logged(log, "ビルド前検査", expand(target["preflight"], release), repo, 120, environment,
+                           "preflight_failed", "アプリの配布設定が未完了です。登録されたビルド前検査が終了コード {code} を返しました。")
+            previous = candidates()
+            for argv in commands:
+                run_logged(log, "ビルド", expand(argv, release), repo, 7200, environment,
+                           "build_failed", "ビルドが終了コード {code} を返しました。")
+            changed = [path for path, modified in candidates().items() if previous.get(path) != modified]
+            if len(changed) != 1:
+                raise BuildStopped("artifact_unidentified", "今回生成した成果物を一意に特定できません。",
+                                   "登録した出力パスを確認してください。", wait="decision", log=log.path)
+            release["artifact"] = changed[0]
+            result = artifact_status(target, release)
+            if result["state"] != "pass":
+                raise BuildStopped("artifact_refused", result["message"], "成果物と登録内容を確認してください。",
+                                   wait="decision", log=log.path)
+        except BuildStopped as exc:
+            record_build(db, release, "failed", exc.info)
+            raise
         save_config(db, "releases", release)
+        record_build(db, release, "verified", {"log": str(log.path)} if log.path else {})
     state, _ = snapshot(db, profile, release)
     return state
+
+
+def build_log(folder, release, repo, argvs, environment):
+    return BuildLog(folder, release, secret_values(repo, argvs, environment or dict(os.environ)))
+
+
+def run_logged(log, title, argv, repo, timeout, environment, code, cause):
+    """Run one registered command, keep its output in the log, and stop with what is known. The reason a command
+    failed is not guessed: the end of its output and the log are what the person reads."""
+    look = "出力の末尾とログを確認してください。原因は自動では特定できません（不明）。"
+    try:
+        result = run(argv, repo, timeout=timeout, env=environment, merge=True)
+    except subprocess.TimeoutExpired as exc:
+        log.add(title, argv, None, exc.output)
+        raise BuildStopped("timeout", f"{title}が時間内（{timeout}秒）に完了せず、中断しました。", look,
+                           excerpt=log.excerpt, log=log.path) from None
+    except OSError as exc:
+        log.add(title, argv, 127, f"{exc.strerror}: {exc.filename}".encode())
+        raise BuildStopped("not_started", f"{title}のコマンドを起動できません。", look,
+                           excerpt=log.excerpt, log=log.path) from None
+    log.add(title, argv, result.returncode, result.stdout)
+    if result.returncode:
+        raise BuildStopped(code, cause.format(code=result.returncode), look, excerpt=log.excerpt, log=log.path)
+
+
+def record_build(db, release, state, data):
+    save_operation(db, release, "build", fingerprint([release["id"]]), state, data)
+
+
+def build_failure_note(db, release):
+    """What the last local build attempt said, for the artifact check, while there is still no good artifact."""
+    last = history(db, release, "build")
+    if not last or last[0]["state"] != "failed":
+        return ""
+    data = json.loads(last[0]["data"])
+    when = datetime.fromisoformat(last[0]["time"]).astimezone().strftime("%Y-%m-%d %H:%M")
+    lines = [f"前回のビルド（{when}）は失敗しました。{data.get('cause', '')}",
+             *("  " + row for row in data.get("excerpt", [])[-3:])]
+    if data.get("log"):
+        lines.append(f"ログ: {data['log']}")
+    return "\n".join(lines)
 
 
 def list_releases(db, folder=None):
@@ -1510,7 +1573,9 @@ def list_releases(db, folder=None):
             profile = fetch(db, "profiles", release["app"])
             state, _ = snapshot(db, profile, release)
             target = profile["targets"][release["platform"]]
-            state["start_checks"] = auth_checks(target, release) + capacity_checks(folder or workspace(), profile["repo"], target, release)
+            state["start_checks"] = (auth_checks(target, release)
+                                     + capacity_checks(folder or workspace(), profile["repo"], target, release)
+                                     + build_readiness(target, release, profile["repo"], host=False))
         except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:
             state = {**release, "app": (profile or {}).get("name", release["app"]),
                      "next": str(exc), "checks": [], "images": []}
@@ -1980,6 +2045,8 @@ def attest(db, profile, release, args):
 
 def environment_checks(folder, profile, target, release):
     checks = auth_checks(target, release) + capacity_checks(folder, profile["repo"], target, release)
+    # 道具の不足は build_inputs（ビルドと成果物）に出るので、ここでは今の実行環境だけを足す。
+    checks += build_readiness(target, release, profile["repo"], tools=False)
     checks.extend(device_choices(checklist(release, target)))
     if (inventory := device_inventory(target)) is not None:
         checks.append(inventory)
@@ -2158,14 +2225,16 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
     if (getattr(args, "build_missing", False) and local_issue is None and target["build_method"] != "ci"
             and not (release.get("artifact") and Path(release["artifact"]).exists())):
         try:
-            build(db, profile, release)
+            build(db, profile, release, folder)
             state, keys = snapshot(db, profile, release)
             progress.append({"check": "build", "outcome": "verified"})
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             issue = str(exc) if isinstance(exc, ValueError) else "ビルドを完了できません。登録した出力を確認してください。"
-            progress.append({"check": "build", "outcome": "unconfirmed", "message": issue})
+            progress.append({"check": "build", "outcome": "unconfirmed", "message": issue,
+                             **(exc.info if isinstance(exc, BuildStopped) else {})})
         save_operation(db, release, "resume-build", fingerprint([keys, phase]), progress[-1]["outcome"],
-                       {"message": progress[-1].get("message")})
+                       {"message": progress[-1].get("cause") or progress[-1].get("message")})
+    environment.extend(build_readiness(target, release, profile["repo"]))
     selected = []
     if (args.prepare or advance) and local_issue is None:
         selected = state["workflow"]["pending_audits" if args.prepare else "automatic_audits"]
@@ -2177,7 +2246,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                 elif name == "metadata":
                     audit_metadata(db, release, target, keys[name])
                 else:
-                    audit_build_preflight(db, profile, release, target, keys[name])
+                    audit_build_preflight(db, profile, release, target, keys[name], folder)
                 progress.append({"check": name, "outcome": "checked"})
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 message = "この確認を完了できませんでした。設定とツールを確認してください。"
@@ -2241,7 +2310,14 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
     workflow = state["workflow"]
     steps = workflow["phases"][phase]
     if steps[0]["state"] != "complete":
-        steps.extend(decorate_steps(release, state, phase, environment_steps(environment)))
+        rows = environment
+        # 成果物の手順が無い工程（テスト配信など）でも、失敗したビルドは次にすることに出す。
+        artifact = next((item for item in state["checks"] if item["name"] == "artifact"), {})
+        if (artifact.get("state") in ("pending", "blocked") and not any(item["code"] == "artifact" for item in steps)
+                and (note := build_failure_note(db, release))):
+            rows = [{"name": "build_failed", "title": "前回のビルド", "state": "blocked", "message": note,
+                     "scope": "build_host", "resume_when": "ログで原因を確かめて直し、ビルドをやり直す。"}, *environment]
+        steps.extend(decorate_steps(release, state, phase, environment_steps(rows)))
     runnable = list({tuple(item.get("command") or [item["code"]]): item for item in steps
                      if item["category"] == "runnable" and (item.get("command") or item.get("surface"))}.values())
     if phase == "test" and workflow["automatic_audits"] and not (args.prepare or advance):
@@ -2806,7 +2882,8 @@ def execute(folder, db, args, *, already_locked=False):
             release = fetch(db, "releases", args.id)
             profile = fetch(db, "profiles", release["app"])
             target = profile["targets"][release["platform"]]
-            return {"doctor": {"platforms": [release["platform"]], "checks": tool_checks([release["platform"]], target, profile["targets"])}}
+            return {"doctor": {"platforms": [release["platform"]], "checks": tool_checks(
+                [release["platform"]], target, profile["targets"], repo=profile["repo"])}}
         if not args.platform:
             raise ValueError("対象版のIDか --platform（ios・android・macos、複数可）を指定してください。")
         return {"doctor": {"platforms": sorted(set(args.platform)), "checks": tool_checks(args.platform)}}
@@ -3113,10 +3190,10 @@ def execute(folder, db, args, *, already_locked=False):
             return {"testing": testing, "test_workflow": decorate_steps(release, {"app": profile["name"]}, "test",
                     test_steps(release, testing, saved_readbacks(db, target, release), checklist(release, target)))}
         if command in ("check", "prepare"):
-            audit(db, profile, release)
+            audit(db, profile, release, folder)
             return snapshot(db, profile, release)[0]
         if command == "build":
-            return build(db, profile, release)
+            return build(db, profile, release, folder)
         if command == "attest":
             return attest(db, profile, release, args)
         if command == "verify-publication":
@@ -3267,6 +3344,8 @@ def main():
         return 0
     except Blocked as exc:
         print(encoded({"error": str(exc), "details": exc.result}))
+    except BuildStopped as exc:
+        print(encoded({"error": str(exc), "build_stop": exc.info}))
     except subprocess.TimeoutExpired:
         print(encoded({"error": "登録された処理が時間内に完了しませんでした。実行状況を確認してください。"}))
     except sqlite3.Error as exc:

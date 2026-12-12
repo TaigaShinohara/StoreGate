@@ -176,6 +176,14 @@ Use `resume [ID] --prepare` for outstanding source and listing checks and `--sto
 
 Evidence turns `stale` only when what it is about changes. Automatic audits (`source`, `build_preflight`, `metadata`, `qa`) follow the whole app tree and StoreGate's own rules, and `--prepare` runs them again. What a person confirmed does not go back for a README edit, code, an untracked note or a StoreGate rules update. `declarations` and `declaration_plan` follow the files a declaration can depend on (`builds.declaration_file`: plists, entitlements, privacy manifests, `InfoPlist` strings, the Xcode project's settings, `AndroidManifest.xml`, Gradle files, dependency manifests and lock files) and the artifact's packaged privacy manifests or target SDK. `checklist` follows those, the signed artifact, the listing and the release terms. A reviewed audit finding follows the finding, the checklist inputs and the artifact. When the rules change after a checklist was recorded, the check keeps its state and carries `rules_updated`, and `resume` lists a `checklist_rules` follow-up that does not gate: look at what changed and record the checklist again where it matters. A change that alters what the app collects or sends without touching those files is not detected: record the declarations again after it.
 
+## When a local build stops
+
+`build`, `resume --run --build-missing` and the Mac app say why, whether waiting helps, and the next step (`delivery/builds.py` `BuildStopped`). Read that before rerunning anything by hand.
+
+- Before starting: a tool the profile names that is not there (`build_command`, `preflight`, `java_home`, `bundletool`), memory pressure above normal, or another running build. `resume` and `preflight` show the same while a build is still needed, and `doctor <ID>` lists the missing tools. Never stop another process. Fetching an SDK or a tool is a download: ask the person first.
+- A command that failed: the cause is reported as unknown, not guessed. The end of its output is in the message and the whole output of the build and pre-build check is in `<workspace>/logs/<app>/<platform>-<version>-<build>-<track>/`, the last five attempts, readable by the owner only.
+- Signing values are masked before anything is written (`delivery/buildlog.py`: secret-looking environment variables, `key.properties` / `signing.properties` values, password, token and key patterns, addresses). Masking is by known value and shape, so do not paste a log anywhere without reading it.
+
 ## Mandatory Verification Checklist
 
 Before certifying a release as clear to submit/ship, verify every item below. Map each to its corresponding playbook file, checklist, or script to perform the check.

@@ -1,0 +1,245 @@
+"""A build that stops says why and what to do next, keeps its output in a log, and never writes a signing value."""
+import argparse
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import builds
+import preflight
+from buildlog import BuildLog, KEEP_LOGS, excerpt, redact, secret_values
+from storegate import database, execute, save_config
+
+SIGNING_VALUE = "hunter2-signing-value"
+ENV_VALUE = "env-only-value-9f3a"
+
+
+class RedactionTests(unittest.TestCase):
+    def test_known_shapes_are_masked(self):
+        text = redact("storePassword=abc123\n--ks-pass pass:qwerty\n--keypass zzzzzz\nAuthorization: Bearer abc.def\n"
+                      "ref op://vault/item/field\nhttps://user:pw@example.com/x\nperson@example.com\n"
+                      "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----\n")
+        for value in ("abc123", "qwerty", "zzzzzz", "abc.def", "vault/item", "user:pw", "person@", "MIIabc"):
+            self.assertNotIn(value, text)
+
+    def test_ordinary_messages_stay_readable(self):
+        line = "Flutter SDKが見つかりません。 lodash@4.17.21 Keystore was tampered with, or password was incorrect"
+        self.assertEqual(line, redact(line))
+
+    def test_values_from_the_environment_and_signing_properties_are_masked_without_their_key(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "android").mkdir()
+            (repo / "android/key.properties").write_text(f"storeFile=/keys/upload.jks\nstorePassword={SIGNING_VALUE}\n")
+            values = secret_values(repo, [], {"MY_API_TOKEN": ENV_VALUE, "HOME": "/Users/someone"})
+        text = redact(f"got {SIGNING_VALUE} and {ENV_VALUE} from /keys/upload.jks in /Users/someone", values)
+        self.assertEqual("got *** and *** from /keys/upload.jks in /Users/someone", text)
+
+    def test_excerpt_prefers_what_went_wrong(self):
+        text = "a\n* What went wrong:\nExecution failed\n> reason\n\n* Try:\n> --stacktrace\nBUILD FAILED\n"
+        self.assertEqual(["* What went wrong:", "Execution failed", "> reason"], excerpt(text))
+        self.assertEqual([f"line{n}" for n in range(12, 20)], excerpt("\n".join(f"line{n}" for n in range(20))))
+
+
+class LogFileTests(unittest.TestCase):
+    def test_owner_only_and_old_logs_are_dropped(self):
+        release = {"app": "fixture", "platform": "android", "version": "1", "build": "2", "track": "internal"}
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for _ in range(KEEP_LOGS + 2):
+                log = BuildLog(folder, release, (SIGNING_VALUE,))
+                log.add("ビルド", ["tool", SIGNING_VALUE], 2, f"x {SIGNING_VALUE}\n".encode())
+                paths.append(log.path)
+            self.assertEqual(KEEP_LOGS, len(list(log.folder.glob("*.log"))))
+            self.assertFalse(paths[0].exists())
+            self.assertEqual(0o600, stat.S_IMODE(log.path.stat().st_mode))
+            self.assertNotIn(SIGNING_VALUE, log.path.read_text())
+
+
+class HostTests(unittest.TestCase):
+    def host(self, level=b"1\n", processes=b"", memory=b"2097152 /Applications/Big App.app/Contents/MacOS/Big App\n"):
+        def run(argv, *args, **kwargs):
+            if argv[0] == "sysctl":
+                return subprocess.CompletedProcess(argv, 0, level, b"")
+            return subprocess.CompletedProcess(argv, 0, memory if argv[-1] == "rss=,comm=" else processes, b"")
+
+        return (patch("builds.run", side_effect=run), patch("builds.shutil.which", return_value="/usr/sbin/sysctl"),
+                patch("builds.os.uname", return_value=argparse.Namespace(sysname="Darwin")))
+
+    def problem(self, function, **kwargs):
+        first, second, third = self.host(**kwargs)
+        with first, second, third:
+            return function()
+
+    def test_memory_pressure_says_waiting_helps_and_stops_no_process(self):
+        stopped = self.problem(builds.memory_problem, level=b"2\n")
+        self.assertEqual("wait", stopped.info["wait"])
+        self.assertIn("「注意」（レベル2）", str(stopped))
+        self.assertIn("Big App 2.0 GiB", str(stopped))
+        self.assertIn("他のプロセスは止めません", str(stopped))
+        self.assertIsNone(self.problem(builds.memory_problem))
+
+    def test_unreadable_pressure_is_unknown(self):
+        stopped = self.problem(builds.memory_problem, level=b"9\n")
+        self.assertEqual("unknown", stopped.info["wait"])
+        self.assertIn("不明", str(stopped))
+
+    def test_running_build_is_named_without_its_arguments(self):
+        stopped = self.problem(builds.running_build_problem,
+                               processes=b"java java -Dsecret=x org.gradle.wrapper.GradleWrapperMain\n")
+        self.assertIn("Gradle", str(stopped))
+        self.assertNotIn("secret", str(stopped))
+        self.assertEqual("wait", stopped.info["wait"])
+
+
+class ToolPathTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = Path(folder.name).resolve()
+
+    def problems(self, **target):
+        return preflight.build_tool_problems({"platform": "android", "build_method": "flutter", **target}, self.repo)
+
+    def test_missing_tools_named_by_the_command_are_reported(self):
+        gone = self.repo / "build/toolchains/flutter/bin/flutter"
+        found = self.problems(build_command=["env", f"FLUTTER_BIN={gone}", "JAVA_HOME=/no/such/jdk",
+                                             f"OUTPUT_DIR={self.repo}/out",
+                                             "XDG_CONFIG_HOME=/no/such/config", "bash", "scripts/build.sh", "{version}"],
+                              bundletool="/no/such/bundletool.jar")
+        text = "\n".join(found)
+        for name in ("FLUTTER_BIN", "JAVA_HOME", "bundletool", "scripts/build.sh"):
+            self.assertIn(name, text)
+        self.assertNotIn("OUTPUT_DIR", text)
+        self.assertNotIn("XDG_CONFIG_HOME", text)
+
+    def test_present_tools_and_path_lookups_pass(self):
+        (self.repo / "run.sh").write_text("")
+        self.assertEqual([], self.problems(build_command=["bash", "run.sh", f"FLUTTER_BIN={self.repo}/run.sh"]))
+        self.assertEqual([], self.problems(build_method="ci", build_command=["/no/such"]))
+        self.assertIn("PATH に見つかりません", self.problems(build_command=["no-such-storegate-tool"])[0])
+        self.assertIn("/no/such/op-tool", self.problems(build_command=["sh", "-c", "x"],
+                                                       preflight=["/no/such/op-tool"])[0])
+
+
+class BuildFlowTests(unittest.TestCase):
+    """build, resume and doctor through the command layer, with a Gradle-free Flutter-style command."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        self.folder, self.repo = root / "workspace", root / "repo"
+        self.repo.mkdir()
+        (self.repo / "key.properties").write_text(f"storePassword={SIGNING_VALUE}\n")
+        (self.repo / "build.sh").write_text(f"echo step one\necho 'Flutter SDKが見つかりません。 {SIGNING_VALUE}' >&2\nexit 2\n")
+        (self.repo / "bundletool.jar").write_text("")
+        for argv in (["init", "-q"], ["add", "."],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                      "-c", "core.hooksPath=/dev/null", "commit", "-qm", "first"]):
+            subprocess.run(["git", *argv], cwd=self.repo, check=True, capture_output=True)
+        self.context = database(self.folder)
+        self.db = self.context.__enter__()
+        self.addCleanup(self.context.__exit__, None, None, None)
+        self.target = {"platform": "android", "bundle": "org.example.fixture", "locales": ["ja"],
+                       "build_method": "flutter", "build_command": ["bash", "build.sh"],
+                       "signer_sha256": "a" * 64, "bundletool": str(self.repo / "bundletool.jar")}
+        self.release = {"id": "fixture/android/1.0.0/1/internal", "app": "fixture", "platform": "android",
+                        "version": "1.0.0", "build": "1", "track": "internal", "regions": [],
+                        "artifact": str(self.repo / "app.aab")}
+        self.save()
+        jdk = argparse.Namespace(environment=lambda: dict(os.environ))
+        for item in (patch("storegate.resolve_jdk", return_value=jdk),
+                     patch("builds.memory_problem", return_value=None),
+                     patch("builds.running_build_problem", return_value=None),
+                     patch("preflight.memory_problem", return_value=None),
+                     patch("preflight.running_build_problem", return_value=None),
+                     patch("builds.BUILD_FREE_BYTES", 0)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def save(self):
+        save_config(self.db, "profiles", {"id": "fixture", "name": "Fixture", "repo": str(self.repo),
+                                          "targets": {"android": self.target}})
+        save_config(self.db, "releases", self.release)
+
+    def call(self, command, **kwargs):
+        return execute(self.folder, self.db, argparse.Namespace(command=command, id=self.release["id"], **kwargs))
+
+    def resume(self, **kwargs):
+        data = {"phase": "test", "prepare": False, "store": False, "device": None, "device_id": None, **kwargs}
+        return self.call("resume", **data)["resume"]
+
+    def artifact_message(self, checks):
+        return next(item["message"] for item in checks if item["name"] == "artifact")
+
+    def test_failed_command_keeps_a_masked_log_and_shows_the_end_of_the_output(self):
+        with self.assertRaises(builds.BuildStopped) as caught:
+            self.call("build")
+        stopped = caught.exception
+        self.assertEqual(("build_failed", "unknown"), (stopped.info["code"], stopped.info["wait"]))
+        self.assertIn("終了コード 2", str(stopped))
+        self.assertIn("Flutter SDKが見つかりません。 ***", str(stopped))
+        log = Path(stopped.info["log"])
+        self.assertTrue(log.is_relative_to(self.folder / "logs" / "fixture"))
+        self.assertIn("step one", log.read_text())
+        stored = "".join(row["data"] for row in self.db.execute("SELECT data FROM operations"))
+        for text in (str(stopped), log.read_text(), stored):
+            self.assertNotIn(SIGNING_VALUE, text)
+        later = self.resume()
+        self.assertIn("前回のビルド", next(item for item in later["steps"] if item["code"] == "build_failed")["reason"])
+        message = self.artifact_message(later["checks"])
+        self.assertEqual(1, message.count("前回のビルド"))
+        self.assertIn(str(log), message)
+
+    def test_resume_build_reports_the_failure_and_its_log(self):
+        result = self.resume(run=True, build_missing=True)
+        entry = next(item for item in result["progress"] if item["check"] == "build")
+        self.assertEqual("unconfirmed", entry["outcome"])
+        self.assertTrue(Path(entry["log"]).is_file())
+        self.assertEqual(1, self.artifact_message(result["checks"]).count("前回のビルド"))
+
+    def test_missing_tool_stops_before_anything_runs_and_appears_in_resume_and_doctor(self):
+        self.target["build_command"] = ["env", "FLUTTER_BIN=/no/such/flutter", "bash", "build.sh"]
+        self.save()
+        with self.assertRaises(builds.BuildStopped) as caught:
+            self.call("build")
+        self.assertEqual(("tool_missing", "decision"), (caught.exception.info["code"], caught.exception.info["wait"]))
+        self.assertIn("/no/such/flutter", str(caught.exception))
+        self.assertIn("承認", str(caught.exception))
+        self.assertFalse((self.folder / "logs").exists())
+        step = next(item for item in self.resume()["steps"] if item["code"] == "build_tools")
+        self.assertEqual("owner_action", step["category"])
+        rows = execute(self.folder, self.db, argparse.Namespace(command="doctor", id=self.release["id"], platform=None))
+        row = next(item for item in rows["doctor"]["checks"] if item["name"] == "tool_build_paths")
+        self.assertEqual("blocked", row["state"])
+
+    def test_memory_pressure_shows_as_a_waiting_step_while_a_build_is_needed(self):
+        stopped = builds.BuildStopped("memory_pressure", "メモリ", "待って再実行してください。", wait="wait")
+        with patch("preflight.memory_problem", return_value=stopped):
+            step = next(item for item in self.resume()["steps"] if item["code"] == "build_memory")
+            self.assertEqual("待って再実行してください。", step["resume_when"])
+            (self.repo / "app.aab").write_bytes(b"x")
+            self.assertEqual([], preflight.build_readiness(self.target, self.release, self.repo))
+
+    def test_failed_pre_build_check_is_logged_by_prepare_as_well(self):
+        self.target["preflight"] = ["bash", "build.sh"]
+        self.save()
+        with self.assertRaises(builds.BuildStopped) as caught:
+            self.call("build")
+        self.assertEqual("preflight_failed", caught.exception.info["code"])
+        message = next(item["message"] for item in self.resume(prepare=True)["checks"] if item["name"] == "build_preflight")
+        self.assertIn("Flutter SDKが見つかりません。 ***", message)
+        self.assertIn("ログ: ", message)
+
+    def test_timeout_keeps_what_was_printed(self):
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            builds.run(["bash", "-c", "echo before; sleep 30"], timeout=1, merge=True)
+        self.assertIn(b"before", caught.exception.output)
+
+
+if __name__ == "__main__":
+    unittest.main()
